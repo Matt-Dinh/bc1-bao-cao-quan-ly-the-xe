@@ -114,9 +114,9 @@ export default function SubscriberRegistration({value:raw,state,onChange,onCreat
   }
   return <div className="sr-registration">
     <Section number={1} title="Phạm vi sử dụng" hint="Chọn bãi một lần, dùng chung cho dịch vụ, phương tiện và thẻ của thuê bao.">
-      <Field label="Khu đô thị" required><Select aria-label="Khu đô thị thuê bao" disabled={!!value.id} value={value.estate} onChange={e=>onChange({estate:e.target.value})} options={[{value:"",label:"Chọn khu đô thị"},...estates.map(e=>({value:e.id,label:e.name}))]}/></Field>
+      <Field label="Công ty PnL" required><Select aria-label="Công ty PnL thuê bao" disabled={!!value.id} value={value.estate} onChange={e=>onChange({estate:e.target.value})} options={[{value:"",label:"Chọn công ty PnL"},...estates.map(e=>({value:e.id,label:e.name}))]}/></Field>
       <fieldset className="sr-parks" disabled={!value.estate}><legend>Bãi xe áp dụng <span className="required">*</span><small>Có thể chọn nhiều bãi</small></legend>
-        {!value.estate&&<p className="muted">Chọn khu đô thị để xem các bãi xe.</p>}
+        {!value.estate&&<p className="muted">Chọn công ty PnL để xem các bãi xe.</p>}
         {managementParks.filter(p=>p.estate===value.estate).map(p=>{
           const lot=value.lots.find(l=>l.parkId===p.id),keepsCard=!!currentCard&&currentCard.park===p.park&&currentCard.estate===p.estate
           return <label className={`sr-park ${lot?"selected":""}`} key={p.id}><input type="checkbox" aria-label={`Áp dụng bãi ${p.park}`} checked={!!lot} disabled={keepsCard} onChange={e=>togglePark(p.id,e.target.checked)}/><span><strong>{p.park}</strong><small>{keepsCard?"Đang quản lý thẻ đã cấp":lot&&!lot.active?"Đang tạm ngừng áp dụng":p.label.split(" · ").at(-1)}</small></span></label>

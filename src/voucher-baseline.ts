@@ -16,6 +16,7 @@ export type VoucherBaseline = { version: 1; merchants: Merchant[]; templates: Te
 export const benefitDefaults: Benefit = { kind: "DURATION", amount: 0, hours: 1, minutes: 0, windowStart: "08:00", windowEnd: "22:00" }
 export const voucherStorageKey = "vparking-voucher-ba-baseline-v1"
 export const siteNames = (ids: string[]) => ids.map((id) => siteById(id)?.label ?? id).join(", ")
+export const siteCompanies = (ids: string[]) => [...new Set(ids.map((id) => siteById(id)?.estateName).filter(Boolean))].join(", ")
 export const localDateTime = (minute: number) => Number.isFinite(minute) ? new Date((minute + 420) * 60000).toISOString().slice(0, 16) : ""
 export const parseLocalDateTime = (value: string) => value ? Date.parse(`${value}+07:00`) / 60000 : NaN
 export const benefitText = (row: Benefit) => row.kind === "AMOUNT" ? `Khấu trừ ${row.amount.toLocaleString("vi-VN")} ₫`
@@ -34,8 +35,9 @@ export const codeLabel = (state: VoucherBaseline, code: IssuedVoucher, use?: Vou
 const id = () => crypto.randomUUID()
 const requireRule = (valid: unknown, message: string) => { if (!valid) throw new Error(message) }
 const inScope = (sites: string[], access: ParkingAccess) => sites.length > 0 && sites.every((site) => allowedSites(access).some((row) => row.id === site))
-// All parking lots in this local review dataset belong to VCR. Estate is not a company ID.
-const sameCompany = (sites: string[], access: ParkingAccess) => inScope(sites, access)
+// Sites assigned together must belong to the same PnL company and stay within access scope.
+const sameCompany = (sites: string[], access: ParkingAccess) =>
+  inScope(sites, access) && new Set(sites.map((site) => siteById(site)?.estate).filter(Boolean)).size === 1
 export function validateBenefit(row: Benefit, template = false) {
   requireRule(row.kind in voucherKinds, "Vui lòng chọn loại voucher")
   if (row.kind === "AMOUNT") requireRule(Number.isSafeInteger(row.amount) && row.amount > 0, "Số tiền khấu trừ phải là số nguyên lớn hơn 0")
@@ -163,18 +165,19 @@ export function readVoucherBaseline(): VoucherBaseline {
   try { const saved = JSON.parse(localStorage.getItem(voucherStorageKey) || "null"); if (saved?.version === 1 && [saved.merchants, saved.templates, saved.sources, saved.codes, saved.uses].every(Array.isArray)) return saved } catch { /* Initialize a separate review dataset. */ }
   return initialVoucherBaseline()
 }
-export type VoucherScope = { site: string; merchants: string; kind: string; status: string; application: string; reference: string; from: string; to: string; validFrom: string; validTo: string; query: string; session: string }
-export const voucherFilterKeys = ["vbSite", "vbMerchant", "vbType", "vbStatus", "vbApplication", "vbReference", "vbFrom", "vbTo", "vbValidFrom", "vbValidTo", "q", "sessionId"]
+export type VoucherScope = { estate: string; site: string; merchants: string; kind: string; status: string; application: string; reference: string; from: string; to: string; validFrom: string; validTo: string; query: string; session: string }
+export const voucherFilterKeys = ["vbEstate", "vbSite", "vbMerchant", "vbType", "vbStatus", "vbApplication", "vbReference", "vbFrom", "vbTo", "vbValidFrom", "vbValidTo", "q", "sessionId"]
 export function readVoucherScope(params: URLSearchParams, page: string, today = dayAt(vnNow())): VoucherScope {
   const period = page === "history" || page === "report"
   const readDay = (key: string, fallback: string) => { const value = params.get(key); return value === "" ? "" : value && isDay(value) ? value : fallback }
-  return { site: params.get("vbSite") || "", merchants: params.get("vbMerchant") || "", kind: params.get("vbType") || "", status: params.get("vbStatus") || "", application: params.get("vbApplication") || "",
+  return { estate: params.get("vbEstate") || "", site: params.get("vbSite") || "", merchants: params.get("vbMerchant") || "", kind: params.get("vbType") || "", status: params.get("vbStatus") || "", application: params.get("vbApplication") || "",
     reference: params.get("vbReference") || "", from: readDay("vbFrom", period ? shiftDay(today, -6) : ""), to: readDay("vbTo", period ? today : ""),
     validFrom: readDay("vbValidFrom", ""), validTo: readDay("vbValidTo", ""), query: params.get("q") || "", session: params.get("sessionId") || "" }
 }
 const selected = (value: string, scope: string) => !scope || scope.split("|").includes(value)
 export function selectVoucherSources(state: VoucherBaseline, scope: VoucherScope, access: ParkingAccess) {
   return state.sources.filter((row) => row.sites.some((site) => allowedSites(access).some((allowed) => allowed.id === site)) &&
+    (!scope.estate || row.sites.some((site) => siteById(site)?.estate === scope.estate)) &&
     (!scope.site || row.sites.includes(scope.site)) && selected(row.merchant, scope.merchants) && selected(row.kind, scope.kind) &&
     (!scope.status || scope.status === (row.active ? "active" : "inactive")) && (!scope.from || dayAt(row.created) >= scope.from) && (!scope.to || dayAt(row.created) <= scope.to) &&
     (!scope.validFrom || row.until >= dayStart(scope.validFrom)) && (!scope.validTo || row.from < dayStart(scope.validTo) + 1440) &&
@@ -191,7 +194,7 @@ export function selectVoucherHistory(state: VoucherBaseline, scope: VoucherScope
   }).filter(({ code, use }) => (!scope.from || dayAt(code.created) >= scope.from) && (!scope.to || dayAt(code.created) <= scope.to) &&
     (!scope.validFrom || code.until >= dayStart(scope.validFrom)) && (!scope.validTo || code.from < dayStart(scope.validTo) + 1440) &&
     selected(codeStatus(code, now), scope.status) && (!scope.application || !!use && selected(use.status, scope.application)) &&
-    (!scope.session || use?.session === scope.session) && (!scope.site || !use || use.site === scope.site) &&
+    (!scope.session || use?.session === scope.session) && (!scope.estate || !use || siteById(use.site)?.estate === scope.estate) && (!scope.site || !use || use.site === scope.site) &&
     (!scope.query || normalize(`${code.value} ${use?.plate ?? ""}`).includes(normalize(scope.query))))
 }
 export function voucherStats(state: VoucherBaseline, sources: BillVoucher[], from: string, to: string, now = vnNow()) {

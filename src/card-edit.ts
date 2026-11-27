@@ -32,7 +32,7 @@ export function saveCardDetails(state: OperationState,input: CardEditInput): Ope
   if(!cardTypes.includes(value.type)||!vehicles.includes(value.vehicle)) throw new Error("Chọn loại thẻ và loại phương tiện hợp lệ.")
   if(value.technology && !cardTechnologies.some(t=>t===value.technology)) throw new Error("Chọn kiểu thẻ Mifare hoặc Proximity. Thẻ UHF khai báo bằng mã thẻ RFID trong hồ sơ xe.")
   if(card.technology && !value.technology) throw new Error("Không bỏ trống kiểu thẻ đã có.")
-  if(value.unitId && !managementUnits.some(u=>u.id===value.unitId&&u.estate===card.estate)) throw new Error("Đơn vị không phù hợp khu đô thị đang quản lý thẻ.")
+  if(value.unitId && !managementUnits.some(u=>u.id===value.unitId&&u.estate===card.estate)) throw new Error("Đơn vị không phù hợp công ty PnL đang quản lý thẻ.")
   if((value.type!==card.type||value.vehicle!==card.vehicle)&&!canReclassifyCard(state,card)) throw new Error("Chỉ đổi loại thẻ hoặc loại phương tiện khi thẻ Trong kho và chưa gắn thuê bao. Cần thu hồi thẻ đang lưu hành trước.")
   const before=cardEditInput(card)
   const changes=(Object.keys(labels) as (keyof typeof labels)[]).filter(k=>before[k]!==value[k]).map(k=>`${labels[k]}: ${before[k]||"Chưa có"} → ${value[k]||"Để trống"}`)

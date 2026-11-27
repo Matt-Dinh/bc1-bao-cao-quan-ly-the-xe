@@ -113,7 +113,7 @@ export function validateVoucherSource(draft: VoucherSourceDraft, workspace: Vouc
   if (!isDay(draft.from) || !isDay(draft.until) || draft.from > draft.until || draft.until < day) errors.until = "Chọn thời hạn hợp lệ, ngày kết thúc không trước hôm nay."
   if (!Number.isSafeInteger(draft.quantity) || draft.quantity < (original ? 0 : 1) || draft.quantity > 999) errors.quantity = original ? "Tổng số mã chưa hủy từ 0 đến 999." : "Mỗi đợt phát hành từ 1 đến 999 mã."
   const sites = allowedSites(access)
-  if (!draft.sites.length || draft.sites.some((id) => !sites.some((site) => site.id === id && site.estate === unit?.estate))) errors.sites = "Chọn ít nhất một bãi thuộc khu đô thị của đơn vị và trong phạm vi được quản lý."
+  if (!draft.sites.length || draft.sites.some((id) => !sites.some((site) => site.id === id && site.estate === unit?.estate))) errors.sites = "Chọn ít nhất một bãi thuộc công ty PnL của đơn vị và trong phạm vi được quản lý."
   if (draft.origin === "BILL" && (!isDay(draft.paidAt) || draft.paidAt > day || !positive(draft.billAmount))) errors.billAmount = "Nhập giá trị hóa đơn và ngày thanh toán hợp lệ."
   if (original) {
     if (original.unit !== draft.unit) errors.unit = "Không đổi đơn vị của nguồn đã phát hành."
@@ -170,7 +170,7 @@ export function saveVoucherUnit(workspace: VoucherWorkspace, unit: VoucherUnit, 
   if (!codePattern.test(unit.id) || !unit.name.trim() || unit.name.length > 255 || !["Gian hàng", "Khối văn phòng", "Đối tác"].includes(unit.type)) throw new Error("Kiểm tra mã, tên và loại đơn vị.")
   const old = workspace.units.find((row) => row.id === unit.id)
   if (old && !allowedSites(access).some((site) => site.estate === old.estate)) throw new Error("Đơn vị nằm ngoài phạm vi quyền.")
-  if (old && old.estate !== unit.estate && workspace.sources.some((source) => source.unit === unit.id)) throw new Error("Đơn vị đã có nguồn phát hành; không đổi khu đô thị.")
+  if (old && old.estate !== unit.estate && workspace.sources.some((source) => source.unit === unit.id)) throw new Error("Đơn vị đã có nguồn phát hành; không đổi công ty PnL.")
   if (!unit.active && workspace.sources.some((source) => source.unit === unit.id && source.active)) throw new Error("Ngừng các nguồn phát hành đang hoạt động trước khi ngừng đơn vị.")
   return { ...workspace, units: [...workspace.units.filter((row) => row.id !== unit.id), { ...unit, name: unit.name.trim(), contract: unit.contract.trim() }] }
 }

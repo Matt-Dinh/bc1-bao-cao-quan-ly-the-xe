@@ -84,16 +84,16 @@ export default function CardLookupFilterPanel({
             : { mode: draft.start === today && draft.end === today ? "current" : "snapshot", movement: [] })} />
       </div>
       <div className="filter-grid lookup-filter-row">
-        <CardLookupMultiFilter label="Khu đô thị" value={draft.estate} allLabel="Tất cả khu đô thị"
+        <CardLookupMultiFilter label="Công ty PnL" value={draft.estate} allLabel="Tất cả công ty PnL"
           options={estates.map(({ id, name }) => ({ value: id, label: name }))}
           onChange={(estate) => {
             const park = draft.park.filter((key) => lookupParkOptions.some((option) => option.value === key &&
               (!estate.length || estate.includes(option.estate))))
-            setScopeNotice(park.length !== draft.park.length ? "Đã bỏ các bãi xe không thuộc khu đô thị vừa chọn. Vui lòng kiểm tra lại bãi xe trước khi áp dụng." : "")
+            setScopeNotice(park.length !== draft.park.length ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn. Vui lòng kiểm tra lại bãi xe trước khi áp dụng." : "")
             update({ estate, park })
           }} />
         <CardLookupMultiFilter label="Bãi xe" value={draft.park} onChange={(park) => update({ park })}
-          allLabel="Tất cả bãi xe" options={parks} note="Tên khu đô thị đi kèm giúp phân biệt các bãi xe trùng tên." />
+          allLabel="Tất cả bãi xe" options={parks} note="Tên công ty PnL đi kèm giúp phân biệt các bãi xe trùng tên." />
         {selectFilter("Loại thẻ", draft.type, (type) => update({ type }), "Tất cả loại thẻ", cardTypes)}
         {selectFilter("Phương tiện", draft.vehicle, (vehicle) => update({ vehicle }), "Tất cả phương tiện", vehicles)}
       </div>

@@ -30,16 +30,17 @@ export const screens: ScreenMetadata[] = [
   {
     id: "settings",
     title: "Tham số báo cáo thẻ xe",
-    description: "Thiết lập ngưỡng cảnh báo và định mức cho từng khu đô thị.",
+    description: "Thiết lập ngưỡng cảnh báo và định mức cho từng công ty PnL.",
   },
 ]
 export const estates = [
   {
     id: "A",
-    name: "Vinhomes Ocean Park",
-    short: "Ocean Park",
-    code: "VHOCP",
+    name: "Vinhomes",
+    short: "Vinhomes",
+    code: "VH",
     parks: ["Hầm B1 – S1", "Hầm B2 – S2", "Bãi ngoài trời"],
+    parkUrbanAreas: ["Vinhomes Ocean Park", "Vinhomes Ocean Park", "Vinhomes Smart City"],
     values: [60, 740, 20, 80, 15, 4, 14, 802],
     threshold: 5,
     types: [20, 500, 282],
@@ -48,10 +49,11 @@ export const estates = [
   },
   {
     id: "B",
-    name: "Vinhomes Smart City",
-    short: "Smart City",
-    code: "VHSMC",
-    parks: ["Hầm B1 – S3", "Hầm B2 – S4", "Bãi ngoài trời"],
+    name: "Vincom Retail",
+    short: "Vincom",
+    code: "VCR",
+    parks: ["Hầm B1 – VMM Ocean Park", "Hầm B2 – VMM Smart City", "Bãi ngoài trời"],
+    parkUrbanAreas: ["Vinhomes Ocean Park", "Vinhomes Smart City", "Vinhomes Times City"],
     values: [52, 458, 20, 60, 10, 3, 21, 506],
     threshold: 0.5,
     types: [15, 320, 171],
@@ -60,10 +62,11 @@ export const estates = [
   },
   {
     id: "C",
-    name: "Vinhomes Times City",
-    short: "Times City",
-    code: "VHTMC",
-    parks: ["Hầm B1 – T1", "Hầm B2 – T2", "Bãi ngoài trời"],
+    name: "VEC",
+    short: "VEC",
+    code: "VEC",
+    parks: ["Bãi xe P1 – Nhà triển lãm", "Bãi xe P2 – Cổng chính", "Bãi ngoài trời"],
+    parkUrbanAreas: ["", "", ""],
     values: [50, 640, 20, 60, 15, 3, 25, 682],
     threshold: 5,
     types: [15, 420, 247],
@@ -71,6 +74,13 @@ export const estates = [
     expired: 6,
   },
 ]
+export const pnlCompanies = estates
+export const parkUrbanArea = (estateId: string, parkName: string) => {
+  const company = estates.find((item) => item.id === estateId)
+  if (!company) return ""
+  const index = company.parks.indexOf(parkName)
+  return index >= 0 ? company.parkUrbanAreas[index] ?? "" : ""
+}
 export const cardTypes = ["VIP", "Thuê bao tháng", "Vãng lai"]
 export const vehicles = ["Ô tô", "Xe máy", "Xe đạp"]
 export const cardStatuses = ["Trong kho", "Đang hoạt động", "Khóa", "Mất / hỏng"] as const
@@ -290,7 +300,7 @@ export function filterCards(
 }
 export const columnNames: Record<string, string> = {
   id: "Mã thẻ",
-  estate: "Khu đô thị",
+  estate: "Công ty PnL",
   park: "Bãi xe",
   type: "Loại thẻ",
   vehicle: "Phương tiện",

@@ -26,7 +26,7 @@ export const overCapacityTripAlert = {
   label: "Xe có mặt khi bãi vượt sức chứa",
 }
 export const tripAlertOptions = [
-  { value: alertTabs[1], label: "Xe vãng lai đỗ lâu", hint: "Vượt ngưỡng thời gian cảnh báo được cấu hình cho khu đô thị." },
+  { value: alertTabs[1], label: "Xe vãng lai đỗ lâu", hint: "Vượt ngưỡng thời gian cảnh báo được cấu hình cho công ty PnL." },
   { value: alertTabs[2], label: "Xe ra chưa thu đủ phí", hint: "Đã ra nhưng số tiền đã thu còn thiếu sau khi tính miễn, giảm." },
   { value: alertTabs[3], label: "Cần kiểm tra tại làn", hint: "Có ghi nhận cần rà soát, như thiếu lượt vào hoặc không đọc được biển số." },
 ] as const
@@ -44,7 +44,9 @@ export const parkingSites = estates.flatMap((estate) =>
   estate.parks.map((name, index) => ({
     id: `${estate.id}:${index}`,
     estate: estate.id,
+    estateName: estate.name,
     name,
+    urbanArea: estate.parkUrbanAreas[index] ?? "",
     label: `${name} · ${estate.short}`,
   })),
 )

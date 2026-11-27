@@ -118,7 +118,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
         <p className="page-description">{screen === "revenue-policies"
           ? "Thiết lập chính sách miễn, giảm phí gửi xe và thứ tự áp dụng theo bãi xe, phương tiện."
           : screen === "revenue-settings"
-            ? "Thiết lập giờ bắt đầu ngày doanh thu, thuế suất VAT, ngưỡng quá hạn công nợ và mã SAP theo khu đô thị."
+            ? "Thiết lập giờ bắt đầu ngày doanh thu, thuế suất VAT, ngưỡng quá hạn công nợ và mã SAP theo công ty PnL."
             : screen === "revenue-lookup"
               ? `Sổ chi tiết và đối soát các giao dịch doanh thu đến hết ngày doanh thu ${date(cutoff)} · GMT+7`
               : screen === "revenue-voucher" ? "Dữ liệu minh họa · GMT+7"
@@ -153,7 +153,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
       <RevenueFilters key={screen} screen={screen} filter={filter} cutoff={filterCutoff} access={access} params={params} state={state} ledger={ledger} update={update} />
       {screen === "revenue-report" && <div className="revenue-period-status">Kỳ {reportMonth.split("-").reverse().join("/")} ·
         {estateOptions.length > 0 && closedEstatesCount === estateOptions.length ? " Đã tự động chốt kỳ" :
-          closedEstatesCount > 0 ? ` ${closedEstatesCount}/${estateOptions.length} khu đã chốt kỳ` : " Đang mở"}</div>}
+          closedEstatesCount > 0 ? ` ${closedEstatesCount}/${estateOptions.length} công ty PnL đã chốt kỳ` : " Đang mở"}</div>}
     </>}
     {needsLedger && loaded?.error && <div className="parking-banner error"><TriangleAlert size={16} />Không tải được dữ liệu <Button onClick={() => setAttempt((n) => n + 1)}>Thử lại</Button></div>}
     {!ready && (!limited || !error) && <div className="panel parking-empty" role="status"><LoaderCircle className="animate-spin" size={20} />Đang tải dữ liệu…</div>}

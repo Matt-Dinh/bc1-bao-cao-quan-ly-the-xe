@@ -49,7 +49,7 @@ export function demoBehaviorEvents(today = vnToday()): BehaviorEvent[] {
         "Đã ghi nhận đợt khách đến trước giờ bắt đầu. Chờ đối chiếu lưu lượng làn ra trước khi chốt đề xuất.",
       ] }),
     event(7, "Đêm nhạc tháng 11", "Biểu diễn", ["B:0", "B:2"], [slot("2026-11-21", "18:00", "23:00")],
-      "Chương trình ngoài trời tại khu đô thị B.",
+      "Chương trình ngoài trời tại Vincom Retail.",
       { annotations: ["Lượng khách vào gần mức đối chiếu. Cần bố trí điều phối tại làn ra vào lúc kết thúc chương trình."] }),
     event(8, "Ngày hội mua sắm cuối năm", "Khuyến mại", ["A:0", "A:1"], [slot("2026-12-05", "14:00", "21:00")],
       "Áp dụng tại cả hai bãi trong ngày mở màn."),

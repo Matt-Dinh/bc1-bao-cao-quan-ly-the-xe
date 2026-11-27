@@ -18,22 +18,22 @@ const auditColumns = { createdBy: "Người tạo", createdAt: "Ngày tạo", up
 const columns: Record<ManagementScreen, Record<string, string>> = {
   subscriptions: {
     id: "Mã thuê bao", owner: "Chủ thuê bao", customerId: "Mã khách hàng", phone: "Số điện thoại",
-    group: "Nhóm thuê bao", vehicle: "Loại phương tiện", plate: "Biển số", estate: "Khu đô thị",
+    group: "Nhóm thuê bao", vehicle: "Loại phương tiện", plate: "Biển số", estate: "Công ty PnL",
     parks: "Bãi xe", services: "Dịch vụ", lotStatus: "Trạng thái áp dụng bãi",
     from: "Hiệu lực từ", expiry: "Hiệu lực đến", status: "Trạng thái thuê bao", card: "Mã thẻ",
     cardStatus: "Trạng thái thẻ", issuance: "Tình trạng cấp thẻ", warnings: "Cảnh báo", note: "Ghi chú",
   },
   customers: {
-    id: "Mã khách hàng", name: "Tên khách hàng", phone: "Số điện thoại", group: "Nhóm thuê bao", estate: "Khu đô thị",
+    id: "Mã khách hàng", name: "Tên khách hàng", phone: "Số điện thoại", group: "Nhóm thuê bao", estate: "Công ty PnL",
     unit: "Đơn vị", block: "Tòa", apartment: "Căn hộ", status: "Trạng thái", linked: "Số thuê bao",
     face: "Khuôn mặt", source: "Nguồn", email: "Email", identity: "CCCD", address: "Địa chỉ", note: "Ghi chú", ...auditColumns,
   },
   vehicles: {
-    id: "Mã xe", plate: "Biển số", rfid: "Mã thẻ RFID", estate: "Khu đô thị", vehicle: "Loại phương tiện", brand: "Hãng xe",
+    id: "Mã xe", plate: "Biển số", rfid: "Mã thẻ RFID", estate: "Công ty PnL", vehicle: "Loại phương tiện", brand: "Hãng xe",
     color: "Màu xe", status: "Trạng thái", linked: "Số thuê bao", voucher: "Áp dụng voucher", note: "Ghi chú", ...auditColumns,
   },
   services: {
-    id: "Mã dịch vụ", name: "Tên dịch vụ", estate: "Khu đô thị", parks: "Bãi xe áp dụng", vehicle: "Loại phương tiện",
+    id: "Mã dịch vụ", name: "Tên dịch vụ", estate: "Công ty PnL", parks: "Bãi xe áp dụng", vehicle: "Loại phương tiện",
     category: "Kiểu dịch vụ", control: "Chế độ kiểm soát", status: "Trạng thái", linked: "Số thuê bao",
     voucher: "Áp dụng voucher", note: "Ghi chú", ...auditColumns,
   },

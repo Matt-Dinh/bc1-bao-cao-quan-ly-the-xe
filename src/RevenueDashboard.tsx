@@ -209,10 +209,10 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   const exportReport = () => exportFile("BaoCaoDoanhThu", () => ({
     "Thông tin": [{
       "Từ ngày": dateCell(filter.start), "Đến ngày": dateCell(filter.end), "Số liệu đến": dateCell(cutoff),
-      "Khu đô thị": filter.estate ? revenueSelectionLabel(filter.estate, estateName) : "Tất cả trong phạm vi quyền",
+      "Công ty PnL": filter.estate ? revenueSelectionLabel(filter.estate, estateName) : "Tất cả trong phạm vi quyền",
       "Bãi xe": filter.site ? revenueSelectionLabel(filter.site, (id) => siteById(id)?.label ?? id) : "Tất cả", "Loại xe": filter.vehicle.split("|").join(", ") || "Tất cả",
       "Người xuất": actor, "Giờ xuất": new Date(Date.now() + 7 * 3600000),
-    }, ...activeEstates.flatMap((estate) => days.map((day) => ({ "Khu đô thị": estateName(estate), "Ngày doanh thu": dateCell(day),
+    }, ...activeEstates.flatMap((estate) => days.map((day) => ({ "Công ty PnL": estateName(estate), "Ngày doanh thu": dateCell(day),
       "Trạng thái chốt": status(estate, day), "Giờ bắt đầu ngày doanh thu": state.configs.find((row) => row.estate === estate && row.from <= day)?.hour ?? "07:00" })))],
     "1-TongHop": sourceLines(true).map(sourceData),
     "2-ThuTienTheoNgay": dayBreakdown(true).map((row) => dayRow(row.label, row.rows, row.status)),
@@ -256,7 +256,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
     const rows = discountRows(selected, state, split)
     const items = [{ code: "", estate: "", label: totalName, data: discountExport([])[0] }, ...rows]
     exportRows = () => discountExport(rows)
-    table = <><label className="revenue-toggle"><input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />Tách theo khu đô thị</label>
+    table = <><label className="revenue-toggle"><input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />Tách theo công ty PnL</label>
       <DataTable rows={items} rowKey={(row) => `${row.code}/${row.estate}`} data={(row) => row.data}
         link={(row, column, value) => link(value, context(row.label, column, { estate: row.estate, policy: row.code || "*", review: column === "Cần kiểm tra" ? "1" : undefined }))} /></>
   }
@@ -281,14 +281,14 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   if (popup === 6) {
     const monthTotal = subscriptionRow(totalName, subsDetail)
     const rows = [{ estate: "", group: totalName, items: subsDetail }, ...subGroups(subsDetail, split)]
-    exportRows = () => rows.map((row) => ({ ...subscriptionRow(row.group, row.items), ...(split ? { "Khu đô thị": estateName(row.estate) } : {}) }))
+    exportRows = () => rows.map((row) => ({ ...subscriptionRow(row.group, row.items), ...(split ? { "Công ty PnL": estateName(row.estate) } : {}) }))
     table = <><div className="revenue-popup-controls">
       <Field label="Tháng dịch vụ"><Input type="month" max={cutoff.slice(0, 7)} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></Field>
-      <label className="revenue-toggle"><input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />Tách theo khu đô thị</label>
+      <label className="revenue-toggle"><input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />Tách theo công ty PnL</label>
     </div>
       {month === cutoff.slice(0, 7) && <div className="parking-banner warning">Tháng chưa kết thúc</div>}
       {subsDetail.length ? <DataTable rows={rows} rowKey={(row) => `${row.group}/${row.estate}`}
-        data={(row) => ({ ...subscriptionRow(row.group, row.items), ...(split ? { "Khu đô thị": estateName(row.estate) } : {}) })}
+        data={(row) => ({ ...subscriptionRow(row.group, row.items), ...(split ? { "Công ty PnL": estateName(row.estate) } : {}) })}
         link={(row, column, value) => link(value, { label: `${row.group} · ${column}`, month, group: row.group === totalName ? "" : row.group, estate: row.estate,
           amount: column === "Đã thu (₫)" ? "subPaid" : column === "Chưa thu (₫)" ? "subUnpaid" : moneyKey(column) })} /> : <div className="parking-empty">Chưa có dữ liệu SAP của tháng</div>}
       <div className="parking-banner">Tổng doanh thu bãi xe {money(monthlyOperating(month) + Number(monthTotal["Doanh thu (₫)"]))}{!subsDetail.length && " · chưa gồm thuê bao"}</div></>
@@ -375,7 +375,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
         }) : []} />
       </CardChart>
     </div>
-    {popup !== null && <Overlay wide title={`${names[popup]} · Số liệu chi tiết`} subtitle={`${dateSpan(filter.start, filter.end)} · ${filter.estate ? revenueSelectionLabel(filter.estate, estateName) : "Tất cả khu đô thị"}${filter.vehicle && popup !== 2 ? " · " + filter.vehicle.split("|").join(", ") : ""}`}
+    {popup !== null && <Overlay wide title={`${names[popup]} · Số liệu chi tiết`} subtitle={`${dateSpan(filter.start, filter.end)} · ${filter.estate ? revenueSelectionLabel(filter.estate, estateName) : "Tất cả công ty PnL"}${filter.vehicle && popup !== 2 ? " · " + filter.vehicle.split("|").join(", ") : ""}`}
       onClose={() => setPopup(null)} footer={<><ExportButton onClick={() => exportFile("SoLieuDoanhThu", () => ({ "Số liệu": exportRows() }))} />
         <Button onClick={() => setPopup(null)}>Đóng</Button></>}>{table}</Overlay>}
   </>

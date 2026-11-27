@@ -42,8 +42,9 @@ export function tripExport(
   return {
     "Mã lượt": trip.id,
     "Biển số": trip.plate,
-    "Khu đô thị": estates.find((estate) => estate.id === site?.estate)?.name,
+    "Công ty PnL": estates.find((estate) => estate.id === site?.estate)?.name,
     "Bãi xe": site?.name,
+    "Khu đô thị (metadata)": site?.urbanArea || "—",
     "Loại xe": trip.vehicle,
     "Mã thẻ / vé": trip.ticket,
     "Nhóm khách": trip.group,
@@ -199,7 +200,7 @@ export function summaryWorkbook(
   const workbook: Record<string, ExportRow[]> = {
     "Thông tin": [
       {
-        "Khu đô thị":
+        "Công ty PnL":
           estates.find((estate) => estate.id === filters.estate)?.name ??
           "Tất cả trong phạm vi quyền",
         "Bãi xe": siteById(filters.site)?.label ?? "Tất cả",

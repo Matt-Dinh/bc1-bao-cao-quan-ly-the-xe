@@ -124,7 +124,7 @@ export default function ReportDashboard({
   const scopeLabel = [
     filters.estate
       ? estates.find((estate) => estate.id === filters.estate)?.short
-      : "Tất cả khu đô thị",
+      : "Tất cả công ty PnL",
     filters.park || "Tất cả bãi xe",
     filters.type,
     filters.vehicle,

@@ -41,7 +41,7 @@ export function ThinSample({ n, children }: { n: number; children: ReactNode }) 
 }
 
 const classifications = ["Loại xe", "Sự kiện / Không sự kiện", "Loại khách"] as const
-const splits = ["Không tách", "Khu đô thị", "Bãi xe"] as const
+const splits = ["Không tách", "Công ty PnL", "Bãi xe"] as const
 type Classification = typeof classifications[number]
 type Split = typeof splits[number]
 type Breakdown = { label: string; rows: BehaviorArrival[]; patch: NonNullable<Parameters<Drill>[1]> }
@@ -281,8 +281,8 @@ export function ReturningReport({ data, drill, open, total }: {
   }))
   return <>
     <BehaviorPanel title="Khách quay lại theo loại xe" note={data.historyDays < 90
-      ? `Khách quen là biển số đã gửi xe tại khu đô thị trong ${data.historyDays} ngày có dữ liệu trước kỳ. Không áp dụng cho Xe đạp.`
-      : "Khách quen là biển số đã gửi xe tại khu đô thị trong 90 ngày trước kỳ. Không áp dụng cho Xe đạp."}>
+      ? `Khách quen là biển số đã gửi xe tại công ty PnL trong ${data.historyDays} ngày có dữ liệu trước kỳ. Không áp dụng cho Xe đạp.`
+      : "Khách quen là biển số đã gửi xe tại công ty PnL trong 90 ngày trước kỳ. Không áp dụng cho Xe đạp."}>
       <ParkingTable rows={byType} rowKey={({ label }) => label} rowClass={({ label }) => label === total ? "behavior-row-total" : ""} columns={[
         { label: "Loại xe", cell: ({ label }) => label },
         { label: "Lượt đến", numeric: true, cell: (row) => <Count n={row.arrivals.length} label={`${row.label} · Lượt đến`} drill={drill} patch={row.scope} /> },

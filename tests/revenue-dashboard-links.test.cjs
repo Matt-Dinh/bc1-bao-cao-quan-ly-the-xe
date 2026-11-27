@@ -268,7 +268,7 @@ test("lookup filters respect scope permissions, can be removed, and share card-m
   assert.ok(result.list.every((row) => row.estate === "A"))
   const html = renderToStaticMarkup(React.createElement(Filters, { screen: "revenue-lookup", filter, cutoff: filter.end,
     access: parking.demoAccess, params: paramsFor({ ...filter, amount: "lost", reason: "Thu thiếu" }), state, ledger, update() {} }))
-  for (const label of ["Tất cả khu đô thị", "Tất cả bãi xe", "Phương tiện", "Chọn nhiều", "Áp dụng", "date-range", "Tháng này", "Tháng trước", "7 ngày trước", "Số liệu từ báo cáo: Thất thu", "Lý do thất thu: Thu thiếu", "Nguồn thu", "Tình trạng thu tiền"]) assert.ok(html.includes(label), label)
+  for (const label of ["Tất cả công ty PnL", "Tất cả bãi xe", "Phương tiện", "Chọn nhiều", "Áp dụng", "date-range", "Tháng này", "Tháng trước", "7 ngày trước", "Số liệu từ báo cáo: Thất thu", "Lý do thất thu: Thu thiếu", "Nguồn thu", "Tình trạng thu tiền"]) assert.ok(html.includes(label), label)
   assert.ok(!html.includes("Chỉ tiêu đối chiếu"))
   assert.ok(!html.includes("30 ngày trước"))
   const cleared = select({ ...filter })

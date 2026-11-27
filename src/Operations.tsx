@@ -57,6 +57,7 @@ import {
   customerGroups,
   date,
   estates,
+  parkUrbanArea,
   fmt,
   normalize,
   today,
@@ -1154,7 +1155,8 @@ export default function Operations({
                           "Trạng thái sau": event.after.status,
                         } : { "Trạng thái": screen === "lookup" ? lookupCardStatus(c, lookupResult?.asOf ?? today) : c.status }),
                         ...(reportLookup ? {
-                          "Khu đô thị": estates.find((e) => e.id === c.estate)?.name || "—",
+                          "Công ty PnL": estates.find((e) => e.id === c.estate)?.name || "—",
+                          "Khu đô thị (metadata)": parkUrbanArea(c.estate, c.park) || "—",
                           "Mốc tính": reportLookup.period,
                           ...(!event ? {
                             "Hiệu lực đến": date(c.expiry),
@@ -2673,8 +2675,12 @@ export default function Operations({
                 ["Trạng thái tra cứu", detailStatus],
                 ["Kho bãi", detail.park],
                 [
-                  "Khu đô thị",
+                  "Công ty PnL",
                   estates.find((e) => e.id === detail.estate)?.name || "—",
+                ],
+                [
+                  "Khu đô thị (metadata)",
+                  parkUrbanArea(detail.estate, detail.park) || "—",
                 ],
                 ["Lô nhập", detail.batch],
                 ["Chủ thẻ", detail.owner],

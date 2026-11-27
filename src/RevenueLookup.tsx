@@ -31,7 +31,8 @@ const columns = [
 ]
 const moreColumns = [
   "Giờ ra / lập",
-  "Khu đô thị",
+  "Công ty PnL",
+  "Khu đô thị (metadata)",
   "Làn ra",
   "Loại xe",
   "Biển số",
@@ -81,7 +82,7 @@ export default function RevenueLookup({ ledger, state, access, filter, cutoff, p
   const drillColumn = titleMeasure ? `${titleMeasure.replace(" (₫)", "")} đối chiếu (₫)` : ""
   const exportDetails = (row: LedgerRow) => ({ ...ledgerRow(row, state), ...(measure ? { [drillColumn]: valueFor(row) } : {}) })
   const subscriptionData = (row: NonNullable<typeof subscriptions>[number]) => ({
-    "Số hợp đồng": row.id, "Khách thuê bao": row.customer, "Khu đô thị": estateName(row.estate), "Nhóm": row.group, "Tháng": row.month,
+    "Số hợp đồng": row.id, "Khách thuê bao": row.customer, "Công ty PnL": estateName(row.estate), "Nhóm": row.group, "Tháng": row.month,
     "Doanh thu (₫)": row.gross, "Đã thu (₫)": row.paid ? row.gross : 0, "Chưa thu (₫)": row.paid ? 0 : row.gross,
   })
   const exportList = () => exportFile("TraCuuGiaoDich", () => ({

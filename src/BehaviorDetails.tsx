@@ -32,7 +32,7 @@ export function EventsReport({ summaries, total, drill, open }: {
       empty="Không có sự kiện phù hợp trong kỳ báo cáo." columns={[
         { label: "Sự kiện", cell: ({ event }) => event ? <div className="behavior-stacked">
           <TextLink onClick={() => open(event.id)}>{event.name}</TextLink><small>{event.id} · {event.type}</small></div> : total },
-        { label: "Khu đô thị / Bãi xe", cell: ({ event }) => event ? <div className="behavior-stacked">{estateName(event.estate)}
+        { label: "Công ty PnL / Bãi xe", cell: ({ event }) => event ? <div className="behavior-stacked">{estateName(event.estate)}
           <small className="behavior-wrap">{eventScope(event)}</small></div> : "—" },
         { label: "Thời gian", cell: ({ event, partial }) => event ? <div className="behavior-stacked">{eventPeriod(event)}{partial && <small>Một phần ngoài kỳ</small>}</div> : "—" },
         { label: "Lượt sự kiện", numeric: true, cell: ({ event, rows }) => <Count n={rows.length} label={event?.name ?? total} drill={drill} patch={patch(event)} /> },
@@ -69,7 +69,7 @@ export function EventDetail({ summary, close, manage, drill }: {
       <Button variant="primary" disabled={!rows.length} onClick={() => drill(event.name, { bEvent: event.id })}>Xem {fmt(rows.length)} lượt</Button></>}>
     <div className="behavior-detail">
       <dl className="behavior-detail-meta">
-        <div><dt>Loại sự kiện</dt><dd>{event.type}</dd></div><div><dt>Khu đô thị</dt><dd>{estateName(event.estate)}</dd></div>
+        <div><dt>Loại sự kiện</dt><dd>{event.type}</dd></div><div><dt>Công ty PnL</dt><dd>{estateName(event.estate)}</dd></div>
         <div><dt>Phạm vi bãi</dt><dd>{eventScope(event)}</dd></div><div><dt>Thời gian</dt><dd>{eventPeriod(event)}</dd></div>
         <div><dt>Lượt tăng thêm</dt><dd>{signed(summary.gain)}</dd></div>
       </dl>

@@ -61,7 +61,7 @@ test("trip lookup uses the existing card multi-select for operational and behavi
     lookup: { params, error() { return '' }, fields: (params, update) => React.createElement(TripLookupFields, { params, update, data: null }) },
   }))
   assert.equal((html.match(/aria-haspopup="dialog"/g) || []).length, 10)
-  for (const label of ['Khu đô thị', 'Bãi xe', 'Phương tiện', 'Trạng thái lượt xe', 'Loại khách', 'Làn xe', 'Loại ngày', 'Cảnh báo', 'Sự kiện', 'Nhóm thời gian lưu trú'])
+  for (const label of ['Công ty PnL', 'Bãi xe', 'Phương tiện', 'Trạng thái lượt xe', 'Loại khách', 'Làn xe', 'Loại ngày', 'Cảnh báo', 'Sự kiện', 'Nhóm thời gian lưu trú'])
     assert.ok(html.includes(`aria-label="${label}" aria-haspopup="dialog"`), label)
   for (const label of ['Ô tô', 'Xe máy', 'Vãng lai', 'VIP', 'Làn vào 1', 'Làn ra 1'])
     assert.ok(html.includes(`class="lookup-status-tag">${label}`), label)

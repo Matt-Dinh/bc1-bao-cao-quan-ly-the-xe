@@ -78,6 +78,7 @@ import {
   matchParkFilter,
   maxDate,
   normalize,
+  parkUrbanArea,
   percent,
   screens,
   splitFilter,
@@ -759,7 +760,7 @@ function App() {
             "Báo cáo": title.title,
             "Ngày chốt": new Date(applied.end),
             "Dữ liệu chốt đến": new Date(maxDate),
-            "Khu đô thị": formatEstateFilter(applied.estate),
+            "Công ty PnL": formatEstateFilter(applied.estate),
             "Bãi xe": formatParkFilter(applied.park),
             "Loại thẻ": applied.type ? splitFilter(applied.type).join(", ") : "Tất cả",
             "Phương tiện": applied.vehicle ? splitFilter(applied.vehicle).join(", ") : "Tất cả",
@@ -776,7 +777,7 @@ function App() {
             "Từ ngày": new Date(applied.start),
             "Đến ngày": new Date(applied.end),
             "Dữ liệu chốt đến": new Date(maxDate),
-            "Khu đô thị": formatEstateFilter(applied.estate),
+            "Công ty PnL": formatEstateFilter(applied.estate),
             "Bãi xe": formatParkFilter(applied.park),
             "Loại thẻ": applied.type ? splitFilter(applied.type).join(", ") : "Tất cả",
             "Phương tiện": applied.vehicle ? splitFilter(applied.vehicle).join(", ") : "Tất cả",
@@ -814,8 +815,9 @@ function App() {
                   park: p,
                 })
                 return {
-                  "Khu đô thị": e.name,
+                  "Công ty PnL": e.name,
                   "Kho bãi": p,
+                  "Khu đô thị (metadata)": parkUrbanArea(e.id, p) || "—",
                   "Tồn kho đầu kỳ": v[0],
                   "Lưu hành đầu kỳ": v[1],
                   "Nhập mới": v[2],
@@ -836,7 +838,7 @@ function App() {
           "3-LuuHanh",
           selectedEstates.flatMap((e) =>
             dashboard.groups.map((group) => ({
-              "Khu đô thị": e.name,
+              "Công ty PnL": e.name,
               [groupBy]: group.label,
               "Đang lưu hành": group.cards.filter((c) => c.estate === e.id)
                 .length,
@@ -862,7 +864,7 @@ function App() {
         add(
           "4-CanhBao",
           selectedEstates.map((e) => ({
-            "Khu đô thị": e.name,
+            "Công ty PnL": e.name,
             ...Object.fromEntries(
               cardAlertIds.map((id) => [
                 alertNames[id],
@@ -917,7 +919,7 @@ function App() {
                         : c.type === "Thuê bao tháng" && c.group === category),
               )
               return {
-                "Khu đô thị": e.name,
+                "Công ty PnL": e.name,
                 [groupBy]: category,
                 "Đang lưu hành": rows.length,
                 "Đang hoạt động": rows.filter(
@@ -969,9 +971,9 @@ function App() {
         {!extra && (
           <>
             <CardLookupMultiFilter
-              label="Khu đô thị"
+              label="Công ty PnL"
               value={draftEstates}
-              allLabel="Tất cả khu đô thị"
+              allLabel="Tất cả công ty PnL"
               options={estates.map(({ id, name }) => ({ value: id, label: name }))}
               onChange={(selectedEstates) => {
                 const keptParks = draftParks.filter((key) =>
@@ -993,7 +995,7 @@ function App() {
               value={draftParks}
               allLabel="Tất cả bãi xe"
               options={parkChoices}
-              note="Tên khu đô thị đi kèm giúp phân biệt các bãi xe trùng tên."
+              note="Tên công ty PnL đi kèm giúp phân biệt các bãi xe trùng tên."
               onChange={(selectedParks) => update("park", selectedParks.join("|"))}
             />
             <CardLookupMultiFilter
@@ -1147,7 +1149,7 @@ function App() {
                     </span>
                     Tổng cộng{" "}
                     <span className="row-count">
-                      {selectedEstates.length} khu đô thị
+                      {selectedEstates.length} công ty PnL
                     </span>
                   </td>
                   {sumValues.map((n, i) => (
@@ -1268,7 +1270,7 @@ function App() {
           <div className="table-bottom">
             <span>
               <span className="table-dot" />
-              {selectedEstates.length} khu đô thị{" "}
+              {selectedEstates.length} công ty PnL{" "}
               <span className="sub-divider" />
               {selectedEstates.reduce(
                 (count, e) =>
@@ -1310,8 +1312,8 @@ function App() {
             <div>
               <Heading level={3}>Cách đọc báo cáo</Heading>
               <div>
-                Tồn kho được quản lý riêng tại từng bãi xe và tổng hợp lên khu
-                đô thị. Các chỉ tiêu cấp ra, thu về và mất / hỏng được tính theo{" "}
+                Tồn kho được quản lý riêng tại từng bãi xe và tổng hợp lên công
+                ty PnL. Các chỉ tiêu cấp ra, thu về và mất / hỏng được tính theo{" "}
                 <strong>số lần phát sinh</strong>.
               </div>
             </div>
@@ -1324,7 +1326,7 @@ function App() {
               <Heading level={3}>Lưu ý về định mức</Heading>
               <div>
                 <span className="text-red">Tỷ lệ có biểu tượng cảnh báo</span>{" "}
-                là tỷ lệ mất / hỏng vượt định mức riêng của khu đô thị.{" "}
+                là tỷ lệ mất / hỏng vượt định mức riêng của công ty PnL.{" "}
                 <Button variant="link" onClick={() => navigate("settings")}>
                   Xem cấu hình <ArrowRight size={12} />
                 </Button>
@@ -1444,7 +1446,7 @@ function App() {
                   onChange={(e) => setSplit(e.target.checked)}
                 />
                 <span className="switch-track" />
-                Tách theo khu đô thị
+                Tách theo công ty PnL
               </Label>
             </div>
           </div>
@@ -1453,7 +1455,7 @@ function App() {
               <thead>
                 <tr>
                   <th>
-                    {split ? "Khu đô thị / " : ""}
+                    {split ? "Công ty PnL / " : ""}
                     {groupBy}
                   </th>
                   {[
@@ -1823,8 +1825,8 @@ function App() {
         (e) => !parkingAccess.estate || e.id === parkingAccess.estate,
       )
       const rows = scoped.map((e) => ({
-        "Khu đô thị": e.name,
-        "Mã KĐT": e.code,
+        "Công ty PnL": e.name,
+        "Mã công ty PnL": e.code,
         "Sắp hết hạn (ngày)": thresholds[e.id].expiry,
         "Định mức mất / hỏng (%)": thresholds[e.id].loss,
         "Không sử dụng (ngày)": thresholds[e.id].unused,
@@ -1880,7 +1882,7 @@ function App() {
         <div className="settings-info">
           <Info size={16} />
           <span>
-            Tham số được thiết lập theo khu đô thị. Thay đổi chỉ áp dụng từ ngày
+            Tham số được thiết lập theo công ty PnL. Thay đổi chỉ áp dụng từ ngày
             hiệu lực, không làm thay đổi báo cáo của các ngày trước.
           </span>
         </div>
@@ -1894,9 +1896,9 @@ function App() {
             <Field label="Tìm kiếm">
               <Input
                 type="search"
-                aria-label="Tìm khu đô thị"
+                aria-label="Tìm công ty PnL"
                 maxLength={100}
-                placeholder="Tên hoặc mã khu đô thị…"
+                placeholder="Tên hoặc mã công ty PnL…"
                 value={settingsFilterDraft.q}
                 onChange={(e) =>
                   setSettingsFilterDraft((prev) => ({
@@ -1907,9 +1909,9 @@ function App() {
               />
             </Field>
             <CardLookupMultiFilter
-              label="Khu đô thị"
+              label="Công ty PnL"
               value={settingsFilterDraft.estates}
-              allLabel="Tất cả khu đô thị"
+              allLabel="Tất cả công ty PnL"
               options={scopedEstates.map((e) => ({
                 value: e.id,
                 label: e.name,
@@ -1937,7 +1939,7 @@ function App() {
           <div className="op-table-toolbar lookup-table-toolbar">
             <div className="lookup-result-summary">
               <span className="count-text" aria-live="polite">
-                <strong>{fmt(visibleEstates.length)}</strong> khu đô thị
+                <strong>{fmt(visibleEstates.length)}</strong> công ty PnL
               </span>
             </div>
             <Button onClick={() => setSettingsHistoryOpen(true)}>
@@ -1952,7 +1954,7 @@ function App() {
               <table className="data-table op-table">
                 <thead>
                   <tr>
-                    <th>Khu đô thị</th>
+                    <th>Công ty PnL</th>
                     <th className="parking-number">
                       Sắp hết hạn <span className="header-unit">(ngày)</span>
                     </th>
@@ -2031,12 +2033,12 @@ function App() {
             </div>
           ) : (
             <div className="parking-empty">
-              <p>Không có khu đô thị phù hợp</p>
+              <p>Không có công ty PnL phù hợp</p>
               <Button onClick={clearSettingsFilters}>Xóa bộ lọc</Button>
             </div>
           )}
           <div className="table-bottom">
-            <span>{scopedEstates.length} khu đô thị trong phạm vi quyền</span>
+            <span>{scopedEstates.length} công ty PnL trong phạm vi quyền</span>
             <span>
               <ShieldCheck size={14} />
               Chỉ người có quyền mới có thể sửa tham số
@@ -2511,8 +2513,8 @@ function App() {
                   <Field label="Vai trò minh họa"><Select value={parkingAccess.role}
                     options={Object.entries(parkingRoles).map(([value, label]) => ({ value, label }))}
                     onChange={(e) => changeParkingAccess({ role: e.target.value as Role, estate: parkingAccess.estate })} /></Field>
-                  <Field label="Phạm vi khu đô thị"><Select value={parkingAccess.estate}
-                    options={[{ value: "", label: "Tất cả khu đô thị" }, ...estates.map((estate) => ({ value: estate.id, label: estate.name }))]}
+                  <Field label="Phạm vi công ty PnL"><Select value={parkingAccess.estate}
+                    options={[{ value: "", label: "Tất cả công ty PnL" }, ...estates.map((estate) => ({ value: estate.id, label: estate.name }))]}
                     onChange={(e) => changeParkingAccess({ ...parkingAccess, estate: e.target.value })} /></Field>
                 </div>
               )}
@@ -2768,7 +2770,7 @@ function App() {
                 <div>
                   <strong>Số liệu đang được kiểm tra</strong>
                   <span>
-                    Vinhomes Smart City có số liệu đối soát không khớp. Hệ thống
+                    Vincom Retail có số liệu đối soát không khớp. Hệ thống
                     đã gửi thông tin cho IT kiểm tra.
                   </span>
                 </div>
@@ -2786,7 +2788,7 @@ function App() {
                 </Heading>
                 <span className="muted">
                   {previewState === "denied"
-                    ? "Vui lòng liên hệ quản trị viên để được cấp quyền khu đô thị."
+                    ? "Vui lòng liên hệ quản trị viên để được cấp quyền công ty PnL."
                     : "Vui lòng thử lại. Bộ lọc của bạn vẫn được giữ nguyên. Mã tham chiếu: BC-1029."}
                 </span>
                 <Button
@@ -3104,8 +3106,9 @@ function App() {
                   ["Lô nhập", detail.batch],
                   ["Nhà cung cấp", "Công ty CP Công nghệ Việt"],
                   ["Ngày nhập kho", "01/09/2026"],
-                  ["Khu đô thị", estateName(detail.estate)],
+                  ["Công ty PnL", estateName(detail.estate)],
                   ["Bãi phân bổ", detail.park || "—"],
+                  ["Khu đô thị (metadata)", parkUrbanArea(detail.estate, detail.park) || "—"],
                   ["Hiệu lực từ", date(detail.issued)],
                   ["Hiệu lực đến", date(detail.expiry)],
                   [
@@ -3259,7 +3262,7 @@ function App() {
             <Building2 size={19} />
             <div>
               <strong>{estateName(editing)}</strong>
-              <span>Tham số cảnh báo theo khu đô thị</span>
+              <span>Tham số cảnh báo theo công ty PnL</span>
             </div>
           </div>
           <Form

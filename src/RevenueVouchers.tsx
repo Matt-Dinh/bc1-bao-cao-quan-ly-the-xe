@@ -73,7 +73,7 @@ export default function RevenueVouchers({ state, ledger, access, filter, cutoff,
     "Hiệu lực đến": source.until.split("-").reverse().join("/"), "Trạng thái": source.active ? "Hoạt động" : "Không hoạt động", "Thao tác": "",
   })
   const unitRows = units.filter((unit) => (!query || normalize(`${unit.id} ${unit.name} ${unit.contract}`).includes(normalize(query))))
-  const unitData = (unit: VoucherUnit): ExportRow => ({ "Đơn vị nhận voucher": unit.name, "Mã đơn vị": unit.id, "Loại đơn vị": unit.type, "Khu đô thị": estateName(unit.estate), "Hợp đồng / vị trí": unit.contract,
+  const unitData = (unit: VoucherUnit): ExportRow => ({ "Đơn vị nhận voucher": unit.name, "Mã đơn vị": unit.id, "Loại đơn vị": unit.type, "Công ty PnL": estateName(unit.estate), "Hợp đồng / vị trí": unit.contract,
     "Nguồn đang hoạt động": workspace.sources.filter((source) => source.unit === unit.id && source.active).length, "Trạng thái": unit.active ? "Hoạt động" : "Không hoạt động", "Thao tác": "" })
   const historyData = (row: VoucherApplication): ExportRow => ({ "Mã voucher": row.code, "Nguồn phát hành": row.sourceName,
     "Đơn vị nhận": row.recipient.name, "Loại nghiệp vụ": voucherPurposes[row.purpose], "Mã lượt": row.tripId,

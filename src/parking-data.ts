@@ -191,7 +191,7 @@ const sampleThresholds = (): Threshold[] => {
       id: "thr-C-1",
       estate: "C",
       hours: 60,
-      note: "Điều chỉnh riêng cho bãi hầm T1, T2 mật độ cao.",
+      note: "Điều chỉnh riêng cho bãi triển lãm mật độ cao dịp sự kiện.",
       effective: "2026-10-01",
       actor: "Admin Local",
       updated: "2026-09-26T11:30:00",
@@ -203,10 +203,10 @@ const sampleThresholdHistory = (thresholds: Threshold[]): Audit[] => {
   const a1 = byId.get("thr-A-1"), a2 = byId.get("thr-A-2"), a3 = byId.get("thr-A-3")
   const b2 = byId.get("thr-B-2"), c1 = byId.get("thr-C-1")
   const entries: Audit[] = []
-  if (a3) entries.push({ id: "hist-thr-1", kind: "thresholds", at: a3.updated, actor: a3.actor, action: "Thêm khai báo", scope: "A", detail: "Vinhomes Ocean Park", after: a3 })
-  if (b2) entries.push({ id: "hist-thr-2", kind: "thresholds", at: b2.updated, actor: b2.actor, action: "Hủy khai báo", scope: "B", detail: "Vinhomes Smart City", before: { ...b2, canceled: false }, after: b2 })
-  if (c1) entries.push({ id: "hist-thr-3", kind: "thresholds", at: c1.updated, actor: c1.actor, action: "Thêm khai báo", scope: "C", detail: "Vinhomes Times City", after: c1 })
-  if (a1 && a2) entries.push({ id: "hist-thr-4", kind: "thresholds", at: a2.updated, actor: a2.actor, action: "Thêm khai báo", scope: "A", detail: "Vinhomes Ocean Park", before: a1, after: a2 })
+  if (a3) entries.push({ id: "hist-thr-1", kind: "thresholds", at: a3.updated, actor: a3.actor, action: "Thêm khai báo", scope: "A", detail: "Vinhomes", after: a3 })
+  if (b2) entries.push({ id: "hist-thr-2", kind: "thresholds", at: b2.updated, actor: b2.actor, action: "Hủy khai báo", scope: "B", detail: "Vincom Retail", before: { ...b2, canceled: false }, after: b2 })
+  if (c1) entries.push({ id: "hist-thr-3", kind: "thresholds", at: c1.updated, actor: c1.actor, action: "Thêm khai báo", scope: "C", detail: "VEC", after: c1 })
+  if (a1 && a2) entries.push({ id: "hist-thr-4", kind: "thresholds", at: a2.updated, actor: a2.actor, action: "Thêm khai báo", scope: "A", detail: "Vinhomes", before: a1, after: a2 })
   return entries
 }
 const sampleSettings = (): ParkingSettings => {

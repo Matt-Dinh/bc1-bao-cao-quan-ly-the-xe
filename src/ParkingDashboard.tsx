@@ -397,7 +397,7 @@ export default function ParkingDashboard({
   const byShift = params.get("flow") === "Ca"
   const guest = parkingGroups.find((item) => item === params.get("guest")) ?? ""
   const utilizationMode =
-    params.get("unit") || (data.bySite.length > 12 ? "Khu đô thị" : "Bãi")
+    params.get("unit") || (data.bySite.length > 12 ? "Công ty PnL" : "Bãi")
   const allDuration = useMemo(
     () => durationStats(data.periodTrips, settings, filters, data.days),
     [data, settings, filters],
@@ -1323,7 +1323,7 @@ export default function ParkingDashboard({
     )
   const chartUnits = [
     { id: "total", label: "Toàn bộ", total, ids: undefined },
-    ...(utilizationMode === "Khu đô thị"
+    ...(utilizationMode === "Công ty PnL"
       ? data.byEstate.map((estate) => ({
           id: estate.id,
           label: estate.short,
@@ -1703,7 +1703,7 @@ export default function ParkingDashboard({
           </div>
           {popup.kind === "use" && <div className="parking-inline mb-3">
             <span className="field-label">Nhóm trên biểu đồ</span>
-            <Segments options={["Khu đô thị", "Bãi"]} value={utilizationMode}
+            <Segments options={["Công ty PnL", "Bãi"]} value={utilizationMode}
               change={(value) => update({ unit: value })} />
           </div>}
           {popup.kind === "use" &&

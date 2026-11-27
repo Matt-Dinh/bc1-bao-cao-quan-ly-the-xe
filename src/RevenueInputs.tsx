@@ -16,9 +16,9 @@ import { PagedData, ReasonDialog } from "./RevenueOperations"
 import { revenueMatches } from "./revenue-filter-values"
 import type { RevenueOperationProps } from "./RevenueOperations"
 
-const paperHeaders = ["Ngày doanh thu", "Ca", "Khu đô thị", "Mã bãi", "Loại xe", "Series từ", "Series đến", "Số lượt", "Thành tiền (₫)", "Phương thức"]
+const paperHeaders = ["Ngày doanh thu", "Ca", "Công ty PnL", "Mã bãi", "Loại xe", "Series từ", "Series đến", "Số lượt", "Thành tiền (₫)", "Phương thức"]
 const paperData = (row: PaperRow): ExportRow => ({
-  "Ngày doanh thu": dateCell(row.day), "Ca": row.shift, "Khu đô thị": siteById(row.site)?.estate, "Mã bãi": row.site,
+  "Ngày doanh thu": dateCell(row.day), "Ca": row.shift, "Công ty PnL": siteById(row.site)?.estate, "Mã bãi": row.site,
   "Loại xe": row.vehicle, "Series từ": row.from, "Series đến": row.to, "Số lượt": row.to - row.from + 1,
   "Thành tiền (₫)": row.amount, "Phương thức": row.method,
 })
@@ -81,7 +81,7 @@ export function RevenuePaper({ state, trips, parking, access, filter, cutoff, ac
           vehicle: String(cells["Loại xe"]).trim() as PaperRow["vehicle"], from: Number(cells["Series từ"]), to: Number(cells["Series đến"]),
           amount: String(cells["Thành tiền (₫)"]).trim() ? Number(cells["Thành tiền (₫)"]) : NaN,
           method: (String(cells["Phương thức"]).trim() || "Tiền mặt") as Method }
-        const issue = validate(row, state) || (String(cells["Khu đô thị"]).trim() !== siteById(row.site)?.estate ? "Mã khu đô thị không khớp bãi." : "") ||
+        const issue = validate(row, state) || (String(cells["Công ty PnL"]).trim() !== siteById(row.site)?.estate ? "Mã công ty PnL không khớp bãi." : "") ||
           (Number(cells["Số lượt"]) !== row.to - row.from + 1 ? "Số lượt phải bằng số series." : "")
         const duplicate = !issue && accepted.some((other) => overlap(other, row))
         if (!issue && !duplicate) accepted.push(row)
@@ -108,7 +108,7 @@ export function RevenuePaper({ state, trips, parking, access, filter, cutoff, ac
   }
   const data = (row: PaperBatch) => ({
     "Mã lần nhập": row.id, "Thời điểm nhập": timestampCell(row.at), "Người nhập": row.actor,
-    "Khu đô thị · bãi": [...new Set(row.rows.map((item) => siteById(item.site)?.label))].join(", "),
+    "Công ty PnL · bãi": [...new Set(row.rows.map((item) => siteById(item.site)?.label))].join(", "),
     "Ngày doanh thu": [...new Set(row.rows.map((item) => item.day))].sort().join(", "),
     "Số dòng": row.rows.length, "Số lượt": row.rows.reduce((sum, row) => sum + row.to - row.from + 1, 0),
     "Thành tiền (₫)": row.rows.reduce((sum, row) => sum + row.amount, 0), "Trạng thái": row.canceled ? "Đã hủy" : "Đã nhập",
@@ -132,7 +132,7 @@ export function RevenuePaper({ state, trips, parking, access, filter, cutoff, ac
       <div className="parking-inline"><Field label="Tệp vé giấy"><Input type="file" accept=".xlsx,.xls" disabled={busy}
         onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPreview([]); setError("") }} /></Field>
         <TextLink onClick={() => exportFile("MauVeGiay", () => ({ "Mẫu": [Object.fromEntries(paperHeaders.map((key) => [key, ""]))],
-          "Mã bãi": sites.map((site) => ({ "Mã bãi": site.id, "Bãi xe": site.label, "Khu đô thị": site.estate })) }))}>Tải file mẫu</TextLink></div>
+          "Mã bãi": sites.map((site) => ({ "Mã bãi": site.id, "Bãi xe": site.label, "Công ty PnL": site.estate })) }))}>Tải file mẫu</TextLink></div>
       {error && <p className="field-message" role="alert">{error}</p>}
       {!!preview.length && <>
         <div className="parking-toolbar"><ParkingTabs options={["Tất cả", "Hợp lệ", "Lỗi dữ liệu", "Trùng lặp"]} value={tab} change={setTab}
@@ -202,7 +202,7 @@ export function RevenueReceipts({ state, trips, parking, access, filter, actor, 
         actor, "Lập phiếu thu", customer.estate, JSON.stringify(row))
     })) { setDraft(null); onFormClose?.(); notify("Đã lập phiếu thu.") }
   }
-  const data = (row: Receipt) => ({ "Số phiếu": row.id, "Ngày lập": timestampCell(row.at), "Khu đô thị": estateName(siteById(row.site)?.estate ?? ""),
+  const data = (row: Receipt) => ({ "Số phiếu": row.id, "Ngày lập": timestampCell(row.at), "Công ty PnL": estateName(siteById(row.site)?.estate ?? ""),
     "Khách thuê bao": row.customer, "Biển số": row.plate, "Mã thẻ mới": row.card, "Mã thẻ cũ": row.previous, "Loại cấp": row.kind, "Lý do cấp lại": row.reason,
     "Số tiền (₫)": row.amount, "Phương thức": row.method, "Trạng thái": row.canceled ? "Đã hủy" : "Hiệu lực",
     "Ghi chú": row.note, "Lý do hủy": row.canceled, "Thao tác": "",

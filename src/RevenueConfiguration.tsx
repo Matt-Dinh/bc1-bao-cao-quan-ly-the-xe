@@ -364,7 +364,7 @@ export function RevenueConfiguration({
   })
 
   const configData = (row: Config) => ({
-    "Khu đô thị": estateName(row.estate),
+    "Công ty PnL": estateName(row.estate),
     "Giờ bắt đầu": row.hour,
     "Áp dụng từ": dateCell(row.from),
     "VAT (%)": `${row.vat}%`,
@@ -473,7 +473,7 @@ export function RevenueConfiguration({
         <span>
           {policies
             ? "Chính sách miễn / giảm áp dụng theo thứ tự ưu tiên từ nhỏ đến lớn. Khi không chọn bãi cụ thể, chính sách áp dụng cho tất cả bãi trong phạm vi."
-            : "Cấu hình doanh thu được thiết lập theo từng khu đô thị. Thay đổi giờ bắt đầu ngày doanh thu và thuế suất VAT chỉ áp dụng từ ngày hiệu lực, không làm thay đổi dữ liệu đã chốt."}
+            : "Cấu hình doanh thu được thiết lập theo từng công ty PnL. Thay đổi giờ bắt đầu ngày doanh thu và thuế suất VAT chỉ áp dụng từ ngày hiệu lực, không làm thay đổi dữ liệu đã chốt."}
         </span>
       </div>
 
@@ -505,9 +505,9 @@ export function RevenueConfiguration({
           </div>
           <div className="filter-grid lookup-filter-row">
             <CardLookupMultiFilter
-              label="Khu đô thị"
+              label="Công ty PnL"
               value={filterDraft.estates}
-              allLabel="Tất cả khu đô thị"
+              allLabel="Tất cả công ty PnL"
               options={permitted.map((item) => ({ value: item.id, label: item.name }))}
               onChange={(estates) => {
                 const keptSites = filterDraft.sites.filter((id) =>
@@ -515,7 +515,7 @@ export function RevenueConfiguration({
                 )
                 setScopeNotice(
                   keptSites.length !== filterDraft.sites.length
-                    ? "Đã bỏ các bãi xe không thuộc khu đô thị vừa chọn. Vui lòng kiểm tra lại trước khi áp dụng."
+                    ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn. Vui lòng kiểm tra lại trước khi áp dụng."
                     : "",
                 )
                 setFilterDraft((prev) => ({ ...prev, estates, sites: keptSites }))
@@ -563,15 +563,15 @@ export function RevenueConfiguration({
                 type="search"
                 aria-label="Tìm cấu hình doanh thu"
                 maxLength={100}
-                placeholder="Tên khu đô thị, mã TTTM, mã SAP…"
+                placeholder="Tên công ty PnL, mã TTTM, mã SAP…"
                 value={filterDraft.q}
                 onChange={(e) => setFilterDraft((prev) => ({ ...prev, q: e.target.value }))}
               />
             </Field>
             <CardLookupMultiFilter
-              label="Khu đô thị"
+              label="Công ty PnL"
               value={filterDraft.estates}
-              allLabel="Tất cả khu đô thị"
+              allLabel="Tất cả công ty PnL"
               options={permitted.map((item) => ({ value: item.id, label: item.name }))}
               onChange={(estates) => setFilterDraft((prev) => ({ ...prev, estates }))}
             />
@@ -592,7 +592,7 @@ export function RevenueConfiguration({
           <div className="lookup-result-summary">
             <span className="count-text" aria-live="polite">
               <strong>{fmt(policies ? policyRows.length : configRows.length)}</strong>{" "}
-              {policies ? "chính sách" : "khu đô thị"}
+              {policies ? "chính sách" : "công ty PnL"}
             </span>
           </div>
           <Button onClick={() => setShowHistory(true)}>
@@ -994,7 +994,7 @@ export function RevenueConfiguration({
           subtitle={
             policies
               ? "Các thay đổi chính sách miễn / giảm."
-              : "Các thay đổi cấu hình doanh thu theo khu đô thị."
+              : "Các thay đổi cấu hình doanh thu theo công ty PnL."
           }
           onClose={() => setShowHistory(false)}
           footer={<Button onClick={() => setShowHistory(false)}>Đóng</Button>}

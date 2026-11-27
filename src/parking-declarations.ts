@@ -115,7 +115,7 @@ export function validateDeclaration(
         (!access.estate || access.estate === estate.id),
     )
   )
-    errors.estate = "Vui lòng chọn khu đô thị."
+    errors.estate = "Vui lòng chọn công ty PnL."
   if (!isDay(draft.effective)) errors.effective = "Vui lòng chọn ngày áp dụng."
   else if (kind !== "holidays" && draft.effective <= today)
     errors.effective = `Ngày áp dụng phải từ ${shiftDay(today, 1).split("-").reverse().join("/")} trở đi.`

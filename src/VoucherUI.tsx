@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import type { ReactNode } from "react"
 import QRCode from "react-qr-code"
 import { ArrowRight, CalendarDays, Copy, ListFilter, QrCode, Search, SlidersHorizontal } from "lucide-react"
-import { fmt } from "./data"
+import { estates, fmt } from "./data"
 import { Badge, Button, Field, Form, Input, Overlay, Select } from "./ui"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
 import ColumnSettingsDrawer, { readColumnSelection } from "./ColumnSettingsDrawer"
@@ -26,13 +26,16 @@ export function VoucherFilters({ state, page, access, params, update }: { state:
   useEffect(() => setForm(JSON.parse(signature)), [signature])
   const change = (patch: Partial<VoucherScope>) => setForm((old) => ({ ...old, ...patch }))
   const sites = allowedSites(access), report = page === "report", merchants = page === "units", history = page === "history"
+  const companies = estates.filter((item) => sites.some((site) => site.estate === item.id))
+  const effectiveEstate = access.estate || form.estate
+  const scopedSites = effectiveEstate ? sites.filter((site) => site.estate === effectiveEstate) : sites
   const options = (map: Record<string, string>) => Object.entries(map).map(([value, label]) => ({ value, label }))
-  const merchantOptions = state.merchants.filter((row) => row.sites.some((site) => sites.some((allowed) => allowed.id === site)) && (!form.site || row.sites.includes(form.site))).map((row) => ({ value: row.id, label: row.name }))
+  const merchantOptions = state.merchants.filter((row) => row.sites.some((site) => scopedSites.some((allowed) => allowed.id === site)) && (!form.site || row.sites.includes(form.site))).map((row) => ({ value: row.id, label: row.name }))
   const multi = (label: string, key: keyof VoucherScope, choices: { value: string; label: string }[]) => <CardLookupMultiFilter label={label} allLabel={`Tất cả ${label.toLocaleLowerCase("vi")}`} value={form[key].split("|").filter(Boolean)} options={choices}
     note={key === "merchants" ? "Chọn tối đa 20 gian hàng." : undefined} onChange={(values) => change({ [key]: values.slice(0, key === "merchants" ? 20 : undefined).join("|") })} />
   const error = form.from && form.to && form.from > form.to || form.validFrom && form.validTo && form.validFrom > form.validTo
     ? "Ngày kết thúc phải từ ngày bắt đầu trở đi" : report && (!form.from || !form.to) ? "Vui lòng chọn đủ từ ngày và đến ngày" : ""
-  const apply = () => !error && update({ vbSite: form.site || null, vbMerchant: form.merchants || null, vbType: form.kind || null, vbStatus: form.status || null,
+  const apply = () => !error && update({ vbEstate: form.estate || null, vbSite: form.site || null, vbMerchant: form.merchants || null, vbType: form.kind || null, vbStatus: form.status || null,
     vbApplication: form.application || null, vbReference: form.reference || null, vbFrom: form.from || null, vbTo: form.to || null, vbValidFrom: form.validFrom || null, vbValidTo: form.validTo || null,
     q: form.query || null, sessionId: form.session || null, page: null })
   const field = (label: string, key: keyof VoucherScope, choices: { value: string; label: string }[]) => <Field label={label}><Select value={form[key]} options={[{ value: "", label: `Tất cả ${label.toLocaleLowerCase("vi")}` }, ...choices]} onChange={(e) => change({ [key]: e.target.value })} /></Field>
@@ -42,7 +45,10 @@ export function VoucherFilters({ state, page, access, params, update }: { state:
     {!report && <div className="filter-grid lookup-filter-primary"><Field label="Tìm kiếm"><Input type="search" maxLength={64} value={form.query}
       placeholder={merchants ? "Tìm mã hoặc tên gian hàng..." : history ? "Tìm mã voucher, biển số..." : "Tìm bill ID, tên voucher..."} onChange={(e) => change({ query: e.target.value })} /></Field></div>}
     <div className="filter-grid lookup-filter-row">
-      <Field label="Bãi xe"><Select value={form.site} options={[{ value: "", label: "Tất cả bãi xe" }, ...sites.map((row) => ({ value: row.id, label: row.label }))]} onChange={(e) => change({ site: e.target.value, merchants: "" })} /></Field>
+      <Field label="Công ty PnL"><Select value={effectiveEstate} disabled={Boolean(access.estate)}
+        options={access.estate ? companies.map((row) => ({ value: row.id, label: row.name })) : [{ value: "", label: "Tất cả công ty PnL" }, ...companies.map((row) => ({ value: row.id, label: row.name }))]}
+        onChange={(e) => change({ estate: e.target.value, site: "", merchants: "" })} /></Field>
+      <Field label="Bãi xe"><Select value={form.site} options={[{ value: "", label: "Tất cả bãi xe" }, ...scopedSites.map((row) => ({ value: row.id, label: row.label }))]} onChange={(e) => change({ site: e.target.value, merchants: "" })} /></Field>
       {!merchants && multi(report ? "Gian hàng" : "Gian hàng / Đơn vị", "merchants", merchantOptions)}
       {!merchants && (history || report ? multi("Loại voucher", "kind", options(voucherKinds)) : field("Loại voucher", "kind", options(voucherKinds)))}
       {!report && (history ? multi("Trạng thái mã", "status", options({ NEW: "Còn hiệu lực", CANCELLED: "Đã hủy", EXPIRED: "Hết hạn" })) : field("Trạng thái", "status", options({ active: "Hoạt động", inactive: "Không hoạt động" })))}

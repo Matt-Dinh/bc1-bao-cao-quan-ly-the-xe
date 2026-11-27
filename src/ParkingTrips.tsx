@@ -125,7 +125,8 @@ const extraColumns = [
   "Nhóm khách",
   "Sự kiện",
   "Nhóm thời gian lưu trú",
-  "Khu đô thị",
+  "Công ty PnL",
+  "Khu đô thị (metadata)",
   "Làn vào",
   "Làn ra",
   "Nguồn vào",
@@ -311,7 +312,7 @@ export function ParkingTripList({
   const [showHistory, setShowHistory] = useState(false)
   const defaultColumns = [...baseColumns]
   if (new Set(data.bySite.map((site) => site.estate)).size > 1)
-    defaultColumns.splice(1, 0, "Khu đô thị")
+    defaultColumns.splice(1, 0, "Công ty PnL")
   const showBehavior = params.has("bContext") || params.has("bEvent") || params.has("bDuration")
   const behaviorColumns = ["Loại khách", "Sự kiện", "Nhóm thời gian lưu trú"]
   const actor = `${access.role}/${access.estate}`
@@ -378,7 +379,8 @@ export function ParkingTripList({
     "Biển số": ({ trip }) => (
       <TextLink onClick={() => openTrip(trip.id)}>{tripLabel(trip)}</TextLink>
     ),
-    "Khu đô thị": ({ trip }) => estateLabel(trip),
+    "Công ty PnL": ({ trip }) => estateLabel(trip),
+    "Khu đô thị (metadata)": ({ trip }) => siteById(trip.site)?.urbanArea || "—",
     "Bãi xe": ({ trip }) => siteById(trip.site)?.name,
     "Loại xe": ({ trip }) => behaviorTrips ? tripVehicle(trip) : trip.vehicle,
     "Mã thẻ / vé": ({ trip }) => trip.ticket,
@@ -962,7 +964,8 @@ export function ParkingTripDetail({
         <dl className="parking-detail-grid">
           {[
             ["Trạng thái tại mốc tra cứu", statusAt(trip, end)],
-            ["Khu đô thị", estateLabel(trip)],
+            ["Công ty PnL", estateLabel(trip)],
+            ["Khu đô thị (metadata)", siteById(trip.site)?.urbanArea || "—"],
             ["Bãi xe", siteById(trip.site)?.name],
             ["Loại xe", trip.vehicle],
             ["Mã thẻ / vé", trip.ticket],

@@ -59,7 +59,7 @@ function eventSheets(events: EventSummary[], label: string) {
   const results: ExportRow[] = [...(events.length ? [{ "Tên sự kiện": label, ...metrics(unique),
     ...Object.fromEntries(behaviorVehicles.map((vehicle) => [vehicle, unique.filter((row) => row.vehicle === vehicle).length])) }] : []),
   ...events.map(({ event, rows, expected, gain, windows, partial }) => ({
-    "Mã sự kiện": event.id, "Tên sự kiện": event.name, "Loại sự kiện": event.type, "Khu đô thị": estateName(event.estate),
+    "Mã sự kiện": event.id, "Tên sự kiện": event.name, "Loại sự kiện": event.type, "Công ty PnL": estateName(event.estate),
     "Bãi xe": event.sites.map((id) => siteById(id)?.name ?? id).join(", "), "Bắt đầu": excelDate(windows[0]?.start ?? null),
     "Kết thúc": excelDate(windows.at(-1)?.end ?? null), "Một phần ngoài kỳ": partial,
     ...metrics(rows), ...Object.fromEntries(behaviorVehicles.map((vehicle) => [vehicle, rows.filter((row) => row.vehicle === vehicle).length])),
@@ -103,7 +103,7 @@ export function behaviorWorkbook(section: BehaviorSection | undefined, data: Beh
   cutoff: string, actor: string, total: string): Workbook {
   const info: Workbook = { "Thông tin": [{
     "Từ ngày": excelDate(dayStart(filters.start)), "Đến ngày": excelDate(dayStart(filters.end)),
-    "Số liệu đến": excelDate(dayStart(cutoff)), "Khu đô thị": filters.estates.map(estateName).join(", ") || "Tất cả trong phạm vi quyền",
+    "Số liệu đến": excelDate(dayStart(cutoff)), "Công ty PnL": filters.estates.map(estateName).join(", ") || "Tất cả trong phạm vi quyền",
     "Bãi xe": filters.sites.map((id) => siteById(id)?.name ?? id).join(", ") || "Tất cả",
     "Loại xe": filters.vehicles.join(", ") || "Tất cả", "Loại khách": filters.guests.join(", ") || "Tất cả",
     "Loại sự kiện": filters.type || "Tất cả", "Người xuất": actor, "Thời điểm xuất": excelDate(vnNow()),

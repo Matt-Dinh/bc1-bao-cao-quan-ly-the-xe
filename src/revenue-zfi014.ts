@@ -259,7 +259,7 @@ export function buildZfi014Workbook(input: Zfi014ExportInput): Workbook {
         "STT": stt,
         "Ngày doanh thu": dateCell(day),
         "Mã TTTM": config.mall || "Chưa khai báo",
-        "Tên TTTM / Khu đô thị": estateName(estate),
+        "Tên Công ty PnL / TTTM": estateName(estate),
         "Mã công ty": config.company || "Chưa khai báo",
         "Chi nhánh": config.branch || "Chưa khai báo",
         "Assignment": assignment || "Chưa khai báo",
@@ -304,7 +304,7 @@ export function buildZfi014Workbook(input: Zfi014ExportInput): Workbook {
     return {
       "STT": index + 1,
       "Profit Center (Mã TTTM)": config.mall || "Chưa khai báo",
-      "Khu đô thị / TTTM": estateName(estate),
+      "Công ty PnL / TTTM": estateName(estate),
       "Company Code": config.company || "Chưa khai báo",
       "Business Place": config.branch || "Chưa khai báo",
       "Assignment": assignment || "Chưa khai báo",
@@ -372,7 +372,7 @@ export function summaryShiftRow(
   const cashQr = cashAndQrTotal(summary)
   return {
     "Ngày doanh thu": dateCell(shift.day),
-    ...(showEstate ? { "Khu đô thị": estateName(shift.estate) } : {}),
+    ...(showEstate ? { "Công ty PnL": estateName(shift.estate) } : {}),
     "Bãi xe": siteById(shift.site)?.label ?? shift.site,
     "Ca": shift.name,
     "Số lượt": summary.count,
@@ -426,7 +426,7 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
 
   summaryRows.push({
     "Mã TTTM": "—",
-    "Khu đô thị / TTTM": "Tổng cộng",
+    "Công ty PnL / TTTM": "Tổng cộng",
     "Ngày doanh thu": sortedDays.length ? `${date(sortedDays[0])} – ${date(sortedDays[sortedDays.length - 1])}` : "—",
     "Số hợp đồng": "—",
     "Số lượt": grandTotal.count,
@@ -451,7 +451,7 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
       const netZfi = roundUpNet(cashQr, config.vat)
       summaryRows.push({
         "Mã TTTM": config.mall || "Chưa khai báo",
-        "Khu đô thị / TTTM": estateName(estate),
+        "Công ty PnL / TTTM": estateName(estate),
         "Ngày doanh thu": dateCell(day),
         "Số hợp đồng": sapContractFields(config.customer).contract || "Chưa khai báo",
         "Số lượt": sum.count,
@@ -483,7 +483,7 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
       const lostCard = rows.filter((row) => row.source === "MT").reduce((acc, row) => acc + row.revenue, 0)
       return {
         "Mã TTTM": config.mall || "Chưa khai báo",
-        "Khu đô thị / TTTM": estateName(estate),
+        "Công ty PnL / TTTM": estateName(estate),
         "Loại phương tiện": vehicle,
         "Số lượt tính doanh thu": sum.count,
         "Doanh thu (₫)": sum.revenue,
@@ -503,7 +503,7 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
     ...scopedLedger.filter((row) => row.debt > 0).map((row) => ({
       "Loại": "Phát sinh",
       "Ngày": dateCell(row.revenueDay),
-      "Khu đô thị": estateName(row.estate),
+      "Công ty PnL": estateName(row.estate),
       "Đơn vị": row.voucher?.recipient?.name ?? row.voucher?.unit ?? "Chưa xác định",
       "Chứng từ": row.id,
       "Số tiền (₫)": row.debt,
@@ -513,7 +513,7 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
       .map((row) => ({
         "Loại": "Đã thanh toán",
         "Ngày": dateCell(row.day),
-        "Khu đô thị": estateIds.find((id) => row.unit.startsWith(`${id}-`) || row.unit.startsWith(`DEMO-${id}-`))
+        "Công ty PnL": estateIds.find((id) => row.unit.startsWith(`${id}-`) || row.unit.startsWith(`DEMO-${id}-`))
           ? estateName(estateIds.find((id) => row.unit.startsWith(`${id}-`) || row.unit.startsWith(`DEMO-${id}-`))!)
           : "—",
         "Đơn vị": row.unit,
@@ -529,7 +529,7 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
         "Từ ngày doanh thu": dateCell(startDay),
         "Đến ngày doanh thu": dateCell(endDay),
         "Số liệu tự động chốt đến": dateCell(cutoff),
-        "Khu đô thị": estateIds.map(estateName).join(", "),
+        "Công ty PnL": estateIds.map(estateName).join(", "),
         "Bãi xe": siteFilter ? siteFilter.split("|").map((id) => siteById(id)?.label ?? id).join(", ") : "Tất cả bãi xe",
         "Người xuất": actor,
         "Thời điểm xuất": timestampCell(exportedAt),

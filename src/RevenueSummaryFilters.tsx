@@ -84,9 +84,9 @@ export default function RevenueSummaryFilters({
       </div>
       <div className="filter-grid lookup-filter-row">
         <RevenueMultiFilter
-          label="Khu đô thị"
+          label="Công ty PnL"
           value={draft.estate}
-          allLabel="Tất cả khu đô thị"
+          allLabel="Tất cả công ty PnL"
           options={permittedEstates.map((item) => ({ value: item.id, label: item.name }))}
           change={(value) => {
             const keptSites = revenueValues(draft.site).filter((id) =>
@@ -104,7 +104,7 @@ export default function RevenueSummaryFilters({
         />
       </div>
       <p className="lookup-multi-hint">
-        Tổng hợp số liệu đã tự động chốt theo ngày doanh thu; chọn nhiều khu đô thị để xuất gộp 1 file ZFI014 lên SAP.
+        Tổng hợp số liệu đã tự động chốt theo ngày doanh thu; chọn nhiều công ty PnL hoặc bãi xe để xuất gộp 1 file ZFI014 lên SAP.
       </p>
       <div className="lookup-time-section">
         <div className="lookup-time-fields">

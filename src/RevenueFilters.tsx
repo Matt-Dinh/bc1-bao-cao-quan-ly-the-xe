@@ -77,7 +77,7 @@ export default function RevenueFilters({ screen, filter, cutoff, access, params,
       <Button variant="ghost" onClick={reset}>Xóa bộ lọc</Button></div>
     {!["revenue-report", "revenue-settings"].includes(screen) && !(screen === "revenue-voucher" && voucherTab === "report") && <div className="filter-grid lookup-filter-primary"><Field label="Tìm kiếm"><Input type="search" maxLength={100} placeholder={placeholder} value={form.q || ""} onChange={(event) => change({ q: event.target.value })} /></Field></div>}
     <div className="filter-grid lookup-filter-row">
-      <RevenueMultiFilter label="Khu đô thị" value={scope.estate} allLabel="Tất cả khu đô thị" options={permitted.map((estate) => ({ value: estate.id, label: estate.name }))} change={(value) => {
+      <RevenueMultiFilter label="Công ty PnL" value={scope.estate} allLabel="Tất cả công ty PnL" options={permitted.map((estate) => ({ value: estate.id, label: estate.name }))} change={(value) => {
         const kept = revenueValues(scope.site).filter((id) => sites.some((site) => site.id === id && revenueMatches(site.estate, value)))
         change({ estate: value, site: kept.join("|"), shift: null, unit: null, voucherUnit: null, voucherSource: null, voucherDetail: null })
       }} />

@@ -103,6 +103,13 @@ test("merchant templates keep defaults, local-time validity, multi-lot scope and
   assert.equal(removed.templates.length, state.templates.length - 1)
   const moved = model.saveMerchant(state, { ...merchant, sites: [parking.allowedSites(access)[1].id] }, access, actor, now)
   assert.deepEqual(moved.merchants.find((row) => row.id === merchant.id).sites, [parking.allowedSites(access)[1].id])
+  const sameCompanySites = model.saveMerchant(state, { ...merchant, sites: ["A:0", "A:1"] }, access, actor, now)
+  assert.deepEqual(sameCompanySites.merchants.find((row) => row.id === merchant.id).sites, ["A:0", "A:1"])
+  assert.throws(() => model.saveMerchant(state, { ...merchant, sites: ["A:0", "B:0"] }, access, actor, now), /cùng một công ty/)
+  const data = load("data")
+  assert.deepEqual(data.estates.map((item) => item.name), ["Vinhomes", "Vincom Retail", "VEC"])
+  assert.equal(parking.siteById("A:0").urbanArea, "Vinhomes Ocean Park")
+  assert.equal(parking.siteById("C:0").urbanArea, "")
 })
 test("history retains unused codes and combines code/application filters independently with issuance-time filters", () => {
   const state = seed(), scope = model.readVoucherScope(new URLSearchParams({ vbFrom: "2026-11-19", vbTo: "2026-11-25" }), "history", "2026-11-25")

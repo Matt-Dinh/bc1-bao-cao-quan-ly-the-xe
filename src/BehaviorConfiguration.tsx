@@ -159,7 +159,7 @@ export default function BehaviorConfiguration({ view, access, model, params, upd
       <span aria-hidden="true">›</span><span className="current-crumb">{behaviorManagementTitle}</span></div>
     <div className="page-heading parking-heading">
       <div><Heading level={1}>{behaviorManagementTitle}</Heading><p className="page-description">{canEvent
-        ? "Quản lý sự kiện trong phạm vi khu đô thị được phân quyền." : "Ngày lễ áp dụng cho tất cả khu đô thị."}</p></div>
+        ? "Quản lý sự kiện trong phạm vi công ty PnL được phân quyền." : "Ngày lễ áp dụng cho tất cả công ty PnL."}</p></div>
       <div className="parking-actions">{params.has("fromEvent") && <Button onClick={() => backToReport(params.get("fromEvent")!)}>
         <ArrowLeft size={15} />Quay lại báo cáo</Button>}
         {canEvent ? <Button variant="primary" onClick={() => update({ configEvent: "new" })}><Plus size={16} /> Thêm sự kiện</Button>
@@ -184,7 +184,7 @@ export default function BehaviorConfiguration({ view, access, model, params, upd
             onChange={(states) => setDraft({ ...draft, states })} />
         </div>
         <div className="filter-grid lookup-filter-row behavior-event-options">
-          <CardLookupMultiFilter label="Khu đô thị" value={draft.estates} options={estates} allLabel="Tất cả khu đô thị"
+          <CardLookupMultiFilter label="Công ty PnL" value={draft.estates} options={estates} allLabel="Tất cả công ty PnL"
             onChange={(estates) => setDraft({ ...draft, estates })} />
           <CardLookupMultiFilter label="Loại sự kiện" value={draft.types} options={options(eventTypes)} allLabel="Tất cả loại sự kiện"
             onChange={(types) => setDraft({ ...draft, types })} />
@@ -207,7 +207,7 @@ export default function BehaviorConfiguration({ view, access, model, params, upd
           { label: "Mã", cell: ({ id }) => id },
           { label: "Tên sự kiện", cell: ({ name, id }) => <TextLink onClick={() => update({ configEvent: id })}>{name}</TextLink> },
           { label: "Loại", cell: ({ type }) => type },
-          { label: "Khu đô thị", cell: ({ estate }) => estateName(estate) },
+          { label: "Công ty PnL", cell: ({ estate }) => estateName(estate) },
           { label: "Phạm vi bãi", cell: (event) => <span className="behavior-wrap">{event.sites.map((id) => siteById(id)?.name ?? id).join(", ")}</span> },
           { label: "Thời gian", cell: eventPeriod },
           { label: "Trạng thái", cell: (event) => <Badge tone={eventState(event, now) === "Đã diễn ra" ? "gray" : eventState(event, now) === "Đang diễn ra" ? "green" : "blue"}>{eventState(event, now)}</Badge> },
@@ -337,7 +337,7 @@ function EventEditor({ event, sites, estates, today, close, dirty, save }: {
             onChange={(e) => change({ name: e.target.value })} /></Field>
           <Field label="Loại sự kiện" required hint={previous("type")}><Select aria-label="Loại sự kiện" options={[...eventTypes]} value={value.type}
             onChange={(e) => change({ type: e.target.value as EventFields["type"] })} /></Field>
-          <Field label="Khu đô thị" required><Select aria-label="Khu đô thị" options={estates} value={value.estate} disabled={!!event}
+          <Field label="Công ty PnL" required><Select aria-label="Công ty PnL" options={estates} value={value.estate} disabled={!!event}
             onChange={(e) => change({ estate: e.target.value, sites: sites.filter((site) => site.estate === e.target.value).map(({ id }) => id) })} /></Field>
           <div><CardLookupMultiFilter label="Phạm vi bãi xe" allLabel="Chọn ít nhất một bãi" value={value.sites}
             options={sites.filter((site) => site.estate === value.estate).map(({ id, name }) => ({ value: id, label: name }))}

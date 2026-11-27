@@ -318,7 +318,7 @@ test("changing the voucher estate clears dependent unit, source and detail filte
     params: new URLSearchParams({ voucherTab: "history", voucherUnit: "A-DV1", voucherSource: "SOURCE-A" }), state: revenue.initialRevenueState(), ledger: [], update(patch) { calls.push(patch) } })) }
   try {
   render()
-  fields.find((field) => field.label === "Khu đô thị").change("B")
+  fields.find((field) => field.label === "Công ty PnL").change("B")
   assert.equal(calls.length, 0)
   assert.ok(render().includes("Chưa áp dụng"))
   controls.find((control) => control.tag === "form").onSubmit({ preventDefault() {} })

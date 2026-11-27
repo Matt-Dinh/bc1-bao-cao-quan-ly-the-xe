@@ -793,7 +793,7 @@ export default function SubscriptionManagement({
               placeholder="Nhập mã, tên, biển số…"
             />
           </Field>
-          <CardLookupMultiFilter label="Khu đô thị" value={estate} options={estateOptions} allLabel="Tất cả khu đô thị"
+          <CardLookupMultiFilter label="Công ty PnL" value={estate} options={estateOptions} allLabel="Tất cả công ty PnL"
             onChange={(next) => {
               setEstate(next)
               setPark(park.filter((id) => !next.length || next.includes(id.split(":")[0])))
@@ -1139,7 +1139,7 @@ export default function SubscriptionManagement({
                 {[
                   ["Mã khách hàng", selectedCustomer.id],
                   [
-                    "Khu đô thị",
+                    "Công ty PnL",
                     estates.find((e) => e.id === selectedCustomer.estate)?.name,
                   ],
                   ["Số điện thoại", selectedCustomer.phone],
@@ -1187,7 +1187,7 @@ export default function SubscriptionManagement({
                 {[
                   ["Mã xe", selectedVehicle.id],
                   [
-                    "Khu đô thị",
+                    "Công ty PnL",
                     estates.find((e) => e.id === selectedVehicle.estate)?.name,
                   ],
                   ["Loại phương tiện",vehicleVariantLabel(selectedVehicle.vehicle,selectedVehicle.energy)],
@@ -1301,9 +1301,9 @@ export default function SubscriptionManagement({
             {editor.kind === "customer" && (
               <>
                 <div className="sm-form-grid">
-                  <Field label="Khu đô thị" required>
+                  <Field label="Công ty PnL" required>
                     <Select
-                      aria-label="Khu đô thị khách hàng"
+                      aria-label="Công ty PnL khách hàng"
                       disabled={!!editor.value.id}
                       value={editor.value.estate}
                       onChange={(event) =>
@@ -1315,7 +1315,7 @@ export default function SubscriptionManagement({
                         })
                       }
                       options={[
-                        { value: "", label: "Chọn khu đô thị" },
+                        { value: "", label: "Chọn công ty PnL" },
                         ...estateOptions,
                       ]}
                     />
@@ -1474,14 +1474,14 @@ export default function SubscriptionManagement({
             )}
             {editor.kind === "vehicle" && (
               <div className="sm-form-grid">
-                <Field label="Khu đô thị" required>
+                <Field label="Công ty PnL" required>
                   <Select
-                    aria-label="Khu đô thị xe"
+                    aria-label="Công ty PnL xe"
                     disabled={!!editor.value.id}
                     value={editor.value.estate}
                     onChange={(event) => change({ estate: event.target.value })}
                     options={[
-                      { value: "", label: "Chọn khu đô thị" },
+                      { value: "", label: "Chọn công ty PnL" },
                       ...estateOptions,
                     ]}
                   />

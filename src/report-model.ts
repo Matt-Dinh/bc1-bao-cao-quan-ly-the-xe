@@ -124,7 +124,7 @@ export function lookupSelectionError(f: CardLookupFilters) {
   if (f.group.length && f.type.length && !f.type.includes("Thuê bao tháng"))
     return "Nhóm thuê bao chỉ áp dụng cho thẻ Thuê bao tháng. Chọn loại thẻ này hoặc bỏ lọc nhóm thuê bao."
   if (f.park.length && f.estate.length && f.park.some((park) => !f.estate.some((estate) => park.startsWith(`${estate}::`))))
-    return "Bãi xe đã chọn không thuộc khu đô thị đã chọn."
+    return "Bãi xe đã chọn không thuộc công ty PnL đã chọn."
   return ""
 }
 export type ReportLookupResult = {

@@ -29,7 +29,7 @@ import "./behavior.css"
 const fieldOptions = (values: readonly string[]) => values.map((value) => ({ value, label: value }))
 const roles = (access: ParkingAccess) => access.estate ? "Tổng trong phạm vi quyền" : "Tổng cộng"
 const classifyOptions = ["Loại xe", "Sự kiện / Không sự kiện", "Loại khách"]
-const splitOptions = ["Không tách", "Khu đô thị", "Bãi xe"]
+const splitOptions = ["Không tách", "Công ty PnL", "Bãi xe"]
 function getFilters(params: URLSearchParams, yesterday: string): BehaviorFilters {
   const period = behaviorPeriod(yesterday)
   return { start: params.get("start") ?? period.start, end: params.get("end") ?? period.end,
@@ -203,17 +203,17 @@ function BehaviorReport({ access, params, model, tripUpdates, update, openTrips,
           run(cleared)
         }}>
         <div className="filter-grid lookup-filter-row">
-          <CardLookupMultiFilter label="Khu đô thị" allLabel="Tất cả khu đô thị" value={draft.estates}
+          <CardLookupMultiFilter label="Công ty PnL" allLabel="Tất cả công ty PnL" value={draft.estates}
             options={[...new Set(sites.map(({ estate }) => estate))].map((value) => ({ value, label: estateName(value) }))}
             onChange={(estates) => {
               const selected = draft.sites.filter((id) => !estates.length || estates.includes(siteById(id)?.estate ?? ""))
               setFilterNotice(selected.length !== draft.sites.length
-                ? "Đã bỏ các bãi xe không thuộc khu đô thị vừa chọn. Vui lòng kiểm tra lại bãi xe trước khi áp dụng." : "")
+                ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn. Vui lòng kiểm tra lại bãi xe trước khi áp dụng." : "")
               set({ estates, sites: selected })
             }} />
           <CardLookupMultiFilter label="Bãi xe" allLabel="Tất cả bãi xe" value={draft.sites}
             options={optionsSites.map(({ id, label }) => ({ value: id, label }))} onChange={(values) => set({ sites: values })}
-            note="Tên khu đô thị đi kèm giúp phân biệt các bãi xe trùng tên." />
+            note="Tên công ty PnL đi kèm giúp phân biệt các bãi xe trùng tên." />
           <CardLookupMultiFilter label="Phương tiện" allLabel="Tất cả phương tiện" value={draft.vehicles}
             options={fieldOptions(parkingVehicles)} onChange={(values) => set({ vehicles: values })} />
           <CardLookupMultiFilter label="Loại khách" allLabel="Tất cả loại khách" value={draft.guests}

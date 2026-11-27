@@ -336,7 +336,7 @@ export function returningVehicles(data: BehaviorData) {
 
 export function validateEvent(event: EventFields, existing: BehaviorEvent | undefined, today: string) {
   if (event.name.trim().length < 3 || event.name.trim().length > 200) return "Tên sự kiện phải có từ 3 đến 200 ký tự."
-  if (!event.sites.length || event.sites.some((site) => siteById(site)?.estate !== event.estate)) return "Chọn ít nhất một bãi xe thuộc khu đô thị."
+  if (!event.sites.length || event.sites.some((site) => siteById(site)?.estate !== event.estate)) return "Chọn ít nhất một bãi xe thuộc công ty PnL."
   if (event.description.length > 1000) return "Mô tả tối đa 1.000 ký tự."
   if (!event.windows.length || event.windows.length > 100) return "Sự kiện cần từ 1 đến 100 khung giờ."
   const oldLimit = dayStart(shiftDay(today, -90))

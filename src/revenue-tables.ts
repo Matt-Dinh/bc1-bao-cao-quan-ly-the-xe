@@ -56,7 +56,7 @@ export function discountRows(rows: LedgerRow[], state: RevenueState, split = fal
     for (const [estate, scope] of groups) {
       const amount = scope.reduce((sum, row) => sum + row.discounts.filter((item) => item.code === code).reduce((total, item) => total + item.amount, 0), 0)
       result.push({ label, code, estate, rows: scope, data: {
-        "Mã chính sách": code, "Chính sách": label, ...(split ? { "Khu đô thị": estateName(estate) } : {}),
+        "Mã chính sách": code, "Chính sách": label, ...(split ? { "Công ty PnL": estateName(estate) } : {}),
         "Bên chịu chi phí": policy?.payer || (applied ? "VCR" : "—"), "Số lượt": scope.length,
         "Miễn toàn bộ": scope.filter((row) => row.source === "FREE").length,
         "Giá niêm yết (₫)": totals(scope, true).gross, "Miễn / giảm (₫)": amount,
@@ -109,7 +109,7 @@ export const voucherDebtMeasures = { debt: "Công nợ phát sinh", debtPaid: "V
 export type VoucherDebtMeasure = keyof typeof voucherDebtMeasures
 export const voucherDebtValue = (row: Balance, measure: VoucherDebtMeasure) => measure === "debt" ? row.incurred : measure === "debtPaid" ? row.paid : measure === "overdue" ? row.overdue : measure === "inTerm" ? row.remaining - row.overdue : row.remaining
 export const debtRow = (row: Balance): ExportRow => ({
-  "Đơn vị": row.name, "Khu đô thị": estateName(row.estate), "Loại đơn vị": row.type, "Hợp đồng": row.contract,
+  "Đơn vị": row.name, "Công ty PnL": estateName(row.estate), "Loại đơn vị": row.type, "Hợp đồng": row.contract,
   "Loại voucher": [...new Set(row.rows.map((item) => item.voucher?.negative ? "Vé âm" : "Thu lại tiền"))].join(" · "), "Số lượt": row.rows.length,
   "Phát sinh (₫)": row.incurred, "Đã trả (₫)": row.paid, "Còn nợ (₫)": row.remaining, "Quá hạn (₫)": row.overdue,
   "Lần trả gần nhất": dateCell(row.last ?? ""),
@@ -122,8 +122,8 @@ export function subscriptionRow(label: string, rows: SubscriptionRevenue[]): Exp
     "Doanh thu (₫)": gross, "Đã thu (₫)": paid, "Chưa thu (₫)": gross - paid }
 }
 export function ledgerRow(row: LedgerRow, state: RevenueState): ExportRow {
-  return { "Mã lượt / khoản thu": row.id, "Giờ ra / lập": timestampCell(row.at), "Khu đô thị": estateName(row.estate),
-    "Bãi xe": siteById(row.site)?.name, "Làn ra": row.trip?.laneOut, "Loại xe": row.vehicle,
+  return { "Mã lượt / khoản thu": row.id, "Giờ ra / lập": timestampCell(row.at), "Công ty PnL": estateName(row.estate),
+    "Bãi xe": siteById(row.site)?.name, "Khu đô thị (metadata)": siteById(row.site)?.urbanArea || "—", "Làn ra": row.trip?.laneOut, "Loại xe": row.vehicle,
     "Biển số": row.trip?.plate || row.trip?.ticket || row.id, "Nguồn thu": sources[row.source],
     "Số lượt": row.count, "Doanh thu (₫)": row.revenue, "Đã thu (₫)": row.paid, "Còn phải thu (₫)": row.debt + row.lost,
     "Loại / lý do": [row.debt ? row.voucher?.recipient?.name ?? revenueUnits(state).find((unit) => unit.id === row.voucher?.unit)?.name ?? "Công nợ voucher" : "", row.lost ? row.reason ?? "Không xác định" : ""].filter(Boolean).join(" · "),
@@ -139,7 +139,7 @@ export function ledgerRow(row: LedgerRow, state: RevenueState): ExportRow {
 }
 export const changeRow = (row: RevenueChange): ExportRow => ({
   "Ngày ghi nhận": dateCell(row.recorded), "Kỳ điều chỉnh": row.recorded.slice(0, 7),
-  "Ngày doanh thu gốc": dateCell(row.origin), "Kỳ phát sinh": row.origin.slice(0, 7), "Khu đô thị": estateName(row.estate),
+  "Ngày doanh thu gốc": dateCell(row.origin), "Kỳ phát sinh": row.origin.slice(0, 7), "Công ty PnL": estateName(row.estate),
   "Giao dịch gốc": row.reference, "Lý do": row.reason, ...selectAmounts(row.delta, amountKeys), "Người thực hiện": row.actor,
 })
 export function dayStatus(state: RevenueState, settings: ParkingSettings, estate: string, day: string, sites: string[]) {

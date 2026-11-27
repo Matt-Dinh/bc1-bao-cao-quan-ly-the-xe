@@ -3,7 +3,7 @@ import type { ReactNode } from "react"
 import { Download, Pencil, Plus } from "lucide-react"
 import { Badge, Button, Overlay } from "./ui"
 import { normalize } from "./data"
-import { allowedSites, displayTime, vnNow } from "./parking-model"
+import { allowedSites, displayTime, siteById, vnNow } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
 import { TextLink } from "./parking-ui"
 import type { ExportParking, ExportRow, UpdateParams } from "./parking-ui"
@@ -11,7 +11,7 @@ import VoucherBillForm from "./VoucherBillForm"
 import VoucherMerchantForm from "./VoucherMerchantForm"
 import VoucherReport from "./VoucherReport"
 import { VoucherFilters, VoucherTable } from "./VoucherUI"
-import { benefitText, codeLabel, readVoucherBaseline, readVoucherScope, saveMerchant, selectVoucherHistory, selectVoucherSources, setBillActive, siteNames, sourceCodes, voucherKinds, voucherStorageKey } from "./voucher-baseline"
+import { benefitText, codeLabel, readVoucherBaseline, readVoucherScope, saveMerchant, selectVoucherHistory, selectVoucherSources, setBillActive, siteCompanies, siteNames, sourceCodes, voucherKinds, voucherStorageKey } from "./voucher-baseline"
 import type { BillVoucher, Merchant, VoucherBaseline } from "./voucher-baseline"
 import "./voucher-baseline.css"
 
@@ -49,14 +49,14 @@ export default function VoucherManagement({ access, params, update, exportFile, 
     return <VoucherMerchantForm key={merchantId} original={merchant} state={state} access={access} actor={actor} commit={commit} close={closeMerchant} notify={notify} onDirty={onDirty} />
   }
   const sources = selectVoucherSources(state, scope, access).sort((a, b) => b.created - a.created)
-  const merchants = state.merchants.filter((row) => row.sites.some((site) => siteIds.has(site)) && (!scope.site || row.sites.includes(scope.site)) &&
+  const merchants = state.merchants.filter((row) => row.sites.some((site) => siteIds.has(site)) && (!scope.estate || row.sites.some((site) => siteById(site)?.estate === scope.estate)) && (!scope.site || row.sites.includes(scope.site)) &&
     (!scope.status || scope.status === (row.active ? "active" : "inactive")) && (!scope.query || normalize(`${row.code} ${row.name}`).includes(normalize(scope.query))))
   const history = selectVoucherHistory(state, scope, access).sort((a, b) => b.code.created - a.code.created)
   const sourceData = (row: BillVoucher): ExportRow => ({ "Bill ID": row.reference, "Tên voucher": row.name, "Gian hàng": state.merchants.find((item) => item.id === row.merchant)?.name,
-    "Bãi xe": siteNames(row.sites), "Loại voucher": voucherKinds[row.kind], "Giá trị voucher": benefitText(row), "Hiệu lực từ": new Date(row.from * 60000), "Hiệu lực đến": new Date(row.until * 60000),
+    "Công ty PnL": siteCompanies(row.sites), "Bãi xe": siteNames(row.sites), "Loại voucher": voucherKinds[row.kind], "Giá trị voucher": benefitText(row), "Hiệu lực từ": new Date(row.from * 60000), "Hiệu lực đến": new Date(row.until * 60000),
     "Số lượng phát hành": row.quota, "Mã hợp lệ": sourceCodes(state, row.id).filter((item) => !item.canceled).length, "Giá trị hóa đơn": row.bill, "Thời gian thanh toán": new Date(row.paid * 60000),
     "Trạng thái": row.active ? "Hoạt động" : "Không hoạt động", "Ngày / Giờ tạo": new Date(row.created * 60000), "Cập nhật cuối": new Date(row.updated * 60000), "Thao tác": "" })
-  const merchantData = (row: Merchant): ExportRow => ({ "Mã gian hàng": row.code, "Tên gian hàng": row.name, "Bãi xe": siteNames(row.sites), "Trạng thái": row.active ? "Hoạt động" : "Không hoạt động",
+  const merchantData = (row: Merchant): ExportRow => ({ "Mã gian hàng": row.code, "Tên gian hàng": row.name, "Công ty PnL": siteCompanies(row.sites), "Bãi xe": siteNames(row.sites), "Trạng thái": row.active ? "Hoạt động" : "Không hoạt động",
     "Ghi chú": row.description, "Ngày tạo": new Date(row.created * 60000), "Cập nhật cuối": new Date(row.updated * 60000), "Thao tác": "" })
   const historyData = (row: typeof history[number]): ExportRow => ({ "Thời gian": new Date(row.code.created * 60000), "Mã voucher": row.code.value, "Bill ID": row.source.reference, "Tên voucher": row.source.name,
     "Biển số": row.use?.plate, "ID lượt gửi": row.use?.session, "Gian hàng": row.merchant.name, "Trạng thái": codeLabel(state, row.code, row.use), "Loại voucher": voucherKinds[row.code.benefit.kind],

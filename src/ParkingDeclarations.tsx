@@ -387,14 +387,14 @@ export default function ParkingDeclarations({
       )}
       {kind === "thresholds" && (
         <Field
-          label="Khu đô thị"
+          label="Công ty PnL"
           required
           error={submitted ? errors.estate : undefined}
         >
           <Select
             value={draft.estate}
             options={[
-              allOption("Chọn khu đô thị"),
+              allOption("Chọn công ty PnL"),
               ...estateOptions.map((item) => ({
                 value: item.id,
                 label: item.name,
@@ -659,7 +659,7 @@ export default function ParkingDeclarations({
         kind === "holidays"
           ? "Tên ngày lễ tết"
           : configuration
-            ? "Khu đô thị"
+            ? "Công ty PnL"
             : "Bãi xe",
       cell: label,
     },
@@ -970,7 +970,7 @@ export default function ParkingDeclarations({
         cutoff={cutoff}
         description={
           configuration
-            ? "Thiết lập ngưỡng cảnh báo xe đỗ quá thời gian quy định theo từng khu đô thị."
+            ? "Thiết lập ngưỡng cảnh báo xe đỗ quá thời gian quy định theo từng công ty PnL."
             : undefined
         }
         actions={
@@ -1010,7 +1010,7 @@ export default function ParkingDeclarations({
         <div className="settings-info">
           <Info size={16} />
           <span>
-            Khu đô thị chưa khai báo ngưỡng riêng dùng mặc định <strong>72 giờ</strong>. Thay đổi chỉ áp dụng từ ngày hiệu lực. Lịch ngày lễ tết dùng chung cho báo cáo chỗ đỗ được quản lý tại <strong>Sự kiện và ngày lễ → Ngày lễ</strong>.
+            Công ty PnL chưa khai báo ngưỡng riêng dùng mặc định <strong>72 giờ</strong>. Thay đổi chỉ áp dụng từ ngày hiệu lực. Lịch ngày lễ tết dùng chung cho báo cáo chỗ đỗ được quản lý tại <strong>Sự kiện và ngày lễ → Ngày lễ</strong>.
           </span>
         </div>
       )}
@@ -1027,15 +1027,15 @@ export default function ParkingDeclarations({
                 type="search"
                 aria-label="Tìm khai báo"
                 maxLength={100}
-                placeholder="Tên khu đô thị, ghi chú…"
+                placeholder="Tên công ty PnL, ghi chú…"
                 value={filterDraft.search}
                 onChange={(event) => setFilter("search", event.target.value)}
               />
             </Field>
             <CardLookupMultiFilter
-              label="Khu đô thị"
+              label="Công ty PnL"
               value={splitParam(filterDraft.estate)}
-              allLabel="Tất cả khu đô thị"
+              allLabel="Tất cả công ty PnL"
               options={estateOptions.map((item) => ({ value: item.id, label: item.name }))}
               onChange={(values) => setFilter("estate", values.join("|"))}
             />
@@ -1059,9 +1059,9 @@ export default function ParkingDeclarations({
             <Button variant="ghost" onClick={clearFilters}>Xóa bộ lọc</Button>
           </div>
           <div className="filter-grid">
-            <Field label="Khu đô thị">
-              <Select aria-label="Khu đô thị" value={filterDraft.estate}
-                options={[allOption("Tất cả khu đô thị"), ...estateOptions.map((item) => ({ value: item.id, label: item.name }))]}
+            <Field label="Công ty PnL">
+              <Select aria-label="Công ty PnL" value={filterDraft.estate}
+                options={[allOption("Tất cả công ty PnL"), ...estateOptions.map((item) => ({ value: item.id, label: item.name }))]}
                 onChange={(event) => setFilter("estate", event.target.value)} />
             </Field>
             <Field label="Bãi xe">
@@ -1163,7 +1163,7 @@ export default function ParkingDeclarations({
         <Overlay
           drawer
           title="Lịch sử thay đổi"
-          subtitle={configuration ? "Các thay đổi ngưỡng cảnh báo trong phạm vi đang chọn." : "Theo khu đô thị, bãi xe và phương tiện đang chọn."}
+          subtitle={configuration ? "Các thay đổi ngưỡng cảnh báo trong phạm vi đang chọn." : "Theo công ty PnL, bãi xe và phương tiện đang chọn."}
           onClose={() => setShowHistory(false)}
           footer={<Button onClick={() => setShowHistory(false)}>Đóng</Button>}
         >

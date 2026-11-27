@@ -804,9 +804,9 @@ export function saveManagedCustomer(
     !estates.some((estate) => estate.id === input.estate) ||
     !input.name.trim()
   )
-    fail("Chọn khu đô thị và nhập tên khách hàng.")
+    fail("Chọn công ty PnL và nhập tên khách hàng.")
   if (old && old.estate !== input.estate)
-    fail("Không đổi khu đô thị của khách hàng đã tạo.")
+    fail("Không đổi công ty PnL của khách hàng đã tạo.")
   const phone = input.phone.trim()
   if (
     old &&
@@ -830,7 +830,7 @@ export function saveManagedCustomer(
       (u) => u.id === input.unitId && u.estate === input.estate,
     )
   )
-    fail("Đơn vị không thuộc khu đô thị đã chọn.")
+    fail("Đơn vị không thuộc công ty PnL đã chọn.")
   if (phone && !/^0\d{9}$/.test(phone) && phone !== old?.phone)
     fail("Số điện thoại gồm 10 chữ số, bắt đầu bằng 0.")
   if (input.apartment.trim() && !phone)
@@ -898,9 +898,9 @@ export function saveManagedVehicle(
     !estates.some((estate) => estate.id === input.estate) ||
     !vehicles.includes(input.vehicle)
   )
-    fail("Chọn khu đô thị và loại phương tiện.")
+    fail("Chọn công ty PnL và loại phương tiện.")
   if (old && old.estate !== input.estate)
-    fail("Không đổi khu đô thị của xe đã tạo.")
+    fail("Không đổi công ty PnL của xe đã tạo.")
   if (
     !plateKey(input.plate) ||
     input.plate.length > 20 ||
@@ -915,7 +915,7 @@ export function saveManagedVehicle(
         plateKey(row.plate) === plateKey(input.plate),
     )
   )
-    fail("Biển số đã tồn tại trong khu đô thị.")
+    fail("Biển số đã tồn tại trong công ty PnL.")
   // RFID (UHF tag) belongs to the vehicle: unique across every estate and never a stocked card code.
   const rfid = (input.rfid || "").replace(/\s/g, "").toUpperCase() || undefined
   if (rfid) {
@@ -1127,11 +1127,11 @@ export function saveSubscriber(
     (row) => row.id === input.customerId && row.estate === input.estate,
   )
   if (!customer || (!customer.active && customer.id !== oldProfile?.customerId))
-    fail("Chọn khách hàng đang hoạt động thuộc khu đô thị.")
+    fail("Chọn khách hàng đang hoạt động thuộc công ty PnL.")
   input = { ...input, group: input.type === "VIP" ? "" : customerSubscriptionGroup(customer),
     ...(input.type === "VIP" ? { contract: "", contractEnd: "" } : customerContract(customer)) }
   if (oldProfile && oldProfile.estate !== input.estate)
-    fail("Không đổi khu đô thị của thuê bao đã tạo.")
+    fail("Không đổi công ty PnL của thuê bao đã tạo.")
   if (
     !["Thuê bao tháng", "VIP"].includes(input.type) ||
     !vehicles.includes(input.vehicle)
@@ -1148,7 +1148,7 @@ export function saveSubscriber(
     )
   )
     fail(
-      "Kiểm tra lại danh sách thành viên: không trùng chủ thuê bao, cùng khu đô thị và đang hoạt động.",
+      "Kiểm tra lại danh sách thành viên: không trùng chủ thuê bao, cùng công ty PnL và đang hoạt động.",
     )
   validatePeriod(input.from, input.to)
   if (input.type === "Thuê bao tháng" && !input.to)
@@ -1212,7 +1212,7 @@ export function saveSubscriber(
         ),
     )
   )
-    fail("Xe phải cùng khu đô thị, đúng loại phương tiện và đang hoạt động.")
+    fail("Xe phải cùng công ty PnL, đúng loại phương tiện và đang hoạt động.")
   if (
     input.type === "Thuê bao tháng" &&
     ids.length &&

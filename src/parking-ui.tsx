@@ -172,11 +172,11 @@ export function ParkingFiltersBar({
       <div className={lookup ? "parking-trip-fields" : undefined}>
       <div className="filter-grid">
         {lookup ? <>
-          <CardLookupMultiFilter label="Khu đô thị" value={lookupScope.estates} allLabel="Tất cả khu đô thị"
+          <CardLookupMultiFilter label="Công ty PnL" value={lookupScope.estates} allLabel="Tất cả công ty PnL"
             options={estateOptions.map(({ id, name }) => ({ value: id, label: name }))}
             onChange={(estate) => {
               const sites = lookupScope.sites.filter((id) => allowedSites(access).some((site) => site.id === id && (!estate.length || estate.includes(site.estate))))
-              setScopeNotice(sites.length !== lookupScope.sites.length ? "Đã bỏ các bãi xe không thuộc khu đô thị vừa chọn. Vui lòng kiểm tra lại trước khi áp dụng." : "")
+              setScopeNotice(sites.length !== lookupScope.sites.length ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn. Vui lòng kiểm tra lại trước khi áp dụng." : "")
               updateLookup({ estate: tripLookupValue(estate), site: tripLookupValue(sites) })
             }} />
           <CardLookupMultiFilter label="Bãi xe" value={lookupScope.sites} allLabel="Tất cả bãi xe"
@@ -186,14 +186,14 @@ export function ParkingFiltersBar({
             options={parkingVehicles.map((value) => ({ value, label: value }))}
             onChange={(values) => updateLookup({ vehicle: tripLookupValue(values) })} />
         </> : report ? <>
-          <CardLookupMultiFilter label="Khu đô thị" value={reportScopeDraft.estates} allLabel="Tất cả khu đô thị"
+          <CardLookupMultiFilter label="Công ty PnL" value={reportScopeDraft.estates} allLabel="Tất cả công ty PnL"
             options={estateOptions.map(({ id, name }) => ({ value: id, label: name }))}
             onChange={(estates) => {
               const keptSites = reportScopeDraft.sites.filter((id) =>
                 allowedSites(access).some((site) => site.id === id && (!estates.length || estates.includes(site.estate))),
               )
               setScopeNotice(keptSites.length !== reportScopeDraft.sites.length
-                ? "Đã bỏ các bãi xe không thuộc khu đô thị vừa chọn. Vui lòng kiểm tra lại trước khi áp dụng." : "")
+                ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn. Vui lòng kiểm tra lại trước khi áp dụng." : "")
               setReportScopeDraft({ estates, sites: keptSites })
             }} />
           <CardLookupMultiFilter label="Bãi xe" value={reportScopeDraft.sites} allLabel="Tất cả bãi xe"
@@ -204,13 +204,13 @@ export function ParkingFiltersBar({
               onChange={(e) => update({ vehicle: e.target.value as ParkingFilters["vehicle"] })} />
           </Field>
         </> : <>
-        <Field label="Khu đô thị">
+        <Field label="Công ty PnL">
           <Select
-            aria-label="Khu đô thị"
+            aria-label="Công ty PnL"
             value={visible.estate}
             onChange={(e) => update({ estate: e.target.value, site: "" })}
             options={[
-              allOption("Tất cả khu đô thị"),
+              allOption("Tất cả công ty PnL"),
               ...estateOptions.map((estate) => ({
                 value: estate.id,
                 label: estate.name,
