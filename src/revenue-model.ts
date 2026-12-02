@@ -9,7 +9,7 @@ import { revenueMatches, revenueIntersects } from "./revenue-filter-values"
 
 export const revenueMenus = [
   { id: "revenue-report", title: "Báo cáo doanh thu", group: "Báo cáo" },
-  { id: "revenue-lookup", title: "Đối soát doanh thu", group: "Quản lý doanh thu" },
+  { id: "revenue-lookup", title: "Đối soát doanh thu", group: "Chứng từ và lịch sử" },
   { id: "revenue-close", title: "Doanh thu tổng hợp", group: "Quản lý doanh thu" },
   { id: "revenue-debt", title: "Công nợ voucher", group: "Voucher" },
   { id: "revenue-paper", title: "Thu tiền tại bãi", group: "Chứng từ và lịch sử" },
@@ -23,20 +23,20 @@ export const isRevenueScreen = (id: string | null): id is RevenueScreen => reven
 export function revenueAccess(access: ParkingAccess, screen: RevenueScreen) {
   switch (access.role) {
     case "admin": return true
-    case "reviewer": return screen === "revenue-lookup"
+    case "reviewer": return ["revenue-lookup", "revenue-close"].includes(screen)
     case "security": return ["revenue-report", "revenue-lookup", "revenue-close", "revenue-paper"].includes(screen)
-    case "customer": return ["revenue-lookup", "revenue-receipt"].includes(screen)
+    case "customer": return ["revenue-lookup", "revenue-close", "revenue-receipt"].includes(screen)
     case "manager": return !["revenue-policies", "revenue-receipt"].includes(screen)
     case "finance": return !["revenue-paper", "revenue-receipt"].includes(screen)
-    case "it": return ["revenue-settings", "revenue-report", "revenue-lookup"].includes(screen)
+    case "it": return ["revenue-settings", "revenue-report", "revenue-lookup", "revenue-close"].includes(screen)
     default: return ["revenue-report", "revenue-lookup", "revenue-policies", "revenue-close", "revenue-debt"].includes(screen)
   }
 }
-export const revenueWrite = (access: ParkingAccess, action: "shift" | "period" | "reopen" | "adjust" | "payment" | "paper" | "receipt" | "policy" | "settings" | "trip" | "voucher") => {
+export const revenueWrite = (access: ParkingAccess, action: "shift" | "period" | "reopen" | "adjust" | "payment" | "paper" | "receipt" | "excess" | "policy" | "settings" | "trip" | "voucher") => {
   const roles: Record<typeof action, string[]> = {
     shift: ["security"], period: ["finance"], reopen: ["manager"], adjust: ["finance", "manager"],
-    payment: ["manager"], paper: ["security"], receipt: ["customer"], policy: ["operations"],
-    settings: ["finance", "it"], trip: ["customer"], voucher: ["manager"],
+    payment: ["manager"], paper: ["security"], receipt: ["customer"], excess: ["security", "manager", "finance"],
+    policy: ["operations"], settings: ["finance", "it"], trip: ["customer"], voucher: ["manager"],
   }
   return access.role === "admin" || roles[action].includes(access.role)
 }
@@ -46,9 +46,15 @@ export const normalizeMethod = (method: string): Method =>
   method === "Chuyển khoản" ? "QR" : methods.includes(method as Method) ? method as Method : "Tiền mặt"
 export const sources = {
   VL: "Tại làn", APP: "SOS App (khi mất điện)", VG: "Vé giấy (SOS App)", MT: "Mất / hỏng thẻ, vé",
-  CT: "Cấp thẻ thuê bao", VA: "Công nợ voucher", FREE: "Miễn phí toàn bộ", SUB: "Lượt thuê bao",
+  CT: "Cấp thẻ thuê bao", DC: "Đặt chỗ trước", VA: "Công nợ voucher", FREE: "Miễn phí toàn bộ", SUB: "Lượt thuê bao",
 } as const
 export type RevenueSource = keyof typeof sources
+export const excessOrigins = ["SOS App", "CMS"] as const
+export type ExcessOrigin = typeof excessOrigins[number]
+export type ExcessRecord = {
+  id: string; at: number; site: string; vehicle: Vehicle; serviceName: string; plate: string; tripId?: string
+  feeAmount: number; cashReceived: number; excessAmount: number; origin: ExcessOrigin; actor: string; note: string; canceled?: string
+}
 export const lossReasons = ["Mở barrier thủ công", "Lỗi thanh toán", "Thu thiếu", "Chờ xác nhận thanh toán", "Không xác định"] as const
 export const unitTypes = ["Gian hàng", "Khối văn phòng", "Đối tác"] as const
 export const subscriptionGroups = ["Cư dân", "Gian hàng", "Khối văn phòng", "Đơn vị cung cấp dịch vụ", "CBNV BQL", "Xe kích cầu", "Nội bộ", "Chưa phân nhóm"]
@@ -65,7 +71,7 @@ export type Discount = { code: string; amount: number; review?: boolean }
 export type Charge = {
   id: string; site: string; vehicle: Vehicle; at: number; day?: string; shift?: string; source: RevenueSource;
   count: number; price: number; discounts: Discount[]; payments: Transaction[]; voucher?: { code: string; unit: string; amount: number; negative: boolean; recipient?: VoucherUnit };
-  reason?: typeof lossReasons[number]; trip?: Trip; description?: string; missing?: boolean
+  reason?: typeof lossReasons[number]; trip?: Trip; description?: string; missing?: boolean; serviceName?: string; excessRecord?: ExcessRecord
 }
 export type LedgerRow = Charge & {
   estate: string; revenueDay: string; shiftId: string; shiftName: string; gross: number; reduction: number;
@@ -85,6 +91,7 @@ export type RevenueState = {
   configs: Config[]; policies: Policy[]; papers: PaperBatch[]; receipts: Receipt[]; payments: Payment[];
   vouchers: Voucher[]; closes: Record<string, Closing>; periods: Record<string, Closing>;
   changes: RevenueChange[]; audit: RevenueAudit[]; tripUpdates: TripUpdate[];
+  excessRecords?: ExcessRecord[];
   voucherWorkspace?: VoucherWorkspace;
   demoVersion?: number; demoAnchor?: string; demoCharges?: Charge[];
 }
@@ -195,7 +202,7 @@ export function initialRevenueState(): RevenueState {
       code: String(code), name: String(name), kind: String(kind), value: Number(value), order: index + 1,
       from: "2026-09-01", until: "", sites: [], vehicle: "", payer: "VCR", note: "", active: true,
     })),
-    papers: [], receipts: [], payments: [], vouchers: [], closes: {}, periods: {}, changes: [], audit: [], tripUpdates: [], voucherWorkspace: initialVoucherWorkspace(demoUnits),
+    papers: [], receipts: [], payments: [], vouchers: [], closes: {}, periods: {}, changes: [], audit: [], tripUpdates: [], excessRecords: [], voucherWorkspace: initialVoucherWorkspace(demoUnits),
   }
 }
 export const revenueStorageKey = "vparking:revenue:v1"
@@ -271,8 +278,9 @@ export function chargeForTrip(trip: Trip): Charge | null {
   const voucher = hasVoucher ? { code: `VC-${trip.id}`, unit: unitId, negative,
     amount: negative ? afterDiscount : Math.round(afterDiscount / 2), ...(recipient ? { recipient: { ...recipient, active: true } } : {}) } : undefined
   const payable = afterDiscount - (voucher?.amount ?? 0)
-  const amount = payable <= 0 || isSupplement ? 0 : trip.paid === 0 && !trip.voucher ? 0 : payable + (index % 401 === 0 ? 5000 : 0)
-  const method = methods[index % 10 < 7 ? 1 : index % 10 < 9 ? 0 : Math.floor(index / 10) % 2 ? 2 : 3]
+  const hasCashExcess = payable > 0 && !isSupplement && !(trip.paid === 0 && !trip.voucher) && index % 401 === 0
+  const amount = payable <= 0 || isSupplement ? 0 : trip.paid === 0 && !trip.voucher ? 0 : payable + (hasCashExcess ? 5000 : 0)
+  const method = hasCashExcess ? "Tiền mặt" : methods[index % 10 < 7 ? 1 : index % 10 < 9 ? 0 : Math.floor(index / 10) % 2 ? 2 : 3]
   const payments = amount ? [demoTransaction(`GD-${trip.id}`, amount, trip.exited, method)] : []
   if (amount > 0 && index % 127 === 0) {
     const first = Math.floor(amount / 2)
@@ -313,6 +321,11 @@ export function buildLedger(trips: Trip[], settings: ParkingSettings, state: Rev
   for (const row of state.receipts) if (!row.canceled) charges.push({
     id: row.id, site: row.site, vehicle: row.vehicle, at: row.at, source: "CT", count: 0, price: row.amount, discounts: [],
     payments: [demoTransaction(row.id, row.amount, row.at, row.method)], description: `${row.customer} · ${row.card} · ${row.kind}`,
+  })
+  for (const row of state.excessRecords ?? []) if (!row.canceled) charges.push({
+    id: row.id, site: row.site, vehicle: row.vehicle, at: row.at, source: "VL", count: 0, price: 0, discounts: [],
+    payments: [demoTransaction(row.id, row.excessAmount, row.at, "Tiền mặt")], serviceName: row.serviceName, excessRecord: row,
+    description: `Biên bản tiền thừa (${row.origin})${row.plate ? ` · ${row.plate}` : ""} · Phí ${row.feeAmount.toLocaleString("vi-VN")} ₫ / Thu tiền mặt ${row.cashReceived.toLocaleString("vi-VN")} ₫${row.note ? ` · ${row.note}` : ""}`,
   })
   charges.push(...incidents)
   const cache = new Map<string, RevenueShift[]>()

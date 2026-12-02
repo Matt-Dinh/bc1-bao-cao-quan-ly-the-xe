@@ -492,8 +492,11 @@ progress::-moz-progress-bar { background: #e77d92; border-radius: 5px; }
 .cards-table td { padding: 12px 9px; font-size: 10px; max-width: 165px; overflow: hidden; text-overflow: ellipsis; }
 .cards-table .index-column { padding-left: 20px; width: 40px; }
 .cards-table td:first-child { padding-left: 20px; }
-.cards-table .column-sort { padding: 0; min-height: 20px; font-size: 9px; color: #838d9b; }
+.cards-table .column-sort, .op-table .column-sort { padding: 0; min-height: 20px; font-size: inherit; font-weight: inherit; color: inherit; gap: 4px; }
 .column-sort:hover { background: transparent; color: #596777; }
+.column-sort.active { color: var(--color-brand); }
+.column-sort .sort-idle { opacity: 0.45; }
+.column-sort:hover .sort-idle { opacity: 0.9; }
 .card-id { font-size: 10px; color: #d64b68; font-weight: 550; }
 .badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px; background: #f2f3f5; color: #828891; border-radius: 4px; font-size: 9px; font-weight: 450; white-space: nowrap; line-height: 1.5; }
 .status-dot { width: 4px; height: 4px; background: currentColor; border-radius: 50%; flex-shrink: 0; }

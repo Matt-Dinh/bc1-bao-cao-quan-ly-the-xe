@@ -1,11 +1,15 @@
 import * as XLSX from "xlsx"
 import type { ExportCell, Workbook } from "./parking-ui"
+import { buildStyledXlsxBytes, isStyledSheet } from "./styled-xlsx"
 
 function toExcelValue(value: ExportCell) {
   return value instanceof Date ? value.getTime() / 86_400_000 + 25569 : value
 }
 
 export function workbookBytes(sheets: Workbook): ArrayBuffer {
+  if (Object.values(sheets).some((sheet) => isStyledSheet(sheet))) {
+    return buildStyledXlsxBytes(sheets)
+  }
   const book = XLSX.utils.book_new()
   for (const [title, rows] of Object.entries(sheets)) {
     let sheet: XLSX.WorkSheet
@@ -26,7 +30,7 @@ export function workbookBytes(sheets: Workbook): ArrayBuffer {
           ] as XLSX.CellObject
           cell.z = "dd/mm/yyyy hh:mm:ss"
         }
-    } else {
+    } else if (!isStyledSheet(rows)) {
       const grid = rows.aoa.map((line) => line.map((cell) => toExcelValue(cell) ?? ""))
       sheet = XLSX.utils.aoa_to_sheet(grid)
       rows.aoa.forEach((line, r) => {
@@ -37,6 +41,8 @@ export function workbookBytes(sheets: Workbook): ArrayBuffer {
         })
       })
       if (rows.cols?.length) sheet["!cols"] = rows.cols.map((wch) => ({ wch }))
+    } else {
+      continue
     }
     for (const key of Object.keys(sheet)) {
       const cell = sheet[key] as XLSX.CellObject

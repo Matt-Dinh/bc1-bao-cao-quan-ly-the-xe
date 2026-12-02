@@ -1,26 +1,41 @@
 import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
-import { CalendarCheck2, Download, FileSpreadsheet, Plus, TriangleAlert } from "lucide-react"
+import { CalendarCheck2, Download, FileSpreadsheet, Plus, Radio, TriangleAlert } from "lucide-react"
 import { Badge, Button, Field, Input, Overlay, Select, Textarea } from "./ui"
 import { date, estates, fmt, normalize } from "./data"
-import { allowedSites, isDay, siteById, vnNow, vnToday } from "./parking-model"
+import { allowedSites, displayTime, isDay, siteById, vnNow, vnToday } from "./parking-model"
 import type { ParkingAccess, ParkingSettings, Trip } from "./parking-model"
 import { allOption, ExportButton, ParkingPagination, ParkingTabs, pageNumber, pageSize, TextLink } from "./parking-ui"
 import type { ExportParking, ExportRow, UpdateParams } from "./parking-ui"
 import {
-  auditRevenue, configAt, dateCell, daysFor, revenueUnits, estateName, isPeriodClosed, monthEnd,
-  revenueShifts, revenueWrite, scopeRows, timestampCell, totals, unitTypes,
+  auditRevenue, configAt, dateCell, revenueUnits, estateName, isPeriodClosed,
+  revenueWrite, scopeRows, timestampCell, totals, unitTypes,
 } from "./revenue-model"
-import type { LedgerRow, Payment, RevenueFilter, RevenueState } from "./revenue-model"
+import type { ExcessRecord, LedgerRow, Payment, RevenueFilter, RevenueState } from "./revenue-model"
 import type { OperationState } from "./operations-model"
 import { balances, debtRow, groupRows, money, voucherDebtMeasures, voucherDebtValue } from "./revenue-tables"
 import type { VoucherDebtMeasure } from "./revenue-tables"
 import type { Balance } from "./revenue-tables"
-import { isPositiveMoney, referencePattern, validDayUntil, validMonth } from "./revenue-operations"
+import { changeLedger, isPositiveMoney, referencePattern, validDayUntil } from "./revenue-operations"
 import type { RevenueSave } from "./revenue-operations"
 import { DataTable } from "./RevenueDashboard"
 import { revenueMatches, revenueValues } from "./revenue-filter-values"
 import RevenueSummaryFilters from "./RevenueSummaryFilters"
+import { ExcessRecordDialog, RevenueAccountingTable } from "./RevenueAccountingTable"
+import { RevenueZfi014Dialog } from "./RevenueZfi014Dialog"
+import type { Zfi014DialogResult } from "./RevenueZfi014Dialog"
+import {
+  buildRevenueAccountingForm,
+  defaultStartHourForEstates,
+  excessRecordExportRow,
+  filterLedgerByWindow,
+  formatSummaryWindow,
+  resolveSummaryWindow,
+  shiftRunState,
+  shiftsForWindow,
+  windowIncludesRunningShift,
+  windowRevenueDays,
+} from "./revenue-accounting"
 import { revenueHistoryParams } from "./revenue-entry"
 import type { RevenueNavigate } from "./RevenueDashboard"
 import {
@@ -28,6 +43,7 @@ import {
   buildZfi014Workbook,
   cashAndQrTotal,
   isSapConfigComplete,
+  sapDate,
   summaryShiftRow,
 } from "./revenue-zfi014"
 
@@ -60,21 +76,22 @@ export function RevenueClose({
   state,
   ledger,
   parking,
+  trips,
   access,
   filter,
   cutoff,
   actor,
   params,
   update,
-  navigate,
   exportFile,
+  save,
+  notify,
   headerActions,
 }: RevenueOperationProps & { headerActions?: (actions: ReactNode) => ReactNode }) {
-  const monthParam = params.get("month") ?? ""
-  const hasExplicitRange = Boolean(params.get("start") || params.get("end"))
-  const fallbackMonth = !hasExplicitRange && validMonth(monthParam) && monthParam <= cutoff.slice(0, 7) ? monthParam : ""
-  const start = fallbackMonth ? `${fallbackMonth}-01` : filter.start
-  const end = fallbackMonth ? (monthEnd(fallbackMonth) < cutoff ? monthEnd(fallbackMonth) : cutoff) : filter.end
+  const [excessOpen, setExcessOpen] = useState(false)
+  const [cancelExcess, setCancelExcess] = useState<ExcessRecord | null>(null)
+  const [zfiOpen, setZfiOpen] = useState(false)
+  const nowMinute = vnNow()
   const accessibleSites = allowedSites(access)
   const permittedEstates = estates.filter((item) => accessibleSites.some((site) => site.estate === item.id)).map((item) => item.id)
   const estateFilter = filter.estate || access.estate || ""
@@ -82,18 +99,44 @@ export function RevenueClose({
     ? revenueValues(estateFilter).filter((id) => permittedEstates.includes(id))
     : permittedEstates
   const sites = accessibleSites.filter((site) => selectedEstates.includes(site.estate) && revenueMatches(site.id, filter.site))
-  const days = daysFor(start, end)
-  const allShifts = useMemo(
-    () => days.flatMap((day) => sites.flatMap((site) => revenueShifts(site.id, day, parking, state))),
-    [days, sites, parking, state],
+  const startHour = defaultStartHourForEstates(state, selectedEstates, cutoff)
+  const summaryWindow = useMemo(() => resolveSummaryWindow(params, cutoff, startHour), [params, cutoff, startHour])
+  const includesRunningShift = windowIncludesRunningShift(summaryWindow, cutoff, startHour)
+  const effectiveToMinute = Math.min(summaryWindow.toMinute, Math.ceil(nowMinute))
+  const { allDays, closedDays } = useMemo(
+    () => windowRevenueDays(summaryWindow, cutoff, startHour),
+    [summaryWindow, cutoff, startHour],
   )
+  const start = allDays[0] ?? cutoff
+  const end = allDays[allDays.length - 1] ?? cutoff
+
   const scopedLedger = useMemo(
-    () => scopeRows(ledger, { estate: selectedEstates.join("|"), site: filter.site, vehicle: "", start, end }, access, false),
-    [ledger, selectedEstates, filter.site, start, end, access],
+    () => filterLedgerByWindow(ledger, selectedEstates, filter.site, summaryWindow, access, nowMinute),
+    [ledger, selectedEstates, filter.site, summaryWindow, access, nowMinute],
+  )
+  const accountingLines = useMemo(() => buildRevenueAccountingForm(scopedLedger), [scopedLedger])
+  const allShifts = useMemo(
+    () => shiftsForWindow(allDays, sites.map((site) => site.id), parking, state, summaryWindow, nowMinute),
+    [allDays, sites, parking, state, summaryWindow, nowMinute],
   )
   const byShift = useMemo(() => groupRows(scopedLedger, (row) => row.shiftId), [scopedLedger])
   const grandTotal = useMemo(() => totals(scopedLedger), [scopedLedger])
   const grandCashQr = cashAndQrTotal(grandTotal)
+  const grandReservation = useMemo(
+    () => scopedLedger.filter((row) => row.source === "DC").reduce((sum, row) => sum + row.revenue, 0),
+    [scopedLedger],
+  )
+  const grandLostCard = useMemo(
+    () => scopedLedger.filter((row) => row.source === "MT").reduce((sum, row) => sum + row.revenue, 0),
+    [scopedLedger],
+  )
+  const scopedExcessRecords = useMemo(() => {
+    const allowedSet = new Set(sites.map((site) => site.id))
+    return (state.excessRecords ?? [])
+      .filter((row) => allowedSet.has(row.site) && row.at >= summaryWindow.fromMinute && row.at < effectiveToMinute)
+      .sort((a, b) => b.at - a.at)
+  }, [state.excessRecords, sites, summaryWindow.fromMinute, effectiveToMinute])
+  const activeExcessCount = scopedExcessRecords.filter((row) => !row.canceled).length
   const adjustments = useMemo(
     () =>
       state.changes.filter(
@@ -105,10 +148,11 @@ export function RevenueClose({
       ),
     [state.changes, selectedEstates, filter.site, start, end],
   )
-  const missingSapEstates = selectedEstates.filter((id) => !isSapConfigComplete(configAt(state, id, end)))
+  const missingSapEstates = selectedEstates.filter((id) => !isSapConfigComplete(configAt(state, id, closedDays[closedDays.length - 1] ?? cutoff)))
   const startMonth = start.slice(0, 7)
   const endMonth = end.slice(0, 7)
   const allAutoClosedPeriod =
+    !includesRunningShift &&
     selectedEstates.length > 0 &&
     selectedEstates.every((id) => isPeriodClosed(state, id, endMonth, cutoff))
   const showEstateColumn = selectedEstates.length > 1
@@ -117,12 +161,20 @@ export function RevenueClose({
       [...allShifts].sort(
         (a, b) =>
           b.day.localeCompare(a.day) ||
+          b.from - a.from ||
           a.estate.localeCompare(b.estate) ||
           a.site.localeCompare(b.site) ||
           a.name.localeCompare(b.name),
       ),
     [allShifts],
   )
+
+  const summaryView =
+    params.get("summaryView") === "shifts"
+      ? "shifts"
+      : params.get("summaryView") === "excess"
+        ? "excess"
+        : "accounting"
 
   const downloadReport = () =>
     exportFile("BaoCaoDoanhThuTongHop", () =>
@@ -132,36 +184,140 @@ export function RevenueClose({
         shifts: allShifts,
         estates: selectedEstates,
         siteFilter: filter.site,
-        days,
+        days: allDays,
         cutoff,
         adjustments,
         actor,
+        window: summaryWindow,
+        includesRunningShift,
+        excessRecords: scopedExcessRecords,
       }),
     )
 
-  const downloadZfi014 = () =>
-    exportFile("ZFI014", () =>
+  const closedLedger = useMemo(() => {
+    if (!closedDays.length) return []
+    return scopeRows(
+      ledger,
+      {
+        estate: selectedEstates.join("|"),
+        site: filter.site,
+        vehicle: "",
+        start: closedDays[0],
+        end: closedDays[closedDays.length - 1],
+      },
+      access,
+      false,
+    )
+  }, [ledger, selectedEstates, filter.site, closedDays, access])
+
+  const openZfi014 = () => {
+    if (!closedDays.length) {
+      notify("Khoảng đang chọn chỉ gồm ca đang chạy chưa chốt; chọn ít nhất 1 ngày doanh thu đã chốt (đến T-1) để xuất ZFI014.")
+      return
+    }
+    setZfiOpen(true)
+  }
+
+  const exportZfi014 = (result: Zfi014DialogResult) => {
+    const primaryDay = result.days[result.days.length - 1] ?? cutoff
+    exportFile(`ZFI014_${sapDate(primaryDay)}`, () =>
       buildZfi014Workbook({
         state,
         ledger,
-        scopedLedger,
+        scopedLedger: closedLedger,
         estates: selectedEstates,
-        days,
-        adjustments,
+        days: result.days,
+        adjustments: adjustments.filter((item) => item.recorded <= cutoff),
         actor,
+        mode: result.mode,
+        entries: result.entries,
       }),
     )
+    setZfiOpen(false)
+  }
+
+  const handleSaveExcess = (record: ExcessRecord) => {
+    if (
+      save((latest) => {
+        const next: RevenueState = {
+          ...latest,
+          excessRecords: [record, ...(latest.excessRecords ?? [])],
+        }
+        const changed = changeLedger(
+          latest,
+          next,
+          trips,
+          parking,
+          [record.id],
+          "Ghi nhận biên bản tiền thừa sau chốt",
+          actor,
+          revenueWrite(access, "adjust"),
+        )
+        return auditRevenue(
+          changed,
+          actor,
+          "Ghi nhận biên bản tiền thừa",
+          siteById(record.site)?.estate ?? "",
+          JSON.stringify(record),
+        )
+      })
+    ) {
+      setExcessOpen(false)
+      notify(`Đã ghi nhận biên bản tiền thừa ${record.id} (${money(record.excessAmount)}).`)
+    }
+  }
+
+  const handleCancelExcess = (record: ExcessRecord, reason: string) => {
+    if (
+      save((latest) => {
+        const current = (latest.excessRecords ?? []).find((item) => item.id === record.id && !item.canceled)
+        if (!current) throw new Error("Biên bản tiền thừa đã được cập nhật.")
+        const next: RevenueState = {
+          ...latest,
+          excessRecords: (latest.excessRecords ?? []).map((item) =>
+            item.id === record.id ? { ...item, canceled: reason } : item,
+          ),
+        }
+        const changed = changeLedger(
+          latest,
+          next,
+          trips,
+          parking,
+          [record.id],
+          `Hủy biên bản tiền thừa · ${reason}`,
+          actor,
+          revenueWrite(access, "adjust"),
+        )
+        return auditRevenue(
+          changed,
+          actor,
+          "Hủy biên bản tiền thừa",
+          siteById(record.site)?.estate ?? "",
+          `${record.id} · ${reason}`,
+        )
+      })
+    ) {
+      setCancelExcess(null)
+      notify(`Đã hủy biên bản tiền thừa ${record.id}.`)
+    }
+  }
 
   const actionsNode = (
     <>
+      {revenueWrite(access, "excess") && (
+        <Button onClick={() => setExcessOpen(true)}>
+          <Plus size={15} />
+          Ghi nhận tiền thừa
+        </Button>
+      )}
       <Button onClick={downloadReport}>
         <FileSpreadsheet size={15} />
         Tải báo cáo doanh thu
       </Button>
       {revenueWrite(access, "period") && (
-        <Button variant="primary" onClick={downloadZfi014}>
+        <Button variant="primary" onClick={openZfi014}>
           <Download size={15} />
-          Tải số liệu ZFI014
+          Xuất dữ liệu SAP
         </Button>
       )}
     </>
@@ -179,28 +335,41 @@ export function RevenueClose({
       <RevenueSummaryFilters
         estate={estateFilter}
         site={filter.site}
-        start={start}
-        end={end}
+        from={summaryWindow.from}
+        to={summaryWindow.to}
         cutoff={cutoff}
+        startHour={startHour}
         access={access}
         update={update}
       />
       <div className="parking-banner">
         <CalendarCheck2 size={16} />
-        {allAutoClosedPeriod && startMonth === endMonth
-          ? `Kỳ ${endMonth.split("-").reverse().join("/")} · Đã tự động chốt kỳ`
-          : `Tự động chốt theo ngày doanh thu đến hết ${date(cutoff)} · Kỳ kế toán tự động khóa sổ khi kết thúc tháng`}
+        <span>
+          <strong>Thời gian: {formatSummaryWindow(summaryWindow)}</strong>
+          {" · "}
+          {allAutoClosedPeriod && startMonth === endMonth
+            ? `Kỳ ${endMonth.split("-").reverse().join("/")} · Đã tự động chốt kỳ`
+            : `Tự động chốt theo ngày doanh thu đến hết ${date(cutoff)} · Kỳ kế toán tự động khóa sổ khi kết thúc tháng`}
+        </span>
         {adjustments.length > 0 && (
           <TextLink
             onClick={() => {
-              const period = { estate: estateFilter, site: filter.site, vehicle: "", start, end }
-              navigate({ ...period, ...revenueHistoryParams(period) }, "revenue-lookup", false)
+              const period = { estate: estateFilter, site: filter.site, vehicle: "", start, end: end > cutoff ? cutoff : end }
+              update({ ...period, ...revenueHistoryParams(period), closeTab: null })
             }}
           >
             {adjustments.length} khoản điều chỉnh sau chốt
           </TextLink>
         )}
       </div>
+      {includesRunningShift && (
+        <div className="parking-banner revenue-live-banner">
+          <Radio size={16} />
+          <span>
+            <strong>Đang gồm ca đang chạy</strong> (tính đến {displayTime(effectiveToMinute)}). Bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng; nút <strong>Xuất dữ liệu SAP</strong> chỉ xuất các ngày doanh thu đã tự động chốt đến hết {date(cutoff)}.
+          </span>
+        </div>
+      )}
       {missingSapEstates.length > 0 && (
         <div className="parking-banner warning">
           <TriangleAlert size={16} />
@@ -208,18 +377,117 @@ export function RevenueClose({
         </div>
       )}
       <div className="panel">
+        <div className="revenue-summary-view-bar">
+          <div className="revenue-mode-toggle" role="tablist" aria-label="Góc nhìn Doanh thu tổng hợp">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={summaryView === "accounting"}
+              className={summaryView === "accounting" ? "is-active" : ""}
+              onClick={() => update({ summaryView: null, page: null })}
+            >
+              Phiếu kế toán (theo gói dịch vụ)
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={summaryView === "shifts"}
+              className={summaryView === "shifts" ? "is-active" : ""}
+              onClick={() => update({ summaryView: "shifts", page: null })}
+            >
+              Chi tiết theo ca / ngày ({fmt(sortedShifts.length)})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={summaryView === "excess"}
+              className={summaryView === "excess" ? "is-active" : ""}
+              onClick={() => update({ summaryView: "excess", page: null })}
+            >
+              Biên bản tiền thừa ({fmt(activeExcessCount)})
+            </button>
+          </div>
+          {summaryView === "excess" && revenueWrite(access, "excess") && (
+            <Button onClick={() => setExcessOpen(true)}>
+              <Plus size={14} />
+              Ghi nhận biên bản
+            </Button>
+          )}
+        </div>
         <div className="parking-banner revenue-list-total">
           <strong>Tổng hợp phạm vi đang xem</strong>
-          {`${money(grandTotal.revenue)} doanh thu · ${money(grandTotal.moneyByMethod[0] ?? 0)} tiền mặt · ${money(grandTotal.moneyByMethod[1] ?? 0)} QR · ${money(grandCashQr)} tiền mặt + QR (ZFI014) · ${money(grandTotal.debt)} voucher · ${money(grandTotal.lost)} thất thu`}
+          {`${money(grandTotal.revenue)} doanh thu · ${money(grandLostCard)} mất thẻ · ${money(grandTotal.moneyByMethod[0] ?? 0)} tiền mặt · ${money(grandTotal.moneyByMethod[1] ?? 0)} QR · ${money(grandCashQr)} tiền mặt + QR (ZFI014) · ${money(grandTotal.moneyByMethod[2] ?? 0)} VSmartPay (gồm ${money(grandReservation)} đặt chỗ trước) · ${money(grandTotal.debt)} voucher · ${money(grandTotal.excess)} tiền thừa · ${money(grandTotal.lost)} thất thu`}
         </div>
-        <PagedData
-          rows={sortedShifts}
-          id={(row) => row.id}
-          params={params}
-          update={update}
-          data={(shift) => summaryShiftRow(shift, byShift.get(shift.id) ?? [], showEstateColumn)}
-        />
+        {summaryView === "accounting" ? (
+          <RevenueAccountingTable lines={accountingLines} />
+        ) : summaryView === "shifts" ? (
+          <PagedData
+            rows={sortedShifts}
+            id={(row) => row.id}
+            params={params}
+            update={update}
+            data={(shift) =>
+              summaryShiftRow(shift, byShift.get(shift.id) ?? [], showEstateColumn, shiftRunState(shift, cutoff, nowMinute))
+            }
+            link={(shift, column) => {
+              if (column !== "Trạng thái ca") return undefined
+              const status = shiftRunState(shift, cutoff, nowMinute)
+              return <Badge tone={status === "Đang chạy" ? "amber" : "green"}>{status}</Badge>
+            }}
+          />
+        ) : (
+          <PagedData
+            rows={scopedExcessRecords}
+            id={(row) => row.id}
+            params={params}
+            update={update}
+            empty="Chưa có biên bản tiền thừa nào trong khoảng thời gian đã chọn."
+            data={(row) => ({ ...excessRecordExportRow(row), "Thao tác": "" })}
+            link={(row, column) => {
+              if (column === "Nguồn ghi nhận") {
+                return <Badge tone={row.origin === "SOS App" ? "blue" : "neutral"}>{row.origin}</Badge>
+              }
+              if (column === "Trạng thái") {
+                return <Badge tone={row.canceled ? "neutral" : "green"}>{row.canceled ? "Đã hủy" : "Hiệu lực"}</Badge>
+              }
+              if (column === "Thao tác" && !row.canceled && revenueWrite(access, "excess")) {
+                return <Button onClick={() => setCancelExcess(row)}>Hủy biên bản</Button>
+              }
+              return undefined
+            }}
+          />
+        )}
       </div>
+      {excessOpen && (
+        <ExcessRecordDialog
+          access={access}
+          defaultSite={sites[0]?.id}
+          actor={actor}
+          onClose={() => setExcessOpen(false)}
+          onSubmit={handleSaveExcess}
+        />
+      )}
+      {cancelExcess && (
+        <ReasonDialog
+          title="Hủy biên bản tiền thừa"
+          description={`${cancelExcess.id} · ${money(cancelExcess.excessAmount)} (${cancelExcess.origin})`}
+          action="Hủy biên bản"
+          close={() => setCancelExcess(null)}
+          submit={(reason) => handleCancelExcess(cancelExcess, reason)}
+        />
+      )}
+      {zfiOpen && (
+        <RevenueZfi014Dialog
+          state={state}
+          ledger={ledger}
+          closedLedger={closedLedger}
+          estates={selectedEstates}
+          closedDays={closedDays}
+          cutoff={cutoff}
+          onClose={() => setZfiOpen(false)}
+          onExport={exportZfi014}
+        />
+      )}
     </>
   )
 }

@@ -8,11 +8,11 @@ import { allowedSites, displayTime, siteById } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
 import { ExportButton, NoMatches, ParkingPagination, TextLink, pageNumber, pageSize } from "./parking-ui"
 import type { ExportParking, UpdateParams } from "./parking-ui"
-import { amountKeys, amountLabels, revenueAccess, revenueUnits, estateName, methods, sources, timestampCell, totals } from "./revenue-model"
+import { amountKeys, amountLabels, isPeriodClosed, revenueAccess, revenueUnits, estateName, methods, sources, timestampCell, totals } from "./revenue-model"
 import type { AmountKey, LedgerRow, RevenueFilter, RevenueState } from "./revenue-model"
 import { changeRow, formatCell, ledgerRow, money } from "./revenue-tables"
 import { DataTable } from "./RevenueDashboard"
-import { selectRevenueLookup, revenueLookupReset } from "./revenue-lookup"
+import { nonTripRevenueSources, selectRevenueLookup, revenueLookupReset } from "./revenue-lookup"
 import type { RevenueEntryKind } from "./revenue-entry"
 
 const columns = [
@@ -55,11 +55,13 @@ const moreColumns = [
 interface Props {
   ledger: LedgerRow[]; state: RevenueState; access: ParkingAccess; filter: RevenueFilter; cutoff: string;
   params: URLSearchParams; update: UpdateParams; exportFile: ExportParking; openParking: (trip: string, day: string) => void
+  openTrip?: (tripId: string) => void
   openSource?: (kind: RevenueEntryKind, reference: string) => void
   headerActions?: (actions: ReactNode) => ReactNode
+  mode?: "trips" | "non-trip"
 }
-export default function RevenueLookup({ ledger, state, access, filter, cutoff, params, update, exportFile, openParking, openSource, headerActions }: Props) {
-  const key = `vparking:revenue:columns:v2:${access.role}/${access.estate}`
+export default function RevenueLookup({ ledger, state, access, filter, cutoff, params, update, exportFile, openParking, openTrip, openSource, headerActions, mode = "trips" }: Props) {
+  const key = `vparking:revenue:columns:v2:${mode}:${access.role}/${access.estate}`
   const [shown, setShown] = useState<string[]>(() => {
     const saved = readColumnSelection(key)
     const selected = (saved ?? columns).filter((label) => [...columns, ...moreColumns].includes(label))
@@ -69,8 +71,14 @@ export default function RevenueLookup({ ledger, state, access, filter, cutoff, p
   const [columnsOpen, setColumnsOpen] = useState(false)
   const scrollBeforeDetail = useRef(0)
   const sites = allowedSites(access)
+  const effectiveLedger = useMemo(
+    () => (mode === "non-trip" ? ledger.filter((row) => !row.trip || nonTripRevenueSources.has(row.source)) : ledger),
+    [ledger, mode],
+  )
   const { scope, measure, list, subscriptions, valueFor, subscriptionValue } = useMemo(
-    () => selectRevenueLookup(ledger, state, filter, access, cutoff, params), [ledger, state, filter, access, cutoff, params])
+    () => selectRevenueLookup(effectiveLedger, state, filter, access, cutoff, params),
+    [effectiveLedger, state, filter, access, cutoff, params],
+  )
   const id = params.get("detail")
   const detail = id ? ledger.find((row) => row.id === id && sites.some((site) => site.id === row.site)) : undefined
   const sum = totals(list, true)
@@ -137,9 +145,33 @@ export default function RevenueLookup({ ledger, state, access, filter, cutoff, p
     <div className="settings-info">
       <Info size={16} />
       <span>
-        Sổ chi tiết mọi giao dịch theo <strong>Ngày doanh thu</strong> và <strong>Trạng thái chốt ca/kỳ</strong> (gồm lượt tại làn, vé giấy đồng bộ từ SOS App, công nợ voucher, phiếu thu cấp thẻ, biên bản mất / hỏng thẻ và doanh thu thuê bao). Bấm mã giao dịch để xem đầy đủ 10 lớp tiền hoặc mở lượt xe gốc tại <strong>Tra cứu lượt xe</strong>.
+        {mode === "non-trip" ? (
+          <>
+            Các khoản thu <strong>không đi theo lượt xe ra vào</strong> (doanh thu thuê bao tháng đồng bộ từ SAP, đặt chỗ trước, biên bản tiền thừa, vé giấy SOS App, biên bản mất / hỏng thẻ và phiếu thu cấp thẻ).
+          </>
+        ) : (
+          <>
+            Đối soát chi tiết giao dịch theo <strong>Ngày doanh thu</strong> và <strong>Trạng thái chốt ca/kỳ</strong> ngay trên <strong>Tra cứu lượt xe</strong>. Bấm mã lượt để xem đầy đủ thông tin vào-ra, ảnh tại làn và 10 lớp tiền.
+          </>
+        )}
       </span>
     </div>
+    {mode === "non-trip" && (
+      <div className="parking-inline mb-3">
+        <Button
+          variant={!subscriptions ? "primary" : "ghost"}
+          onClick={() => update({ month: null, group: null, amount: null, page: null })}
+        >
+          Đặt chỗ · Tiền thừa · Vé giấy · Mất / cấp thẻ
+        </Button>
+        <Button
+          variant={subscriptions ? "primary" : "ghost"}
+          onClick={() => update({ month: filter.end.slice(0, 7), source: null, balance: null, amount: null, page: null })}
+        >
+          Doanh thu thuê bao tháng (SAP)
+        </Button>
+      </div>
+    )}
     <div className="panel">
     <div className="op-table-toolbar lookup-table-toolbar">
       <div className="lookup-result-summary"><span className="count-text" aria-live="polite"><strong>{fmt(matchCount)}</strong> {subscriptions ? "thuê bao" : "khoản thu"}</span></div>
@@ -155,9 +187,20 @@ export default function RevenueLookup({ ledger, state, access, filter, cutoff, p
       </div>
       <DataTable rows={slice(list)} rowKey={(row) => row.id} data={exportDetails} empty={empty} columns={[...shown, ...(measure ? [drillColumn] : [])]}
         link={(row, key) => {
-          if (key === columns[0]) return <TextLink onClick={() => openDetail(row.id)}>{row.id}</TextLink>
+          if (key === columns[0]) {
+            return (
+              <TextLink
+                onClick={() => {
+                  if (mode === "trips" && row.trip && openTrip) openTrip(row.trip.id)
+                  else openDetail(row.id)
+                }}
+              >
+                {row.id}
+              </TextLink>
+            )
+          }
           if (key === "Trạng thái chốt") {
-            const status = state.periods[`${row.estate}/${row.revenueDay.slice(0, 7)}`]
+            const status = isPeriodClosed(state, row.estate, row.revenueDay.slice(0, 7), cutoff)
               ? "Đã chốt kỳ"
               : state.closes[row.shiftId]
                 ? "Đã chốt"

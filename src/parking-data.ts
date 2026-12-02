@@ -304,30 +304,80 @@ function sampleTrip(
       ? laneIssues[Math.floor(id / 137) % laneIssues.length]
       : undefined
   const atExit = issue === laneIssues[1] || issue === laneIssues[2]
+  const energy =
+    vehicle === "Ô tô"
+      ? id % 3 === 0
+        ? "Điện"
+        : "Xăng/dầu"
+      : vehicle === "Xe máy"
+        ? id % 4 === 0
+          ? "Điện"
+          : "Xăng/dầu"
+        : id % 5 === 0
+          ? "Điện"
+          : "Không động cơ"
+  const noPlate =
+    (vehicle === "Xe đạp" && id % 7 === 0) ||
+    (vehicle === "Xe máy" && energy === "Điện" && id % 29 === 0 && issue !== laneIssues[3])
   const plate =
-    issue === laneIssues[3] || vehicle === "Xe đạp"
+    noPlate || issue === laneIssues[3] || vehicle === "Xe đạp"
       ? ""
       : `30${"ABCDEFG"[id % 7]}-${100 + (id % 900)}.${String(id % 100).padStart(2, "0")}`
   const laneIn = `Làn vào ${(id % 2) + 1}`,
     laneOut = `Làn ra ${(id % 2) + 1}`
+  const sourceIn = issue === laneIssues[1] ? "ANBV bổ sung" : "Làn tự động"
+  const sourceOut = issue === laneIssues[0] ? "ANBV bổ sung" : "Làn tự động"
+  const openModeIn = sourceIn !== "Làn tự động" || id % 19 === 0 ? "MANUAL" : "AUTO"
+  const openModeOut =
+    exited === null
+      ? undefined
+      : issue === laneIssues[2] || sourceOut !== "Làn tự động" || id % 23 === 0
+        ? "MANUAL"
+        : "AUTO"
+  const isVisitor = group === "Vãng lai"
+  const vehicleIndex = parkingVehicles.indexOf(vehicle) + 1
+  const serviceId = isVisitor ? `DV-VL-00${vehicleIndex}` : `DV-TB-${vehicleIndex}`
+  const serviceName = isVisitor
+    ? vehicle === "Ô tô"
+      ? "Vãng lai ô tô"
+      : vehicle === "Xe máy"
+        ? "Vãng lai xe máy"
+        : "Vãng lai xe đạp"
+    : `${vehicle} – ${vehicle === "Xe đạp" ? "biển số hoặc thẻ" : "thẻ + biển số"}`
+  const credentialRuleName =
+    vehicle === "Xe đạp"
+      ? isVisitor
+        ? "Không"
+        : "Biển số hoặc Thẻ"
+      : "Biển số và Thẻ"
   return {
     id: `LX-${id}`,
     site,
     vehicle,
+    energy,
+    noPlate: noPlate || undefined,
     group,
     plate,
     ticket:
       vehicle === "Ô tô" && group === "Vãng lai" ? `QR-${id}` : `THE-${id}`,
+    checkinCustomerCode: !isVisitor || id % 7 === 0 ? `KH-${1001 + (id % 45)}` : undefined,
+    serviceId,
+    serviceName,
+    serviceCategory: isVisitor ? "Vãng lai" : "Thuê bao",
+    credentialRuleName,
     owner: names[id % names.length],
     phone: `090000${String(id % 10000).padStart(4, "0")}`,
     entered,
     exited,
     laneIn,
     laneOut,
+    openModeIn,
+    openModeOut,
     cameraIn: plate,
     cameraOut: plate,
-    sourceIn: issue === laneIssues[1] ? "ANBV bổ sung" : "Làn tự động",
-    sourceOut: issue === laneIssues[0] ? "ANBV bổ sung" : "Làn tự động",
+    sourceIn,
+    sourceOut,
+    isBlacklisted: issue === laneIssues[4] || id % 89 === 0,
     due,
     paid: exited === null ? null : hasVoucher || id % 113 === 0 ? 0 : due,
     voucher: hasVoucher ? due : 0,
@@ -385,7 +435,7 @@ export function seedTrips(today = vnToday()): Trip[] {
         const duration =
           durations[(index + dayNumber) % durations.length] + (index % 20)
         const trip = sampleTrip(id, config.site, config.vehicle, midnight + time, midnight + time + duration)
-        const plate = behaviorDemoPlate(id, dayIndex, config.vehicle, trip.plate)
+        const plate = trip.noPlate ? "" : behaviorDemoPlate(id, dayIndex, config.vehicle, trip.plate)
         rows.push({ ...trip, plate, cameraIn: plate, cameraOut: plate })
         id++
       }

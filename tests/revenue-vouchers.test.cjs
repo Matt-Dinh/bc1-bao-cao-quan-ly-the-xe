@@ -348,8 +348,8 @@ test("issuance totals open the exact issued-code list, including canceled codes"
   assert.ok(html.includes("2 mã theo ngày cấp"))
 })
 
-test("revenue navigation has two entry points and debt belongs to Voucher without granting voucher-creation access", () => {
-  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Quản lý doanh thu").map((item) => item.id), ["revenue-lookup", "revenue-close"])
+test("revenue navigation consolidates Đối soát doanh thu out of sidebar and keeps debt under Voucher", () => {
+  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Quản lý doanh thu").map((item) => item.id), ["revenue-close"])
   assert.equal(revenue.revenueMenus.find((item) => item.id === "revenue-debt").group, "Voucher")
   const Navigation = load("VoucherNavigation").default, calls = []
   controls = []

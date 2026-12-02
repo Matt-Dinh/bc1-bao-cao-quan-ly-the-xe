@@ -13,7 +13,7 @@ import RevenueDashboard from "./RevenueDashboard"
 import type { RevenueNavigate } from "./RevenueDashboard"
 import RevenueLookup from "./RevenueLookup"
 import RevenueFilters from "./RevenueFilters"
-import { readRevenueLookup } from "./revenue-lookup"
+import { isNonTripSourceFilter, readRevenueLookup, revenueLookupReset } from "./revenue-lookup"
 import { RevenueClose, RevenueDebt } from "./RevenueOperations"
 import { RevenueReceipts } from "./RevenueInputs"
 import VoucherManagement from "./VoucherManagement"
@@ -39,18 +39,45 @@ export default function Revenue({ screen, params, access, model, state, save, up
   const actor = parkingRoles[access.role]
   useEffect(() => {
     const patch = revenueEntryRedirect(screen, params)
-    if (patch && revenueAccess(access, screen)) navigate(patch, "revenue-lookup", false)
+    if (patch && revenueAccess(access, screen)) {
+      navigate(patch, "revenue-close", false)
+      return
+    }
+    if (screen === "revenue-lookup" && revenueAccess(access, screen)) {
+      const next: Record<string, string | null> = Object.fromEntries(params)
+      delete next.module
+      const detailId = params.get("detail")
+      const detailRow = detailId ? ledger.find((row) => row.id === detailId) : undefined
+      if (revenueEntryKind(params)) {
+        navigate(next, "revenue-close", false)
+      } else if (params.get("month") || isNonTripSourceFilter(params.get("source") ?? "") || (detailRow && !detailRow.trip)) {
+        navigate({ ...next, closeTab: "non-trip" }, "revenue-close", false)
+      } else {
+        navigate(
+          {
+            ...next,
+            revView: "1",
+            ...(detailId ? { trip: detailId, detail: null } : {}),
+          },
+          "parking-trips",
+          false,
+        )
+      }
+    }
   }, [screen, params, access, navigate])
   const estate = params.get("estate") ?? ""
   const site = params.get("site") ?? ""
   const cutoff = revenueCutoff(state, estate)
   const filterCutoff = screen === "revenue-paper" || screen === "revenue-receipt" || screen === "revenue-voucher" && (!params.get("voucherTab") || params.get("voucherTab") === "sources") ? vnToday() : cutoff
+  const activeEntry = screen === "revenue-close" || screen === "revenue-lookup" ? revenueEntryKind(params) : null
+  const isEntryInline = !!activeEntry && params.get("entryAction") !== "new"
+  const isNonTripView = screen === "revenue-close" && !isEntryInline && (params.get("closeTab") === "non-trip" || Boolean(params.get("month")) || Boolean(params.get("detail")))
   const filter = useMemo<RevenueFilter>(() => {
     const base = { estate, site, vehicle: params.get("vehicle") ?? "", start: params.get("start") ?? shiftDay(filterCutoff, -6), end: params.get("end") ?? filterCutoff }
-    if (screen !== "revenue-lookup") return base
+    if (screen !== "revenue-lookup" && !isNonTripView) return base
     const values = readRevenueLookup(params, base)
     return { ...base, ...Object.fromEntries(["estate", "site", "vehicle", "start", "end"].filter((key) => values.has(key)).map((key) => [key, values.get(key)!])) }
-  }, [estate, site, filterCutoff, params, screen])
+  }, [estate, site, filterCutoff, params, screen, isNonTripView])
   const [reportActions, setReportActions] = useState<HTMLDivElement | null>(null)
   const [closeActions, setCloseActions] = useState<HTMLDivElement | null>(null)
   const [voucherActions, setVoucherActions] = useState<HTMLDivElement | null>(null)
@@ -85,7 +112,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
   const origin = params.get("origin")
   if (denied) return <div className="panel parking-forbidden"><ShieldAlert size={34} /><span>403</span>
     <Heading level={1}>Bạn không có quyền truy cập</Heading><Button variant="primary" onClick={home}>Về trang chủ</Button></div>
-  const detail = screen === "revenue-lookup" && params.get("detail")
+  const detail = (screen === "revenue-lookup" || isNonTripView) && params.get("detail")
   if (detail && loaded && ledger.some((row) => row.id === detail && !accessible.some((site) => site.id === row.site))) {
     return <div className="panel parking-forbidden"><ShieldAlert size={34} /><span>403</span><Heading level={1}>Bạn không có quyền truy cập</Heading>
       <Button variant="primary" onClick={home}>Về trang chủ</Button></div>
@@ -97,20 +124,27 @@ export default function Revenue({ screen, params, access, model, state, save, up
   const operationProps = { state, ledger, parking: settings, trips: trips ?? [], access, filter, cutoff, actor, params, update, navigate, exportFile, save, notify, operations }
   const openSource = (kind: RevenueEntryKind, create: boolean, reference?: string) => {
     const row = kind === "receipt" ? state.receipts.find((item) => item.id === reference) : undefined
-    update({ ...openRevenueEntry(params, filter, kind, create, vnToday()), ...(reference ? { entry_q: reference } : {}), ...(row ? { entry_start: dayAt(row.at), entry_end: dayAt(row.at) } : {}) })
+    update({
+      ...openRevenueEntry(params, filter, kind, create, vnToday()),
+      closeTab: null,
+      detail: null,
+      ...(reference ? { entry_q: reference } : {}),
+      ...(row ? { entry_start: dayAt(row.at), entry_end: dayAt(row.at) } : {}),
+    })
   }
-  const activeEntry = screen === "revenue-lookup" ? revenueEntryKind(params) : null
-  const isEntryInline = !!activeEntry && params.get("entryAction") !== "new"
-  const lookupTabs = [
-    { key: "transactions" as const, label: "Danh sách giao dịch" },
+  const closeTabs = [
+    { key: "summary" as const, label: "Phiếu kế toán & Tổng hợp" },
+    { key: "non-trip" as const, label: "Khoản thu ngoài lượt" },
     ...(revenueAccess(access, "revenue-receipt") ? [{ key: "receipt" as const, label: "Phiếu thu cấp thẻ" }] : []),
     { key: "history" as const, label: "Điều chỉnh sau chốt" },
   ]
-  const currentLookupTab = isEntryInline && activeEntry === "receipt" && revenueAccess(access, "revenue-receipt")
+  const currentCloseTab = isEntryInline && activeEntry === "receipt" && revenueAccess(access, "revenue-receipt")
     ? "Phiếu thu cấp thẻ"
     : isEntryInline && activeEntry === "history"
       ? "Điều chỉnh sau chốt"
-      : "Danh sách giao dịch"
+      : isNonTripView
+        ? "Khoản thu ngoài lượt"
+        : "Phiếu kế toán & Tổng hợp"
   return <div className="parking-module revenue-module">
     {!detail && <>
       <div className="breadcrumbs"><span>{menu.group}</span><ChevronRight size={12} /><span className="current-crumb">{title}</span></div>
@@ -119,38 +153,43 @@ export default function Revenue({ screen, params, access, model, state, save, up
           ? "Thiết lập chính sách miễn, giảm phí gửi xe và thứ tự áp dụng theo bãi xe, phương tiện."
           : screen === "revenue-settings"
             ? "Thiết lập giờ bắt đầu ngày doanh thu, thuế suất VAT, ngưỡng quá hạn công nợ và mã SAP theo công ty PnL."
-            : screen === "revenue-lookup"
-              ? `Sổ chi tiết và đối soát các giao dịch doanh thu đến hết ngày doanh thu ${date(cutoff)} · GMT+7`
+            : screen === "revenue-close"
+              ? `Phiếu kế toán doanh thu theo gói dịch vụ (gồm ca đang chạy), tổng hợp ca/ngày, xuất SAP ZFI014 và quản lý chứng từ ngoài lượt · GMT+7`
               : screen === "revenue-voucher" ? "Dữ liệu minh họa · GMT+7"
               : `Số liệu đến hết ngày doanh thu ${date(cutoff)} · GMT+7 · Dữ liệu minh họa`}</p></div>
         {screen === "revenue-report" && <div ref={setReportActions} className="parking-actions" />}
-        {screen === "revenue-close" && <div ref={setCloseActions} className="parking-actions op-heading-actions" />}
+        {screen === "revenue-close" && !detail && <div ref={setCloseActions} className="parking-actions op-heading-actions" />}
         {screen === "revenue-voucher" && !params.get("voucherEdit") && !params.get("merchantEdit") && params.get("voucherTab") !== "report" && <div ref={setVoucherActions} className="op-heading-actions voucher-heading-actions" />}
         {screen === "revenue-lookup" && !detail && <div ref={setLookupActions} className="parking-actions op-heading-actions" />}
         {(screen === "revenue-policies" || screen === "revenue-settings") && <div ref={setConfigActions} className="parking-actions op-heading-actions" />}
-        {origin && ["revenue-lookup", "revenue-debt"].includes(screen) && <Button onClick={() => {
+        {origin && ["revenue-lookup", "revenue-close", "revenue-debt"].includes(screen) && <Button onClick={() => {
           const old = new URLSearchParams(origin)
           const target = old.get("module")
           old.delete("module")
           navigate(Object.fromEntries(old), isRevenueScreen(target) ? target : "revenue-report", false)
         }}><ArrowLeft size={15} />{new URLSearchParams(origin).get("module") === "revenue-voucher" ? "Quay lại Voucher" : "Quay lại báo cáo"}</Button>}
       </div>
-      {screen === "revenue-lookup" && (
+      {screen === "revenue-close" && (
         <div className="mb-4">
           <ParkingTabs
-            options={lookupTabs.map((tab) => tab.label)}
-            value={currentLookupTab}
+            options={closeTabs.map((tab) => tab.label)}
+            value={currentCloseTab}
             change={(label) => {
-              const target = lookupTabs.find((tab) => tab.label === label)?.key
-              if (target === "transactions") update(closeRevenueEntry(params))
-              else if (target === "receipt" || target === "history") openSource(target, false)
+              const target = closeTabs.find((tab) => tab.label === label)?.key
+              if (target === "summary") {
+                update({ ...closeRevenueEntry(params), ...revenueLookupReset, closeTab: null, detail: null, q: null, page: null })
+              } else if (target === "non-trip") {
+                update({ ...closeRevenueEntry(params), closeTab: "non-trip", detail: null, page: null })
+              } else if (target === "receipt" || target === "history") {
+                openSource(target, false)
+              }
             }}
           />
         </div>
       )}
     </>}
-    {limited && !detail && !isEntryInline && !params.get("voucherEdit") && <>
-      <RevenueFilters key={screen} screen={screen} filter={filter} cutoff={filterCutoff} access={access} params={params} state={state} ledger={ledger} update={update} />
+    {(limited || isNonTripView) && !detail && !isEntryInline && !params.get("voucherEdit") && <>
+      <RevenueFilters key={isNonTripView ? "revenue-non-trip" : screen} screen={isNonTripView ? "revenue-lookup" : screen} filter={filter} cutoff={filterCutoff} access={access} params={params} state={state} ledger={ledger} update={update} />
       {screen === "revenue-report" && <div className="revenue-period-status">Kỳ {reportMonth.split("-").reverse().join("/")} ·
         {estateOptions.length > 0 && closedEstatesCount === estateOptions.length ? " Đã tự động chốt kỳ" :
           closedEstatesCount > 0 ? ` ${closedEstatesCount}/${estateOptions.length} công ty PnL đã chốt kỳ` : " Đang mở"}</div>}
@@ -162,7 +201,9 @@ export default function Revenue({ screen, params, access, model, state, save, up
         exportAction={(action) => reportActions ? createPortal(action, reportActions) : null} />}
       {screen === "revenue-lookup" && (!isEntryInline || detail) && <RevenueLookup {...operationProps} openParking={openParking} openSource={(kind, reference) => openSource(kind, false, reference)}
         headerActions={(actions) => lookupActions ? createPortal(actions, lookupActions) : null} />}
-      {screen === "revenue-close" && <RevenueClose {...operationProps}
+      {screen === "revenue-close" && !isEntryInline && !isNonTripView && <RevenueClose {...operationProps}
+        headerActions={(actions) => closeActions ? createPortal(actions, closeActions) : null} />}
+      {screen === "revenue-close" && isNonTripView && (!error || detail) && <RevenueLookup {...operationProps} mode="non-trip" openParking={openParking} openSource={(kind, reference) => openSource(kind, false, reference)}
         headerActions={(actions) => closeActions ? createPortal(actions, closeActions) : null} />}
       {screen === "revenue-debt" && <RevenueDebt {...operationProps} />}
       {screen === "revenue-receipt" && <RevenueReceipts {...operationProps} />}
@@ -172,8 +213,8 @@ export default function Revenue({ screen, params, access, model, state, save, up
         policies={screen === "revenue-policies"} onDirty={onDirty}
         headerActions={(actions) => configActions ? createPortal(actions, configActions) : null} />}
     </>}
-    {screen === "revenue-lookup" && ready && !detail && <RevenueSourceDocuments {...operationProps}
-      headerActions={(actions) => lookupActions ? createPortal(actions, lookupActions) : null} />}
+    {(screen === "revenue-close" || screen === "revenue-lookup") && ready && !detail && <RevenueSourceDocuments {...operationProps}
+      headerActions={(actions) => (screen === "revenue-close" ? closeActions : lookupActions) ? createPortal(actions, (screen === "revenue-close" ? closeActions : lookupActions)!) : null} />}
     <footer className="page-footer"><span>VParking CMS · {menu.title}</span><span>Dữ liệu minh họa · GMT+7</span></footer>
   </div>
 }

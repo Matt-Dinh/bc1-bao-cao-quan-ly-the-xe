@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
-import { Copy, Pencil, Search, SlidersHorizontal } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpDown, Ban, Copy, PauseCircle, Pencil, PlayCircle, Search, SlidersHorizontal, Trash2 } from "lucide-react"
 import { Badge, Button } from "./ui"
 import ColumnSettingsDrawer, { readColumnSelection } from "./ColumnSettingsDrawer"
 import { date, estates, today } from "./data"
@@ -11,17 +11,21 @@ import {
   customerSubscriptionGroup, managementParks, profileUsesCard, managementUnits, subscriberCards, subscriberEnergies, subscriberRequiresCard,
   subscriptionCardState, subscriptionGroupWarnings, subscriptionIdentificationMissing, subscriptionPlateControlConflict,
 } from "./subscription-model"
-import type { ManagementScreen, SubscriptionDirectory } from "./subscription-model"
-import { energyOptions, vehicleVariantLabel } from "./vehicle-energy"
+import type { ManagementScreen, SubscriptionDirectory, SubscriptionState } from "./subscription-model"
+import { energyOptions, isExtraVehicleKind, vehicleVariantLabel } from "./vehicle-energy"
 
 const auditColumns = { createdBy: "Người tạo", createdAt: "Ngày tạo", updatedBy: "Người cập nhật", updatedAt: "Cập nhật cuối" }
 const columns: Record<ManagementScreen, Record<string, string>> = {
   subscriptions: {
-    id: "Mã thuê bao", owner: "Chủ thuê bao", customerId: "Mã khách hàng", phone: "Số điện thoại",
-    group: "Nhóm thuê bao", vehicle: "Loại phương tiện", plate: "Biển số", estate: "Công ty PnL",
-    parks: "Bãi xe", services: "Dịch vụ", lotStatus: "Trạng thái áp dụng bãi",
-    from: "Hiệu lực từ", expiry: "Hiệu lực đến", status: "Trạng thái thuê bao", card: "Mã thẻ",
-    cardStatus: "Trạng thái thẻ", issuance: "Tình trạng cấp thẻ", warnings: "Cảnh báo", note: "Ghi chú",
+    id: "Mã thuê bao", plate: "Biển số", estate: "Công ty PnL", vehicle: "Loại phương tiện",
+    validity: "Thời gian hiệu lực", owner: "Chủ thuê bao", members: "Thành viên", card: "Mã thẻ",
+    parks: "Bãi xe", services: "Dịch vụ", status: "Trạng thái thuê bao", source: "Nguồn",
+    vehicleDescription: "Mô tả xe", createdAt: "Ngày tạo", updatedAt: "Cập nhật cuối", note: "Mô tả",
+    type: "Loại thuê bao", warnings: "Cảnh báo",
+    customerId: "Mã khách hàng", phone: "Số điện thoại", group: "Nhóm thuê bao",
+    lotStatus: "Trạng thái áp dụng bãi", from: "Hiệu lực từ", expiry: "Hiệu lực đến",
+    cardStatus: "Trạng thái thẻ", issuance: "Tình trạng cấp thẻ",
+    createdBy: "Người tạo", updatedBy: "Người cập nhật",
   },
   customers: {
     id: "Mã khách hàng", name: "Tên khách hàng", phone: "Số điện thoại", group: "Nhóm thuê bao", estate: "Công ty PnL",
@@ -29,8 +33,9 @@ const columns: Record<ManagementScreen, Record<string, string>> = {
     face: "Khuôn mặt", source: "Nguồn", email: "Email", identity: "CCCD", address: "Địa chỉ", note: "Ghi chú", ...auditColumns,
   },
   vehicles: {
-    id: "Mã xe", plate: "Biển số", rfid: "Mã thẻ RFID", estate: "Công ty PnL", vehicle: "Loại phương tiện", brand: "Hãng xe",
-    color: "Màu xe", status: "Trạng thái", linked: "Số thuê bao", voucher: "Áp dụng voucher", note: "Ghi chú", ...auditColumns,
+    plate: "Biển số xe", rfid: "Mã thẻ RFID", estate: "Công ty PnL", brand: "Hãng xe", vehicle: "Loại phương tiện",
+    color: "Màu xe", voucher: "Voucher", createdAt: "Ngày tạo", updatedAt: "Cập nhật cuối", note: "Mô tả",
+    linked: "Số thuê bao", id: "Mã xe", createdBy: "Người tạo", updatedBy: "Người cập nhật",
   },
   services: {
     id: "Mã dịch vụ", name: "Tên dịch vụ", estate: "Công ty PnL", parks: "Bãi xe áp dụng", vehicle: "Loại phương tiện",
@@ -39,31 +44,50 @@ const columns: Record<ManagementScreen, Record<string, string>> = {
   },
 }
 const defaults: Record<ManagementScreen, string[]> = {
-  subscriptions: ["id", "owner", "vehicle", "plate", "parks", "services", "expiry", "status", "card", "warnings"],
+  subscriptions: [
+    "id", "plate", "estate", "vehicle", "validity", "owner", "members", "card",
+    "parks", "services", "status", "source", "vehicleDescription",
+    "createdAt", "updatedAt", "note", "type", "warnings",
+  ],
   customers: ["id", "name", "phone", "group", "estate", "block", "apartment", "status", "linked"],
-  vehicles: ["id", "plate", "estate", "vehicle", "brand", "status", "linked"],
+  vehicles: [
+    "plate", "rfid", "estate", "brand", "vehicle", "color", "voucher",
+    "createdAt", "updatedAt", "note", "linked",
+  ],
   services: ["id", "name", "estate", "parks", "vehicle", "category", "control", "status", "linked"],
 }
 const stateTone = (value: string) => value === "Đang hoạt động" ? "green" : value === "Đã hủy" ? "red" : value === "Hết hạn" ? "amber" : "neutral"
-const variantLabel = (vehicle: string, energy?: string) => !energy || energy === "Chưa xác định" ? `${vehicle} (chưa phân loại)` : vehicleVariantLabel(vehicle, energy)
+const variantLabel = (vehicle: string, energy?: string) => isExtraVehicleKind(vehicle) ? vehicle : !energy || energy === "Chưa xác định" ? `${vehicle} (chưa phân loại)` : vehicleVariantLabel(vehicle, energy)
 const estateName = (id: string) => estates.find(e => e.id === id)?.short || "—"
 const timestamp = (value?: string) => value ? new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }) : "—"
 const values = (items: ReactNode[]) => items.length ? <div className="sm-cell-values">{items.map((item, i) => <div key={i}>{item}</div>)}</div> : "—"
 
-export default function ManagementListTable({ screen, state, directory, ids, heading, onDetail, onEdit, onIssue, onCopyService, onRelated, onCard }: {
+export default function ManagementListTable({
+  screen, state, directory, ids, heading, showIndexColumn, startIndex = 0, sortableColumns, sortKey, sortDir, onSort,
+  onDetail, onEdit, onIssue, onState, onDelete, onCopyService, onRelated, onCard,
+}: {
   screen: ManagementScreen
   state: OperationState
   directory: SubscriptionDirectory
   ids: string[]
   heading?: ReactNode
+  showIndexColumn?: boolean
+  startIndex?: number
+  sortableColumns?: readonly string[]
+  sortKey?: string
+  sortDir?: "asc" | "desc"
+  onSort?: (key: string) => void
   onDetail: (id: string) => void
   onEdit: (id: string) => void
   onIssue: (id: string) => void
+  onState?: (id: string, presetStatus?: SubscriptionState) => void
+  onDelete?: (id: string) => void
   onCopyService: (id: string) => void
   onRelated: (kind: "customer" | "vehicle" | "service", id: string) => void
   onCard: (card: Card, subscriberId: string) => void
 }) {
-  const storageKey = `vparking:management-columns:${screen === "customers" ? "v2" : "v1"}:${screen}:Admin Local`
+  const requiredColumn = screen === "vehicles" ? "plate" : "id"
+  const storageKey = `vparking:management-columns:${screen === "vehicles" ? "v3" : screen === "customers" || screen === "subscriptions" ? "v2" : "v1"}:${screen}:Admin Local`
   const [shown, setShown] = useState(() => {
     let saved = readColumnSelection(storageKey)
     if (!saved && screen === "customers") {
@@ -71,7 +95,7 @@ export default function ManagementListTable({ screen, state, directory, ids, hea
       if (legacy) { saved = [...legacy]; if (!saved.includes("group")) saved.splice(Math.max(1, saved.indexOf("phone") + 1), 0, "group") }
     }
     const valid = saved?.filter(key => Object.keys(columns[screen]).includes(key))
-    return valid ? [...new Set([...(valid.includes("id") ? [] : ["id"]), ...valid])] : defaults[screen]
+    return valid ? [...new Set([...(valid.includes(requiredColumn) ? [] : [requiredColumn]), ...valid])] : defaults[screen]
   })
   const [showColumns, setShowColumns] = useState(false)
   const customers = useMemo(() => new Map(directory.customers.map(row => [row.id, row])), [directory])
@@ -94,17 +118,28 @@ export default function ManagementListTable({ screen, state, directory, ids, hea
   function rowCells(id: string): Record<string, ReactNode> {
     if (screen === "subscriptions") {
       const sub = subscriptions.get(id)!, profile = profiles.get(id)!, owner = customers.get(profile.customerId), card = cards.get(id)
+      const validity =
+        !sub.effectiveFrom && !sub.expiry
+          ? "Không giới hạn"
+          : `${sub.effectiveFrom ? date(sub.effectiveFrom) : "…"} – ${sub.expiry ? date(sub.expiry) : "Không giới hạn"}`
       const data: Record<string, ReactNode> = {
-        id: link(id), owner: owner?.name, customerId: profile.customerId, phone: owner?.phone,
+        id: link(id), type: sub.type, owner: owner?.name, customerId: profile.customerId, phone: owner?.phone,
         group: sub.group,
+        members: list(id, profile.members.map(memberId => customers.get(memberId)?.name || memberId), "thành viên"),
         vehicle: profile.anyPlate ? `${profile.vehicle} · mọi xe (VIP)` : values(subscriberEnergies(directory, profile).map(energy => variantLabel(profile.vehicle, energy))),
         plate: profile.anyPlate ? "Không giới hạn biển số" : profile.noPlate ? "Xe không có biển số" : list(id,profile.vehicleIds.map(vehicleId => vehicles.get(vehicleId)?.plate || "—"),"biển số"),
         estate: estateName(profile.estate),
-        parks: list(id,profile.lots.map(lot => managementParks.find(park => park.id === lot.parkId)?.park || "—"),"bãi"),
+        parks: list(id,profile.lots.map(lot => {
+          const parkName = managementParks.find(park => park.id === lot.parkId)?.park || "—"
+          return lot.active ? parkName : `${parkName} (Tạm ngừng)`
+        }),"bãi"),
         services: list(id,profile.lots.map(lot => services.get(lot.serviceId)?.name || "—"),"dịch vụ"),
         lotStatus: values(profile.lots.map(lot => lot.active ? "Đang áp dụng" : "Tạm ngừng")),
+        validity,
         from: date(sub.effectiveFrom), expiry: sub.expiry ? date(sub.expiry) : "Không giới hạn",
         status: <Badge tone={stateTone(profile.status)}>{profile.status}</Badge>,
+        source: profile.source || "Hệ thống",
+        vehicleDescription: profile.vehicleDescription || "—",
         card: card ? <Button variant="link" onClick={() => onCard(card, id)}>{card.id}</Button> : "Chưa cấp thẻ",
         cardStatus: card ? <Badge tone={stateTone(lookupCardStatus(card, today))}>{lookupCardStatus(card, today)}</Badge> : "—",
         issuance: subscriptionCardState(sub, card, subscriberRequiresCard(directory, profile)),
@@ -113,6 +148,8 @@ export default function ManagementListTable({ screen, state, directory, ids, hea
           ...(subscriptionIdentificationMissing(state, id) ? [<Badge tone="amber">Thiếu nhận diện</Badge>] : []),
           ...(subscriptionPlateControlConflict(state, id) ? [<Badge tone="amber">Gói chưa phù hợp</Badge>] : []),
         ]), note: profile.note,
+        createdBy: profile.createdBy, createdAt: timestamp(profile.createdAt),
+        updatedBy: profile.updatedBy, updatedAt: timestamp(profile.updatedAt),
       }
       return data
     }
@@ -151,15 +188,36 @@ export default function ManagementListTable({ screen, state, directory, ids, hea
 
   function actions(id: string) {
     if (screen === "subscriptions") {
-      const sub = subscriptions.get(id)!, disabled = profiles.get(id)?.status === "Đã hủy"
+      const sub = subscriptions.get(id)!, profile = profiles.get(id)!, cancelled = profile.status === "Đã hủy"
+      const isActive = profile.status === "Đang hoạt động"
       return <div className="sm-actions">
         <Button variant="ghost" aria-label={`Xem thuê bao ${id}`} onClick={() => onDetail(id)}>Chi tiết</Button>
-        <Button variant="ghost" aria-label={`Chỉnh sửa thuê bao ${id}`} disabled={disabled} onClick={() => onEdit(id)}><Pencil size={14}/>Chỉnh sửa</Button>
-        {profileUsesCard(directory, profiles.get(id)!) && <Button variant="ghost" disabled={disabled} onClick={() => onIssue(id)}>{sub.cardId ? "Cấp lại thẻ" : "Cấp thẻ"}</Button>}
+        <Button variant="ghost" aria-label={`Chỉnh sửa thuê bao ${id}`} disabled={cancelled} onClick={() => onEdit(id)}><Pencil size={14}/>Chỉnh sửa</Button>
+        {profileUsesCard(directory, profile) && <Button variant="ghost" disabled={!isActive} onClick={() => onIssue(id)}>{sub.cardId ? "Cấp lại thẻ" : "Cấp thẻ"}</Button>}
+        {onState && <>
+          <Button variant="ghost" disabled={cancelled}
+            title={cancelled ? "Thuê bao đã hủy không đổi trạng thái" : isActive ? "Tạm ngừng thuê bao" : "Kích hoạt lại thuê bao"}
+            aria-label={`${isActive ? "Tạm ngừng" : "Kích hoạt lại"} thuê bao ${id}`}
+            onClick={() => onState(id, isActive ? "Tạm ngừng" : "Đang hoạt động")}>
+            {isActive ? <PauseCircle size={14}/> : <PlayCircle size={14}/>}
+          </Button>
+          <Button variant="ghost" className="sm-action-danger" disabled={cancelled}
+            title={cancelled ? "Thuê bao đã hủy" : "Hủy thuê bao"}
+            aria-label={`Hủy thuê bao ${id}`}
+            onClick={() => onState(id, "Đã hủy")}>
+            <Ban size={14}/>
+          </Button>
+        </>}
+        {onDelete && <Button variant="ghost" className="sm-action-danger"
+          title="Xóa thuê bao" aria-label={`Xóa thuê bao ${id}`}
+          onClick={() => onDelete(id)}>
+          <Trash2 size={14}/>
+        </Button>}
       </div>
     }
     const label = screen === "customers" ? "khách hàng" : screen === "vehicles" ? "xe" : "dịch vụ"
     return <div className="sm-actions"><Button variant="ghost" aria-label={`Sửa ${label} ${id}`} onClick={() => onEdit(id)}><Pencil size={14}/></Button>
+      {screen === "vehicles" && onDelete && <Button variant="ghost" className="sm-action-danger" title="Xóa xe" aria-label={`Xóa xe ${id}`} onClick={() => onDelete(id)}><Trash2 size={14}/></Button>}
       {screen === "services" && <Button variant="ghost" aria-label={`Sao chép dịch vụ ${id}`} onClick={() => onCopyService(id)}><Copy size={14}/></Button>}
     </div>
   }
@@ -167,12 +225,27 @@ export default function ManagementListTable({ screen, state, directory, ids, hea
   return <>
     <div className="sm-list-heading"><div className="sm-list-summary">{heading}</div><Button onClick={() => setShowColumns(true)}><SlidersHorizontal size={15}/>Tùy chỉnh cột</Button></div>
     <div className="table-scroll"><table className="data-table sm-separated-table">
-      <thead><tr>{shown.map(key => <th key={key} scope="col">{columns[screen][key]}</th>)}<th scope="col">Thao tác</th></tr></thead>
-      <tbody>{ids.map(id => {const cells=rowCells(id);return <tr key={id}>{shown.map(key => <td key={key} className={key === "note" || key === "control" ? "sm-cell-wrap" : undefined}>{cells[key] || "—"}</td>)}<td>{actions(id)}</td></tr>})}
-        {!ids.length && <tr><td colSpan={shown.length + 1}><div className="sm-empty"><Search size={24}/><strong>Không có dữ liệu phù hợp</strong><span>Kiểm tra lại bộ lọc hoặc thêm hồ sơ mới.</span></div></td></tr>}
+      <thead><tr>
+        {showIndexColumn && <th scope="col" className="index-column">STT</th>}
+        {shown.map(key => {
+          const sortable = !!onSort && !!sortableColumns?.includes(key)
+          const activeSort = sortable && sortKey === key
+          return <th key={key} scope="col" aria-sort={sortable ? (activeSort ? (sortDir === "desc" ? "descending" : "ascending") : "none") : undefined}>
+            {sortable ? (
+              <button type="button" className={`sm-sort-btn${activeSort ? " active" : ""}`} onClick={() => onSort!(key)}>
+                <span>{columns[screen][key]}</span>
+                {activeSort ? (sortDir === "desc" ? <ArrowDown size={12}/> : <ArrowUp size={12}/>) : <ArrowUpDown size={11}/>}
+              </button>
+            ) : columns[screen][key]}
+          </th>
+        })}
+        <th scope="col">Thao tác</th>
+      </tr></thead>
+      <tbody>{ids.map((id, rowIndex) => {const cells=rowCells(id);return <tr key={id}>{showIndexColumn && <td className="index-column">{startIndex + rowIndex + 1}</td>}{shown.map(key => <td key={key} className={key === "note" || key === "control" || key === "vehicleDescription" ? "sm-cell-wrap" : undefined}>{cells[key] || "—"}</td>)}<td>{actions(id)}</td></tr>})}
+        {!ids.length && <tr><td colSpan={shown.length + (showIndexColumn ? 2 : 1)}><div className="sm-empty"><Search size={24}/><strong>Không có dữ liệu phù hợp</strong><span>Kiểm tra lại bộ lọc hoặc thêm hồ sơ mới.</span></div></td></tr>}
       </tbody>
     </table></div>
-    {showColumns && <ColumnSettingsDrawer columns={columns[screen]} selected={shown} defaults={defaults[screen]} required="id"
+    {showColumns && <ColumnSettingsDrawer columns={columns[screen]} selected={shown} defaults={defaults[screen]} required={requiredColumn}
       onClose={() => setShowColumns(false)} onSave={selection => {
         setShown(selection)
         try { localStorage.setItem(storageKey, JSON.stringify(selection)) } catch {}

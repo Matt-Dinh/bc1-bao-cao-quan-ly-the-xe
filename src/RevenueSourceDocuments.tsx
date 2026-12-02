@@ -108,8 +108,28 @@ export default function RevenueSourceDocuments(props: RevenueOperationProps & { 
             params={local}
             update={change}
             empty={<NoMatches clear={() => change({ estate: null, site: null, q: null, page: null, changeDate: null })} />}
-            link={(row, key) => key === "Giao dịch gốc" && ledger.some((item) => item.id === row.reference && sites.some((site) => site.id === item.site))
-              ? <TextLink onClick={() => update({ ...closeRevenueEntry(params), detail: row.reference })}>{row.reference}</TextLink> : undefined}
+            link={(row, key) => {
+              if (key !== "Giao dịch gốc") return undefined
+              const target = ledger.find((item) => item.id === row.reference && sites.some((site) => site.id === item.site))
+              if (!target) return undefined
+              return (
+                <TextLink
+                  onClick={() => {
+                    if (target.trip) {
+                      props.navigate(
+                        { trip: target.trip.id, revView: "1", start: target.revenueDay, end: target.revenueDay },
+                        "parking-trips",
+                        false,
+                      )
+                    } else {
+                      update({ ...closeRevenueEntry(params), closeTab: "non-trip", detail: row.reference })
+                    }
+                  }}
+                >
+                  {row.reference}
+                </TextLink>
+              )
+            }}
           />
         </div>
       ) : (

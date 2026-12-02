@@ -96,11 +96,11 @@ export default function RevenueVouchers({ state, ledger, access, filter, cutoff,
   const goLookup = (row: VoucherApplication) => {
     const day = revenueDay(row.at, row.recipient.estate, state)
     if (adjustmentFor(row)) {
-      navigate({ estate: row.recipient.estate, site: row.site, start: day, end: day, ...revenueHistoryParams({ estate: row.recipient.estate, site: row.site, vehicle: "", start: day, end: day }, row.tripId, "origin"), origin: window.location.search }, "revenue-lookup", false)
+      navigate({ estate: row.recipient.estate, site: row.site, start: day, end: day, ...revenueHistoryParams({ estate: row.recipient.estate, site: row.site, vehicle: "", start: day, end: day }, row.tripId, "origin"), origin: window.location.search }, "revenue-close", false)
       return
     }
-    navigate({ estate: row.recipient.estate, site: row.site, start: day, end: day, q: row.tripId,
-      ...(row.purpose === "VCR_DISCOUNT" ? { policy: row.code, amount: "reduction" } : { ...(ledgerById.get(row.tripId)?.voucher?.unit ? { unit: row.recipient.id } : {}), amount: "debt" }), origin: window.location.search }, "revenue-lookup", false)
+    navigate({ estate: row.recipient.estate, site: row.site, start: day, end: day, q: row.tripId, revView: "1", originScreen: "revenue-voucher",
+      ...(row.purpose === "VCR_DISCOUNT" ? { policy: row.code, amount: "reduction" } : { ...(ledgerById.get(row.tripId)?.voucher?.unit ? { unit: row.recipient.id } : {}), amount: "debt" }), origin: window.location.search }, "parking-trips", false)
   }
   const exportCurrent = () => exportFile(selectedTab === "history" ? "LichSuVoucher" : selectedTab === "units" ? "DonViNhanVoucher" : selectedTab === "report" ? "BaoCaoVoucher" : "NguonPhatHanhVoucher", () => ({
     [voucherPage(params).title]: selectedTab === "history" ? matches.map(historyData) : selectedTab === "units" ? unitRows.map(unitData) : selectedTab === "report" ? reportRows.map(reportData) : sources.map(sourceData),

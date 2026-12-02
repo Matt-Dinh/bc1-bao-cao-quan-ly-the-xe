@@ -1,9 +1,10 @@
 import { customerGroups, estates, normalize, today, vehicles } from "./data"
 import type { Card } from "./data"
 import type { OperationState, Subscription } from "./operations-model"
-import { validateFacePhotos } from "./customer-faces"
+import { validateFacePhotos, faceAngleLabel } from "./customer-faces"
 import type { FacePhoto } from "./customer-faces"
-import { energyMatches, energyOptions } from "./vehicle-energy"
+import { findCustomerArea, inferAreaIdFromBlock } from "./customer-location"
+import { energyMatches, energyOptions, isExtraVehicleKind } from "./vehicle-energy"
 import { serviceCoversPeriod, validateServicePrices } from "./service-pricing"
 import type { ServicePrice } from "./service-pricing"
 export const managementScreens = [
@@ -49,6 +50,22 @@ export const subscriptionStates = [
   "Tạm ngừng",
   "Đã hủy",
 ] as const
+export const subscriptionTypes = ["Thuê bao tháng", "VIP"] as const
+export const plateModes = [
+  "Có biển số",
+  "Không biển số",
+  "Không giới hạn biển số (VIP)",
+] as const
+export type PlateMode = typeof plateModes[number]
+export function subscriptionPlateMode(
+  profile: Pick<SubscriberProfile, "noPlate" | "anyPlate">,
+): PlateMode {
+  return profile.anyPlate
+    ? "Không giới hạn biển số (VIP)"
+    : profile.noPlate
+      ? "Không biển số"
+      : "Có biển số"
+}
 export const issuanceStates = [
   "Chưa được cấp thẻ",
   "Đang có thẻ lưu hành",
@@ -113,8 +130,14 @@ export interface ManagedCustomer extends ManagedAudit {
   /** "Gian hàng" only: the shop contract belongs to the customer and is copied onto its monthly subscriptions. */
   contract?: string
   contractEnd?: string
+  /** Optional urban area (Khu đô thị) from master data; used to cascade Block -> Apartment. */
+  areaId?: string
+  /** @deprecated Legacy BQL org unit (removed from Customer UI & Central Server). Kept optional for old snapshots. */
   unitId?: string
   block?: string
+  /** Face registration camera id & IP (selected in Edit mode). */
+  registerId?: string
+  registerIp?: string
   faces?: FacePhoto[]
   id: string
   estate: string
@@ -165,7 +188,31 @@ export interface SubscriptionLot {
   serviceId: string
   active: boolean
 }
-export interface SubscriberProfile {
+export type SubscriptionChangeAction =
+  | "Tạo mới"
+  | "Cập nhật"
+  | "Kích hoạt lại"
+  | "Tạm ngừng"
+  | "Hủy thuê bao"
+  | "Cấp thẻ"
+  | "Cấp lại thẻ"
+  | "Xóa thuê bao"
+  | "Nhập từ tệp"
+export interface SubscriptionChangeDiff {
+  field: string
+  before: string
+  after: string
+}
+export interface SubscriptionChangeEntry {
+  id: string
+  subscriberId: string
+  at: string
+  actor: string
+  action: SubscriptionChangeAction
+  reason?: string
+  changes: SubscriptionChangeDiff[]
+}
+export interface SubscriberProfile extends ManagedAudit {
   energy?: string
   id: string
   estate: string
@@ -177,13 +224,34 @@ export interface SubscriberProfile {
   anyPlate: boolean
   lots: SubscriptionLot[]
   status: SubscriptionState
+  source?: string
+  vehicleDescription?: string
   note: string
+}
+export type CustomerChangeAction =
+  | "Tạo mới"
+  | "Cập nhật"
+  | "Kích hoạt"
+  | "Ngừng hoạt động"
+  | "Chụp khuôn mặt"
+  | "Nhập từ tệp"
+  | "Đồng bộ từ AC"
+export interface CustomerChangeEntry {
+  id: string
+  customerId: string
+  at: string
+  actor: string
+  action: CustomerChangeAction
+  reason?: string
+  changes: SubscriptionChangeDiff[]
 }
 export interface SubscriptionDirectory {
   customers: ManagedCustomer[]
   vehicles: ManagedVehicle[]
   services: ManagedService[]
   profiles: SubscriberProfile[]
+  history?: SubscriptionChangeEntry[]
+  customerHistory?: CustomerChangeEntry[]
 }
 export interface SubscriberInput extends SubscriberProfile {
   cardId?: string
@@ -524,15 +592,17 @@ export function seedSubscriptionDirectory(
     )
     let customer = customerIndex.get(customerKey)
     if (!customer) {
+      const apartment = hasValue(sub.apartment) ? sub.apartment : ""
+      const block = apartment ? apartment.split("-")[0] : ""
       customer = {
         id: newId("KH", result.customers),
         estate: card.estate,
         name: sub.owner,
         group: customerGroups.includes(sub.group) ? sub.group : "Chưa phân nhóm",
-        unitId: `BQL-${card.estate}`,
-        block: hasValue(sub.apartment) ? sub.apartment.split("-")[0] : "",
+        areaId: inferAreaIdFromBlock(block),
+        block,
         phone: sub.phone,
-        apartment: hasValue(sub.apartment) ? sub.apartment : "",
+        apartment,
         email: "",
         identity: "",
         address: "",
@@ -593,7 +663,13 @@ export function seedSubscriptionDirectory(
           ? [{ parkId: park.id, serviceId: service.id, active: true }]
           : [],
       status: sub.ended ? "Đã hủy" : "Đang hoạt động",
+      source: customer.source || (sub.group === "Cư dân" ? "Đồng bộ" : "Hệ thống"),
+      vehicleDescription: "",
       note: "",
+      createdAt: card.createdAt || `${sub.effectiveFrom || today}T08:00:00+07:00`,
+      createdBy: card.createdBy || "Nguyễn Văn Hùng",
+      updatedAt: card.updatedAt || `${sub.effectiveFrom || today}T08:15:00+07:00`,
+      updatedBy: card.updatedBy || "Admin Local",
     })
   }
   return result
@@ -771,75 +847,153 @@ function projectSubscriber(state: OperationState, id: string): OperationState {
     ),
   }
 }
+function formatFaceSnapshot(faces?: FacePhoto[]): string {
+  if (!faces?.length) return "Chưa có ảnh"
+  return faces
+    .map((face) => {
+      const ref = face.fileId || (face.origin === "device" ? "thiết bị" : face.origin === "ac" ? "AC" : "tải lên")
+      return `${faceAngleLabel(face.angle)} (${ref})`
+    })
+    .join("; ")
+}
+function customerAuditSnapshot(customer: ManagedCustomer): Record<string, string> {
+  const area = findCustomerArea(customer.areaId)
+  return {
+    "Tên khách hàng": customer.name || "—",
+    "Số điện thoại": customer.phone || "—",
+    "Trạng thái": customer.active ? "Đang hoạt động" : "Ngừng hoạt động",
+    "Nhóm thuê bao": customerSubscriptionGroup(customer),
+    "Số hợp đồng": customer.group === "Gian hàng" ? customer.contract || "—" : "—",
+    "Hợp đồng đến":
+      customer.group === "Gian hàng" && customer.contractEnd
+        ? formatIsoDay(customer.contractEnd)
+        : "—",
+    "Khu đô thị": area ? `${area.name} (${area.code})` : "—",
+    "Tòa": customer.block || "—",
+    "Căn hộ": customer.apartment || "—",
+    Email: customer.email || "—",
+    CCCD: customer.identity || "—",
+    "Địa chỉ": customer.address || "—",
+    "Mô tả": customer.note || "—",
+    "Thiết bị đăng ký (IP)": customer.registerIp || "—",
+    "Khuôn mặt": formatFaceSnapshot(customer.faces),
+    "Số khuôn mặt": String(customer.faces?.length ?? 0),
+  }
+}
+function appendCustomerHistory(
+  existing: CustomerChangeEntry[] | undefined,
+  entry: Omit<CustomerChangeEntry, "id" | "at" | "actor"> & { at?: string; actor?: string },
+): CustomerChangeEntry[] {
+  const list = existing ?? []
+  const nextEntry: CustomerChangeEntry = {
+    id: `LSKH-${String(list.length + 1).padStart(5, "0")}`,
+    at: entry.at ?? new Date().toISOString(),
+    actor: entry.actor ?? "Admin Local",
+    customerId: entry.customerId,
+    action: entry.action,
+    reason: entry.reason,
+    changes: entry.changes,
+  }
+  return [nextEntry, ...list]
+}
+export function customerHistory(
+  state: OperationState,
+  id: string,
+): CustomerChangeEntry[] {
+  const directory = directoryOf(state)
+  const logged = (directory.customerHistory ?? []).filter((row) => row.customerId === id)
+  const hasCreate = logged.some(
+    (row) =>
+      row.action === "Tạo mới" ||
+      row.action === "Nhập từ tệp" ||
+      row.action === "Đồng bộ từ AC",
+  )
+  const customer = directory.customers.find((row) => row.id === id)
+  if (hasCreate || !customer) return logged
+  const initial: CustomerChangeEntry = {
+    id: `LSKH-SEED-${id}`,
+    customerId: id,
+    at: customer.createdAt || `${today}T08:00:00+07:00`,
+    actor: customer.createdBy || (customer.source === "Đồng bộ" ? "Hệ thống đồng bộ" : "Admin Local"),
+    action: "Tạo mới",
+    changes: diffSnapshots(null, customerAuditSnapshot(customer)),
+  }
+  return [...logged, initial]
+}
 export function saveManagedCustomer(
   state: OperationState,
   input: ManagedCustomer,
+  options?: {
+    auditAction?: CustomerChangeAction
+    auditReason?: string
+    actor?: string
+  },
 ): OperationState {
   const directory = directoryOf(state)
   const old = directory.customers.find((row) => row.id === input.id)
+  const actor = options?.actor?.trim() || "Admin Local"
   const group = input.group ?? old?.group ?? "Chưa phân nhóm"
   if (!customerGroups.includes(group)) fail("Chọn nhóm thuê bao hợp lệ trong hồ sơ khách hàng.")
-  if (group === "Cư dân" && !input.apartment.trim() && (!old || old.group !== group || old.apartment))
-    fail("Khách hàng cư dân cần có căn hộ trong hồ sơ.")
   const contract = group === "Gian hàng" ? (input.contract || "").trim() : ""
   const contractEnd = group === "Gian hàng" ? input.contractEnd || "" : ""
   if (group === "Gian hàng") {
-    const changed = !old || old.group !== group || (old.contract || "") !== contract || (old.contractEnd || "") !== contractEnd
+    const changed =
+      !old ||
+      old.group !== group ||
+      (old.contract || "") !== contract ||
+      (old.contractEnd || "") !== contractEnd
     if (changed && (!contract || !dayValid(contractEnd)))
       fail("Khách hàng gian hàng cần Số hợp đồng và ngày Hợp đồng đến.")
     if (contract.length > 255) fail("Số hợp đồng tối đa 255 ký tự.")
-    if (changed && contractEnd < today) fail("Ngày Hợp đồng đến không được ở quá khứ.")
+    if (changed && contractEnd < today) fail("Ngày Hợp đồng đến không được trước hôm nay.")
   }
   const faces = input.faces ?? old?.faces ?? []
   validateFacePhotos(faces)
   if (old?.faces?.length && !faces.length) {
-    const candidate = { ...directory, customers: directory.customers.map((row) => row.id === old.id ? { ...row, faces: [] } : row) }
-    const blocked = directory.profiles.filter((profile) => profile.status !== "Đã hủy" &&
-      profile.customerId === old.id &&
-      profileRequiresFace(candidate, profile) && !profileHasFace(candidate, profile))
+    const candidate = {
+      ...directory,
+      customers: directory.customers.map((row) =>
+        row.id === old.id ? { ...row, faces: [] } : row,
+      ),
+    }
+    const blocked = directory.profiles.filter(
+      (profile) =>
+        profile.status !== "Đã hủy" &&
+        profile.customerId === old.id &&
+        profileRequiresFace(candidate, profile) &&
+        !profileHasFace(candidate, profile),
+    )
     if (blocked.length)
-      fail(`Khách hàng đang dùng thuê bao ${blocked.slice(0, 5).map((row) => row.id).join(", ")}${blocked.length > 5 ? ` và ${blocked.length - 5} thuê bao khác` : ""} có dịch vụ yêu cầu khuôn mặt. Không xóa hết ảnh khuôn mặt của chủ thuê bao; đổi dịch vụ hoặc chuyển chủ thuê bao trước.`)
+      fail(
+        `Khách hàng đang dùng thuê bao ${blocked.slice(0, 5).map((row) => row.id).join(", ")}${blocked.length > 5 ? ` và ${blocked.length - 5} thuê bao khác` : ""} có dịch vụ yêu cầu khuôn mặt. Không xóa hết ảnh khuôn mặt của chủ thuê bao; đổi dịch vụ hoặc chuyển chủ thuê bao trước.`,
+      )
   }
-  if (
-    !estates.some((estate) => estate.id === input.estate) ||
-    !input.name.trim()
-  )
+  const name = input.name.trim()
+  if (!estates.some((estate) => estate.id === input.estate) || !name)
     fail("Chọn công ty PnL và nhập tên khách hàng.")
+  if (name.length > 255) fail("Tên khách hàng tối đa 255 ký tự.")
   if (old && old.estate !== input.estate)
     fail("Không đổi công ty PnL của khách hàng đã tạo.")
   const phone = input.phone.trim()
-  if (
-    old &&
-    ((old.phone && !phone) ||
-      (old.block && !input.block?.trim()) ||
-      (old.unitId && !input.unitId))
-  )
-    fail("Không bỏ trống số điện thoại, Tòa hoặc Đơn vị đã có của khách hàng.")
-  if (
-    !old &&
-    (!phone ||
-      !input.block?.trim() ||
-      !managementUnits.some(
-        (u) => u.id === input.unitId && u.estate === input.estate,
-      ))
-  )
-    fail("Nhập số điện thoại, chọn Tòa và Đơn vị của khách hàng.")
-  if (
-    input.unitId &&
-    !managementUnits.some(
-      (u) => u.id === input.unitId && u.estate === input.estate,
-    )
-  )
-    fail("Đơn vị không thuộc công ty PnL đã chọn.")
+  const apartment = input.apartment.trim()
+  const block = (input.block || "").trim()
+  const areaId = (input.areaId ?? (block ? inferAreaIdFromBlock(block) : "")).trim()
+  const email = input.email.trim()
+  const identity = input.identity.trim()
+  const address = input.address.trim()
+  const note = input.note.trim()
+  if (apartment && !phone)
+    fail("Vui lòng nhập số điện thoại khi đã chọn căn hộ.")
   if (phone && !/^0\d{9}$/.test(phone) && phone !== old?.phone)
-    fail("Số điện thoại gồm 10 chữ số, bắt đầu bằng 0.")
-  if (input.apartment.trim() && !phone)
-    fail("Khách hàng có căn hộ cần có số điện thoại.")
-  if (input.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email))
+    fail("Số điện thoại gồm đúng 10 chữ số, bắt đầu bằng 0.")
+  if (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 255))
     fail("Email không hợp lệ.")
-  if (input.identity && !/^\d{6,20}$/.test(input.identity))
-    fail("CCCD gồm 6–20 chữ số.")
+  if (identity && (!/^\d+$/.test(identity) || identity.length > 20))
+    fail("CCCD chỉ gồm chữ số và tối đa 20 ký tự.")
+  if (address.length > 1000) fail("Địa chỉ tối đa 1000 ký tự.")
+  if (note.length > 2000) fail("Mô tả tối đa 2000 ký tự.")
   if (
+    apartment &&
     phone &&
     !phone.includes("*") &&
     directory.customers.some(
@@ -847,24 +1001,88 @@ export function saveManagedCustomer(
         row.id !== input.id &&
         row.estate === input.estate &&
         row.phone === phone &&
-        row.apartment === input.apartment.trim(),
+        row.apartment === apartment,
     )
   )
-    fail(
-      "Khách hàng có số điện thoại và căn hộ này đã tồn tại. Hãy chọn hồ sơ có sẵn.",
-    )
-  const record = {
+    fail("Số điện thoại đã có khách hàng khác trong căn hộ này. Hãy chọn hồ sơ có sẵn.")
+  const registerId = old ? (input.registerId || "").trim() || undefined : undefined
+  const registerIp = registerId ? (input.registerIp || "").trim() || undefined : undefined
+  const nowIso = new Date().toISOString()
+  const record: ManagedCustomer = {
     ...input,
-    ...audit(old),
+    unitId: undefined,
+    createdAt: old ? old.createdAt : nowIso,
+    createdBy: old ? old.createdBy : actor,
+    updatedAt: nowIso,
+    updatedBy: actor,
     group,
+    areaId: areaId || undefined,
+    block,
+    apartment,
     contract: contract || undefined,
     contractEnd: contractEnd || undefined,
+    registerId,
+    registerIp,
     faces: faces.map((photo) => ({ ...photo })),
     id: old?.id || newId("KH", directory.customers),
-    name: input.name.trim(),
+    name,
     phone,
-    apartment: input.apartment.trim(),
-    source: old?.source ?? "Hệ thống",
+    email,
+    identity,
+    address,
+    note,
+    // Central BE always creates new customers as ACTIVE; state changes happen on Edit.
+    active: old ? Boolean(input.active) : true,
+    source: old?.source ?? (input.source || "Hệ thống"),
+  }
+  const beforeSnap = old ? customerAuditSnapshot(old) : null
+  const afterSnap = customerAuditSnapshot(record)
+  let nextCustomerHistory = directory.customerHistory ?? []
+  if (!old) {
+    nextCustomerHistory = appendCustomerHistory(nextCustomerHistory, {
+      customerId: record.id,
+      actor,
+      at: nowIso,
+      action: options?.auditAction ?? "Tạo mới",
+      reason: options?.auditReason,
+      changes: diffSnapshots(null, afterSnap),
+    })
+  } else if (options?.auditAction) {
+    const changes = diffSnapshots(beforeSnap, afterSnap)
+    if (changes.length) {
+      nextCustomerHistory = appendCustomerHistory(nextCustomerHistory, {
+        customerId: record.id,
+        actor,
+        at: nowIso,
+        action: options.auditAction,
+        reason: options.auditReason,
+        changes,
+      })
+    }
+  } else {
+    const allChanges = diffSnapshots(beforeSnap, afterSnap)
+    const statusChanges = allChanges.filter((c) => c.field === "Trạng thái")
+    const otherChanges = allChanges.filter((c) => c.field !== "Trạng thái")
+    if (otherChanges.length) {
+      nextCustomerHistory = appendCustomerHistory(nextCustomerHistory, {
+        customerId: record.id,
+        actor,
+        at: nowIso,
+        action: "Cập nhật",
+        reason: options?.auditReason,
+        changes: otherChanges,
+      })
+    }
+    if (statusChanges.length) {
+      nextCustomerHistory = appendCustomerHistory(nextCustomerHistory, {
+        customerId: record.id,
+        actor,
+        at: nowIso,
+        action: record.active ? "Kích hoạt" : "Ngừng hoạt động",
+        reason: options?.auditReason,
+        changes: statusChanges,
+      })
+    }
   }
   let next = {
     ...state,
@@ -873,6 +1091,7 @@ export function saveManagedCustomer(
       customers: old
         ? directory.customers.map((row) => (row.id === old.id ? record : row))
         : [record, ...directory.customers],
+      customerHistory: nextCustomerHistory,
     },
   }
   for (const profile of directory.profiles.filter(
@@ -888,23 +1107,25 @@ export function saveManagedVehicle(
   const directory = directoryOf(state)
   const old = directory.vehicles.find((row) => row.id === input.id)
   if (!input.brand.trim() && !old) fail("Chọn hãng xe.")
-  const energy = input.energy || old?.energy || "Chưa xác định"
+  const isExtra = isExtraVehicleKind(input.vehicle)
+  const energy = isExtra ? "" : input.energy || old?.energy || "Chưa xác định"
   if (
+    !estates.some((estate) => estate.id === input.estate) ||
+    (!vehicles.includes(input.vehicle) && !isExtra)
+  )
+    fail("Chọn công ty PnL và loại phương tiện.")
+  if (
+    !isExtra &&
     !energyOptions(input.vehicle).includes(energy) &&
     !(old && energy === "Chưa xác định")
   )
     fail("Chọn loại phương tiện phù hợp: xe thường hoặc xe điện.")
-  if (
-    !estates.some((estate) => estate.id === input.estate) ||
-    !vehicles.includes(input.vehicle)
-  )
-    fail("Chọn công ty PnL và loại phương tiện.")
   if (old && old.estate !== input.estate)
     fail("Không đổi công ty PnL của xe đã tạo.")
   if (
     !plateKey(input.plate) ||
     input.plate.length > 20 ||
-    !/^[A-Za-z0-9Đđ.\s-]+$/.test(input.plate)
+    !/^[A-Za-z0-9Đđ._\s-]+$/.test(input.plate)
   )
     fail("Biển số gồm chữ, số, dấu phân cách và không quá 20 ký tự.")
   if (
@@ -926,6 +1147,14 @@ export function saveManagedVehicle(
     if (state.cards.some((card) => normalize(card.id) === normalize(rfid)))
       fail("Mã thẻ RFID trùng với mã thẻ đang quản lý trong kho.")
   }
+  const useVoucher = input.useVoucher ?? old?.useVoucher ?? false
+  if (
+    useVoucher &&
+    (input.vehicle !== "Ô tô" ||
+      energy !== "Điện" ||
+      normalize(input.brand) !== "VINFAST")
+  )
+    fail("Chỉ ô tô điện hãng VinFast mới được áp dụng voucher.")
   const profiles = directory.profiles.filter(
     (row) => row.vehicleIds.includes(input.id) && row.status !== "Đã hủy",
   )
@@ -961,7 +1190,8 @@ export function saveManagedVehicle(
   const record = {
     ...input,
     ...audit(old),
-    useVoucher: old?.useVoucher ?? false,
+    active: true,
+    useVoucher,
     id: old?.id || newId("XE", directory.vehicles),
     energy,
     rfid,
@@ -979,6 +1209,32 @@ export function saveManagedVehicle(
   for (const profile of profiles)
     next = (projectSubscriber(next, profile.id) as typeof next)
   return next
+}
+export function deleteManagedVehicle(
+  state: OperationState,
+  id: string,
+): OperationState {
+  const directory = directoryOf(state)
+  const target =
+    directory.vehicles.find((row) => row.id === id) ??
+    fail("Không tìm thấy phương tiện.")
+  const linked = directory.profiles.filter((profile) =>
+    profile.vehicleIds.includes(id),
+  )
+  if (linked.length) {
+    const sample = linked.slice(0, 5).map((row) => row.id).join(", ")
+    const more = linked.length > 5 ? ` và ${linked.length - 5} thuê bao khác` : ""
+    fail(
+      `Xe ${target.plate} đang gắn với thuê bao ${sample}${more}. Không thể xóa xe đã phát sinh thuê bao.`,
+    )
+  }
+  return {
+    ...state,
+    directory: {
+      ...directory,
+      vehicles: directory.vehicles.filter((row) => row.id !== id),
+    },
+  }
 }
 export function saveManagedService(
   state: OperationState,
@@ -1114,9 +1370,105 @@ export function saveManagedService(
     },
   }
 }
+function formatIsoDay(value: string) {
+  return value ? value.split("-").reverse().join("/") : "—"
+}
+function subscriberSnapshot(
+  directory: SubscriptionDirectory,
+  sub: Pick<Subscription, "type" | "effectiveFrom" | "expiry">,
+  profile: Pick<
+    SubscriberProfile,
+    "customerId" | "members" | "vehicle" | "energy" | "vehicleIds" | "noPlate" | "anyPlate" | "lots" | "vehicleDescription" | "note"
+  >,
+): Record<string, string> {
+  const owner = directory.customers.find((row) => row.id === profile.customerId)
+  const memberNames = profile.members.map((id) => {
+    const m = directory.customers.find((row) => row.id === id)
+    return m ? `${m.name} (${m.id})` : id
+  })
+  const plates = profile.anyPlate
+    ? "Không giới hạn biển số (VIP)"
+    : profile.noPlate
+      ? `Xe không có biển số${profile.energy ? ` (${profile.energy})` : ""}`
+      : profile.vehicleIds
+          .map((id) => directory.vehicles.find((row) => row.id === id)?.plate || id)
+          .join(", ") || "—"
+  const lotsText = profile.lots
+    .map((lot) => {
+      const park = managementParks.find((p) => p.id === lot.parkId)?.park || lot.parkId
+      const svc = directory.services.find((s) => s.id === lot.serviceId)?.name || lot.serviceId
+      return `${park}: ${svc} (${lot.active ? "Đang áp dụng" : "Tạm ngừng"})`
+    })
+    .join("; ")
+  return {
+    "Loại thuê bao": sub.type,
+    "Chủ thuê bao": owner ? `${owner.name} (${owner.id})` : profile.customerId,
+    "Thành viên": memberNames.length ? memberNames.join(", ") : "Không có",
+    "Phương tiện": profile.vehicle,
+    "Biển số": plates,
+    "Mô tả xe": profile.vehicleDescription || "—",
+    "Bãi xe & Dịch vụ": lotsText || "—",
+    "Hiệu lực từ": formatIsoDay(sub.effectiveFrom),
+    "Hiệu lực đến": sub.expiry ? formatIsoDay(sub.expiry) : "Không giới hạn",
+    "Mô tả": profile.note || "—",
+  }
+}
+function diffSnapshots(
+  before: Record<string, string> | null,
+  after: Record<string, string>,
+): SubscriptionChangeDiff[] {
+  const keys = Object.keys(after)
+  if (!before) {
+    return keys
+      .filter((key) => after[key] && after[key] !== "—" && after[key] !== "Không có")
+      .map((field) => ({ field, before: "—", after: after[field] }))
+  }
+  return keys
+    .filter((key) => before[key] !== after[key])
+    .map((field) => ({ field, before: before[field] || "—", after: after[field] || "—" }))
+}
+function appendHistory(
+  directory: SubscriptionDirectory,
+  entry: Omit<SubscriptionChangeEntry, "id" | "at" | "actor"> & { at?: string; actor?: string },
+): SubscriptionChangeEntry[] {
+  const existing = directory.history ?? []
+  const nextEntry: SubscriptionChangeEntry = {
+    id: `LS-${String(existing.length + 1).padStart(5, "0")}`,
+    at: entry.at ?? new Date().toISOString(),
+    actor: entry.actor ?? "Admin Local",
+    subscriberId: entry.subscriberId,
+    action: entry.action,
+    reason: entry.reason,
+    changes: entry.changes,
+  }
+  return [nextEntry, ...existing]
+}
+export function subscriberHistory(
+  state: OperationState,
+  id: string,
+): SubscriptionChangeEntry[] {
+  const directory = directoryOf(state)
+  const logged = (directory.history ?? []).filter((row) => row.subscriberId === id)
+  const hasCreate = logged.some(
+    (row) => row.action === "Tạo mới" || row.action === "Nhập từ tệp",
+  )
+  const sub = state.subscriptions.find((row) => row.id === id)
+  const profile = directory.profiles.find((row) => row.id === id)
+  if (hasCreate || !sub || !profile) return logged
+  const initial: SubscriptionChangeEntry = {
+    id: `LS-SEED-${id}`,
+    subscriberId: id,
+    at: profile.createdAt || `${sub.effectiveFrom || today}T08:00:00+07:00`,
+    actor: profile.createdBy || "Nguyễn Văn Hùng",
+    action: "Tạo mới",
+    changes: diffSnapshots(null, subscriberSnapshot(directory, sub, profile)),
+  }
+  return [...logged, initial]
+}
 export function saveSubscriber(
   state: OperationState,
   input: SubscriberInput,
+  options?: { auditAction?: SubscriptionChangeAction; auditReason?: string },
 ): OperationState {
   const directory = directoryOf(state)
   const old = state.subscriptions.find((row) => row.id === input.id)
@@ -1137,6 +1489,8 @@ export function saveSubscriber(
     !vehicles.includes(input.vehicle)
   )
     fail("Chọn loại thuê bao và phương tiện hợp lệ.")
+  if (input.members.length > 20)
+    fail("Tối đa 20 thành viên cho mỗi thuê bao.")
   if (
     new Set(input.members).size !== input.members.length ||
     input.members.includes(input.customerId) ||
@@ -1324,7 +1678,13 @@ export function saveSubscriber(
         .filter((card) => card.subscription)
         .map((card) => ({ id: card.subscription })),
     ])
+  const vehicleDescription = (
+    input.vehicleDescription ?? oldProfile?.vehicleDescription ?? ""
+  ).trim()
+  if (vehicleDescription.length > 1000)
+    fail("Mô tả xe tối đa 1.000 ký tự.")
   const profile: SubscriberProfile = {
+    ...audit(oldProfile),
     energy: input.noPlate ? input.energy || "Chưa xác định" : undefined,
     id,
     estate: input.estate,
@@ -1336,6 +1696,8 @@ export function saveSubscriber(
     anyPlate: input.anyPlate,
     lots: input.lots.map((lot) => ({ ...lot })),
     status: oldProfile?.status ?? "Đang hoạt động",
+    source: oldProfile?.source ?? input.source ?? "Hệ thống",
+    vehicleDescription,
     note: input.note.trim(),
   }
   const record: Subscription = {
@@ -1353,6 +1715,14 @@ export function saveSubscriber(
     expiry: input.to,
     ended: false,
   }
+  const beforeSnap = old && oldProfile ? subscriberSnapshot(directory, old, oldProfile) : null
+  const afterSnap = subscriberSnapshot(directory, record, profile)
+  const history = appendHistory(directory, {
+    subscriberId: id,
+    action: options?.auditAction ?? (old ? "Cập nhật" : "Tạo mới"),
+    reason: options?.auditReason,
+    changes: diffSnapshots(beforeSnap, afterSnap),
+  })
   return projectSubscriber(
     {
       ...state,
@@ -1364,6 +1734,7 @@ export function saveSubscriber(
         profiles: oldProfile
           ? directory.profiles.map((row) => (row.id === id ? profile : row))
           : [profile, ...directory.profiles],
+        history,
       },
     },
     id,
@@ -1383,13 +1754,30 @@ export function changeSubscriberState(
     fail("Thuê bao đã hủy không được kích hoạt lại.")
   if (!subscriptionStates.includes(status) || !reason.trim())
     fail("Chọn trạng thái và nhập lý do thay đổi.")
+  if (profile.status === status)
+    fail("Chọn trạng thái khác trạng thái hiện tại.")
+  const action: SubscriptionChangeAction =
+    status === "Đã hủy"
+      ? "Hủy thuê bao"
+      : status === "Tạm ngừng"
+        ? "Tạm ngừng"
+        : "Kích hoạt lại"
+  const history = appendHistory(directory, {
+    subscriberId: id,
+    action,
+    reason: reason.trim(),
+    changes: [
+      { field: "Trạng thái thuê bao", before: profile.status, after: status },
+    ],
+  })
   return {
     ...state,
     directory: {
       ...directory,
       profiles: directory.profiles.map((row) =>
-        row.id === id ? { ...row, status } : row,
+        row.id === id ? { ...row, ...audit(row), status } : row,
       ),
+      history,
     },
     subscriptions: state.subscriptions.map((row) =>
       row.id === id ? { ...row, ended: status === "Đã hủy" } : row,
@@ -1400,6 +1788,62 @@ export function changeSubscriberState(
         at: `${today}T10:00:00`,
         title: `${status} thuê bao ${id}`,
         reason: reason.trim(),
+      },
+      ...state.activity,
+    ],
+  }
+}
+export function deleteSubscriber(
+  state: OperationState,
+  id: string,
+  reason = "",
+): OperationState {
+  const directory = directoryOf(state)
+  const sub =
+    state.subscriptions.find((row) => row.id === id) ??
+    fail("Không tìm thấy thuê bao.")
+  const profile =
+    directory.profiles.find((row) => row.id === id) ??
+    fail("Không tìm thấy thông tin thuê bao.")
+  const current = assignedCard(state, id)
+  if (current)
+    fail(
+      `Thuê bao đang có thẻ lưu hành (${current.id}). Vui lòng thu hồi kiểm tra vật lý hoặc lập biên bản mất / hỏng trước khi xóa thuê bao.`,
+    )
+  const trimmedReason = reason.trim()
+  if (trimmedReason.length > 500)
+    fail("Lý do xóa tối đa 500 ký tự.")
+  const history = appendHistory(directory, {
+    subscriberId: id,
+    action: "Xóa thuê bao",
+    reason: trimmedReason || "Xóa thuê bao khỏi danh sách",
+    changes: [
+      {
+        field: "Trạng thái thuê bao",
+        before: profile.status,
+        after: "Đã xóa",
+      },
+      {
+        field: "Hồ sơ",
+        before: `${sub.owner} · ${sub.plate}`,
+        after: "—",
+      },
+    ],
+  })
+  return {
+    ...state,
+    subscriptions: state.subscriptions.filter((row) => row.id !== id),
+    directory: {
+      ...directory,
+      profiles: directory.profiles.filter((row) => row.id !== id),
+      history,
+    },
+    activity: [
+      {
+        cardId: sub.cardId || "",
+        at: `${today}T10:00:00`,
+        title: `Xóa thuê bao ${id}`,
+        reason: trimmedReason || "Xóa thuê bao khỏi danh sách",
       },
       ...state.activity,
     ],
@@ -1485,8 +1929,27 @@ export function issueSubscriberCard(
     )
   if (card.technology === "Thẻ UHF")
     fail("Thẻ UHF dán trên xe không cấp từ kho. Khai báo mã thẻ RFID trong hồ sơ xe.")
+  const history = appendHistory(directory, {
+    subscriberId: id,
+    action: sub.cardId ? "Cấp lại thẻ" : "Cấp thẻ",
+    reason: reason.trim(),
+    changes: [
+      {
+        field: "Thẻ lưu hành",
+        before: sub.cardId || "Chưa có thẻ",
+        after: `${cardId} (${park.park})`,
+      },
+    ],
+  })
   const next = {
     ...state,
+    directory: {
+      ...directory,
+      profiles: directory.profiles.map((row) =>
+        row.id === id ? { ...row, ...audit(row) } : row,
+      ),
+      history,
+    },
     cards: state.cards.map((row) =>
       row.id === cardId
         ? {
@@ -1519,6 +1982,7 @@ export function issueSubscriberCard(
 export function saveSubscriberRegistration(
   state: OperationState,
   input: SubscriberInput,
+  options?: { auditAction?: SubscriptionChangeAction; auditReason?: string },
 ): OperationState {
   input = registrationForCard(state,input)
   const directory = directoryOf(state)
@@ -1535,7 +1999,7 @@ export function saveSubscriberRegistration(
       : "Dịch vụ yêu cầu thẻ UHF. Chọn xe đã khai báo mã thẻ RFID hoặc bổ sung mã thẻ RFID trong hồ sơ xe.")
   if (!input.id && input.to && input.to < today)
     fail("Ngày hết hiệu lực của thuê bao mới không được ở quá khứ.")
-  let next = saveSubscriber(state, input)
+  let next = saveSubscriber(state, input, options)
   const controlError=registrationControlError(state,input)
   if(controlError)fail(controlError)
   const id = input.id || next.subscriptions[0].id

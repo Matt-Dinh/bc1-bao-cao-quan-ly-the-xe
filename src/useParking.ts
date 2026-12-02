@@ -175,7 +175,7 @@ export default function useParking(
       try {
         const workbook = make()
         const sheetLength = (sheet?: Workbook[string]) =>
-          !sheet ? undefined : Array.isArray(sheet) ? sheet.length : sheet.aoa.length
+          !sheet ? undefined : Array.isArray(sheet) ? sheet.length : "styled" in sheet ? sheet.rows.length : sheet.aoa.length
         const detailCount =
           sheetLength(workbook["6-ChiTiet"]) ?? sheetLength(workbook["7-ChiTiet"]) ?? sheetLength(workbook["Lượt xe"]) ?? count
         if (detailCount > limits.rows) {

@@ -579,3 +579,90 @@ test("report-to-lookup links retain the same cars across metrics, sites, days, h
   assert.deepEqual(failures, [], `${failures.length}/${checked} links differ: ${JSON.stringify(failures.slice(0, 8))}`)
   t.diagnostic(`${checked} report-to-lookup populations reconciled`)
 })
+
+test("keyword search matches checkinCustomerCode and allows short queries without a 3-char minimum", () => {
+  const row = { ...trips[1], id: "LX-99", plate: "30A-123.45", ticket: "A9", checkinCustomerCode: "KH-2045" }
+  assert.equal(parking.searchTrips(row, "KH-2045"), true)
+  assert.equal(parking.searchTrips(row, "kh2045"), true)
+  assert.equal(parking.searchTrips(row, "A9"), true)
+  assert.equal(parking.searchTrips(row, "9"), true)
+  assert.equal(parking.searchTrips(row, "ZZ"), false)
+})
+
+test("vehicle filter exposes 7 detailed types (no Khác/Hỗn hợp) while preserving coarse report drill-down", () => {
+  assert.equal(parking.tripVehicleTypeOptions.length, 7)
+  const labels = parking.tripVehicleTypeOptions.map((o) => o.label)
+  assert.ok(!labels.includes("Khác"))
+  assert.ok(!labels.includes("Hỗn hợp"))
+  assert.ok(labels.includes("Ô tô điện"))
+  assert.ok(labels.includes("Xe máy điện"))
+  assert.ok(labels.includes("Xe đạp điện"))
+  assert.ok(labels.includes("Không biển số"))
+
+  const rows = [
+    { ...trips[1], id: "gas-car", vehicle: "Ô tô", energy: "Xăng/dầu" },
+    { ...trips[1], id: "ev-car", vehicle: "Ô tô", energy: "Điện" },
+    { ...trips[1], id: "ev-moto", vehicle: "Xe máy", energy: "Điện" },
+    { ...trips[1], id: "no-plate", vehicle: "Xe đạp", energy: "Không động cơ", noPlate: true, plate: "" },
+  ]
+  const detailedScope = lookup.tripLookupScope(new URLSearchParams({
+    vehicle: lookup.tripLookupValue(["Ô tô|Điện", "Không biển số|"]),
+  }))
+  const detailedReport = parking.buildParkingReport(rows, settings, filters, parking.demoAccess, detailedScope)
+  assert.deepEqual(detailedReport.periodTrips.map((r) => r.id).sort(), ["ev-car", "no-plate"])
+
+  const coarseScope = lookup.tripLookupScope(new URLSearchParams({ vehicle: "Ô tô" }))
+  const coarseReport = parking.buildParkingReport(rows, settings, filters, parking.demoAccess, coarseScope)
+  assert.deepEqual(coarseReport.periodTrips.map((r) => r.id).sort(), ["ev-car", "gas-car"])
+  assert.deepEqual(parking.expandTripVehicleSelection(["Ô tô"]), ["Ô tô|Xăng/dầu", "Ô tô|Điện"])
+})
+
+test("separate laneIn/laneOut, openModeIn/openModeOut, service, and blacklisted filters intersect accurately", () => {
+  const rows = [
+    {
+      ...trips[1],
+      id: "t-auto",
+      laneIn: "Làn vào 1",
+      laneOut: "Làn ra 2",
+      openModeIn: "AUTO",
+      openModeOut: "MANUAL",
+      serviceId: "DV-VL-001",
+      serviceName: "Vãng lai ô tô",
+      isBlacklisted: false,
+    },
+    {
+      ...trips[1],
+      id: "t-manual-bl",
+      laneIn: "Làn vào 2",
+      laneOut: "Làn ra 1",
+      openModeIn: "MANUAL",
+      openModeOut: "AUTO",
+      serviceId: "DV-TB-1",
+      serviceName: "Ô tô – thẻ + biển số",
+      isBlacklisted: true,
+    },
+    {
+      ...trips[0],
+      id: "t-parked",
+      laneIn: "Làn vào 1",
+      laneOut: "Làn ra 2",
+      openModeIn: "AUTO",
+      openModeOut: undefined,
+      serviceId: "DV-VL-001",
+      isBlacklisted: false,
+    },
+  ]
+  const match = (init) => {
+    const params = new URLSearchParams(init)
+    return rows.filter((row) => lookup.tripMatchesLookup(row, params, end, filters, settings, new Map(), end)).map((r) => r.id)
+  }
+  assert.deepEqual(match({ laneIn: "Làn vào 1" }), ["t-auto", "t-parked"])
+  assert.deepEqual(match({ laneOut: "Làn ra 2" }), ["t-auto"]) // unexited trip excluded from laneOut
+  assert.deepEqual(match({ laneIn: "Làn vào 1", laneOut: "Làn ra 2" }), ["t-auto"])
+  assert.deepEqual(match({ openModeIn: "MANUAL" }), ["t-manual-bl"])
+  assert.deepEqual(match({ openModeOut: "MANUAL" }), ["t-auto"]) // unexited trip excluded from openModeOut
+  assert.deepEqual(match({ service: "DV-TB-1" }), ["t-manual-bl"])
+  assert.deepEqual(match({ service: lookup.tripLookupValue(["DV-VL-001", "DV-TB-1"]) }), ["t-auto", "t-manual-bl", "t-parked"])
+  assert.deepEqual(match({ blacklisted: "yes" }), ["t-manual-bl"])
+  assert.deepEqual(match({ blacklisted: "no" }), ["t-auto", "t-parked"])
+})

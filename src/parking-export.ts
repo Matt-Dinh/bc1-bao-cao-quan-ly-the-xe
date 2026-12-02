@@ -13,8 +13,11 @@ import {
   siteById,
   statusAt,
   tripAlerts,
+  tripOpenModeLabels,
+  tripVehicleDisplay,
   inWindow,
 } from "./parking-model"
+import { tripIsBlacklisted } from "./parking-lookup"
 import type {
   Adjustment,
   Aggregate,
@@ -27,6 +30,8 @@ import type {
 import { excelDate } from "./parking-ui"
 import type { ExportRow, Workbook } from "./parking-ui"
 import { estates } from "./data"
+import { sources } from "./revenue-model"
+import type { LedgerRow } from "./revenue-model"
 
 export function tripExport(
   trip: Trip,
@@ -36,6 +41,7 @@ export function tripExport(
   night?: string,
   end = dayStart(filters.end) + dayMinutes,
   actualEvents = false,
+  ledger?: LedgerRow,
 ) {
   const site = siteById(trip.site)
   const closed = actualEvents ? trip.exited != null : statusAt(trip, end) === "Đã ra"
@@ -45,8 +51,11 @@ export function tripExport(
     "Công ty PnL": estates.find((estate) => estate.id === site?.estate)?.name,
     "Bãi xe": site?.name,
     "Khu đô thị (metadata)": site?.urbanArea || "—",
-    "Loại xe": trip.vehicle,
+    "Loại xe": tripVehicleDisplay(trip),
     "Mã thẻ / vé": trip.ticket,
+    "Mã khách hàng vào": trip.checkinCustomerCode ?? "",
+    "Dịch vụ": trip.serviceName ?? `${trip.group} - ${trip.vehicle}`,
+    "Chế độ kiểm soát": trip.credentialRuleName ?? "",
     "Nhóm khách": trip.group,
     "Giờ vào": excelDate(trip.entered),
     "Giờ ra": excelDate(closed ? trip.exited : null),
@@ -57,8 +66,11 @@ export function tripExport(
       "Ghi chú giờ ra": trip.exited != null && trip.exited >= end ? "Ra sau mốc tra cứu" : "",
     } : { "Trạng thái": statusAt(trip, end) }),
     "Cảnh báo": tripAlerts(trip, filters, settings).join(", "),
+    "Danh sách đen": tripIsBlacklisted(trip) ? "Có" : "Không",
     "Làn vào": trip.laneIn,
     "Làn ra": closed ? trip.laneOut : "",
+    "Chế độ mở chiều vào": tripOpenModeLabels[trip.openModeIn ?? "AUTO"],
+    "Chế độ mở chiều ra": closed ? tripOpenModeLabels[trip.openModeOut ?? "AUTO"] : "",
     "Nguồn vào": trip.sourceIn,
     "Nguồn ra": closed ? trip.sourceOut : "",
     "Số đêm": nightsFor(trip, days).length,
@@ -68,6 +80,22 @@ export function tripExport(
     "Loại phí": closed ? "" : "Tạm tính",
     Voucher: trip.voucher,
     "Thực thu": closed ? trip.paid : null,
+    ...(ledger ? {
+      "Nguồn thu": sources[ledger.source],
+      "Ngày doanh thu": excelDate(dayStart(ledger.revenueDay)),
+      "Ca doanh thu": ledger.shiftName,
+      "Giá niêm yết (₫)": ledger.gross,
+      "Miễn / giảm (₫)": ledger.reduction,
+      "Doanh thu (₫)": ledger.revenue,
+      "Chưa VAT (₫)": ledger.net,
+      "VAT (₫)": ledger.vat,
+      "Tiền mặt (₫)": ledger.moneyByMethod[0] ?? 0,
+      "QR (₫)": ledger.moneyByMethod[1] ?? 0,
+      "Công nợ voucher (₫)": ledger.debt,
+      "Thất thu (₫)": ledger.lost,
+      "Lý do thất thu": ledger.lost > 0 ? ledger.reason ?? "" : "",
+      "Mã voucher": ledger.voucher?.code ?? "",
+    } : {}),
     ...(closed && trip.supplementalExit ? {
       "Số biên bản": trip.supplementalExit.reference,
       "Phương thức thanh toán": trip.supplementalExit.method,

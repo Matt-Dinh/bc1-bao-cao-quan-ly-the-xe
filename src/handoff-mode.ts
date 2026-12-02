@@ -16,6 +16,9 @@ const cardScreens = new Set([
   "stock", "circulation", "alerts", "cards", "settings", "inventory", "imports",
   "subscriptions", "customers", "vehicles", "services", "handoffs", "lookup", "incidents",
 ])
+const infraScreens = new Set([
+  "infra-parking-lots", "infra-lanes", "infra-locations",
+])
 const parkingScreens = new Set([
   "parking-report", "parking-trips", "parking-alerts", "parking-capacity", "parking-settings",
 ])
@@ -29,8 +32,8 @@ export function modeAllowsScreen(mode: HandoffMode, screen: string, revenueAvail
   if (!revenueAvailable && mode === "revenue") return screen === "revenue-report"
   if (!revenueAvailable && screen.startsWith("revenue-")) return mode === "all" && screen === "revenue-report"
   if (mode === "all") return cardScreens.has(screen) || parkingScreens.has(screen) ||
-    revenueScreens.has(screen) || isBehaviorScreen(screen)
-  if (mode === "cards") return cardScreens.has(screen)
+    revenueScreens.has(screen) || isBehaviorScreen(screen) || infraScreens.has(screen)
+  if (mode === "cards") return cardScreens.has(screen) || infraScreens.has(screen)
   if (mode === "parking") return parkingScreens.has(screen)
   if (mode === "revenue") return revenueScreens.has(screen)
   return isBehaviorScreen(screen) || screen === "parking-trips"

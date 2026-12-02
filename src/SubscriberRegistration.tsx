@@ -66,6 +66,9 @@ export default function SubscriberRegistration({value:raw,state,onChange,onCreat
   useEffect(()=>{if(lastEstate.current!==value.estate){setServiceMode("shared");lastEstate.current=value.estate}},[value.estate])
   const owner=directory.customers.find(c=>c.id===value.customerId)
   const customers=directory.customers.filter(c=>c.estate===value.estate&&(c.active||c.id===value.customerId)).map(c=>({value:c.id,label:`${c.name} · ${c.id} · ${c.phone||"Chưa có SĐT"}`}))
+  const memberOptions=directory.customers
+    .filter(c=>c.estate===value.estate&&c.id!==value.customerId&&(c.active||value.members.includes(c.id)))
+    .map(c=>({value:c.id,label:`${c.name}${!c.active?" (Ngừng hoạt động)":""} · ${c.id} · ${c.phone||"Chưa có SĐT"}`}))
   const servicesReady=!!value.lots.length&&value.lots.every(l=>!!l.serviceId)
   const noPlateServiceConflict=(value.anyPlate||value.noPlate)&&activeLots.some(l=>controlRequiresPlate(directory.services.find(s=>s.id===l.serviceId)?.control||"Không"))
   const cardRequired=subscriberRequiresCard(directory,value)
@@ -122,6 +125,24 @@ export default function SubscriberRegistration({value:raw,state,onChange,onCreat
           return <label className={`sr-park ${lot?"selected":""}`} key={p.id}><input type="checkbox" aria-label={`Áp dụng bãi ${p.park}`} checked={!!lot} disabled={keepsCard} onChange={e=>togglePark(p.id,e.target.checked)}/><span><strong>{p.park}</strong><small>{keepsCard?"Đang quản lý thẻ đã cấp":lot&&!lot.active?"Đang tạm ngừng áp dụng":p.label.split(" · ").at(-1)}</small></span></label>
         })}
       </fieldset>
+      {value.lots.length>0&&(!!value.id||value.lots.length>1)&&<div className="sr-lot-active-box">
+        <div className="sm-section-label">
+          <strong>Trạng thái áp dụng theo từng bãi</strong>
+          <span>{activeLots.length}/{value.lots.length} bãi đang áp dụng</span>
+        </div>
+        <div className="sr-lot-active-list">
+          {value.lots.map((lot,i)=>{
+            const parkName=managementParks.find(p=>p.id===lot.parkId)?.park||lot.parkId
+            return <label key={lot.parkId} className={`sr-lot-active-item ${lot.active?"active":"paused"}`}>
+              <input type="checkbox" aria-label={`Đang áp dụng tại ${parkName}`} checked={lot.active}
+                onChange={e=>onChange({lots:value.lots.map((l,j)=>i===j?{...l,active:e.target.checked}:l)})}/>
+              <span><strong>{parkName}</strong><small>{lot.active?"Đang áp dụng":"Tạm ngừng tại bãi này"}</small></span>
+            </label>
+          })}
+        </div>
+        <p className="sr-hint">Bật/tắt độc lập cho từng bãi (áp dụng cho cả chế độ dùng chung và chọn dịch vụ theo từng bãi). Thuê bao đang hoạt động cần ít nhất một bãi đang áp dụng.</p>
+        {value.status==="Đang hoạt động"&&!activeLots.length&&<p className="sm-warning" role="status">Thuê bao đang hoạt động cần ít nhất một bãi đang áp dụng.</p>}
+      </div>}
     </Section>
     <Section number={2} title="Thông tin thuê bao">
       <div className="sm-form-grid">
@@ -132,6 +153,11 @@ export default function SubscriberRegistration({value:raw,state,onChange,onCreat
         <Field label="Hiệu lực từ" required><Input type="date" aria-label="Hiệu lực thuê bao từ" value={value.from} onChange={e=>onChange({from:e.target.value})}/></Field>
         <Field label="Hiệu lực đến" required={value.type==="Thuê bao tháng"} hint={value.type==="VIP"?"Để trống nếu không giới hạn thời gian.":undefined}><Input type="date" aria-label="Hiệu lực thuê bao đến" min={value.from} value={value.to} onChange={e=>onChange({to:e.target.value})}/></Field>
       </div>
+      <fieldset disabled={!value.estate} className="sr-members-picker">
+        <RelationChoices key={`members-${value.estate}`} label="Thành viên sử dụng (tùy chọn, tối đa 20)" value={value.members} max={20} options={memberOptions} onChange={members=>onChange({members})}/>
+        {!!value.members.length&&<div className="sr-selected-plates">{value.members.map(id=>{const m=directory.customers.find(c=>c.id===id);return <span key={id}>{m?`${m.name} (${m.id})`:id}<Button variant="ghost" aria-label={`Bỏ thành viên ${m?.name||id}`} onClick={()=>onChange({members:value.members.filter(item=>item!==id)})}><X size={12}/></Button></span>})}</div>}
+        <p className="sr-hint">Người thân hoặc thành viên dùng chung thuê bao (không trùng chủ thuê bao). Chọn từ danh mục Khách hàng cùng công ty PnL.</p>
+      </fieldset>
       {value.type==="Thuê bao tháng"&&value.group==="Gian hàng"&&(()=>{const ok=!!value.contract&&!!value.contractEnd&&value.contractEnd>=today&&value.contractEnd>=value.from
         return <p className={ok?"sr-hint sr-contract":"sm-warning sr-contract"} role="status">Hợp đồng lấy từ hồ sơ khách hàng: {value.contract?<strong>{value.contract} · đến {value.contractEnd.split("-").reverse().join("/")}</strong>:"Chưa có"}.{!ok&&" Hợp đồng cần còn hiệu lực từ ngày bắt đầu thuê bao."} {owner&&<Button variant="link" onClick={onEditCustomer}>{value.contract?"Cập nhật hợp đồng":"Bổ sung hợp đồng"} trong hồ sơ {owner.name}</Button>}</p>})()}
       {value.type==="Thuê bao tháng"&&value.group==="Cư dân"&&<p className={owner?.apartment?"sr-hint":"sm-warning"}>Căn hộ lấy từ hồ sơ chủ thuê bao: {owner?.apartment||"Bổ sung căn hộ trong hồ sơ khách hàng trước khi lưu."}</p>}
@@ -154,7 +180,7 @@ export default function SubscriberRegistration({value:raw,state,onChange,onCreat
         <Input type="search" aria-label="Tìm dịch vụ" placeholder="Tìm theo tên gói…" value={serviceQuery} onChange={e=>setServiceQuery(e.target.value)}/>
       </div>}
       {serviceMode==="shared"?<ServicePicker label="Dịch vụ dùng chung" hint={selectedParks.length?`Áp dụng tại ${selectedParks.map(p=>p.park).join(", ")}.`:"Chọn bãi xe ở phần Phạm vi sử dụng trước."} disabled={!value.lots.length} value={commonServiceId||""} options={visible(serviceOptions(value.lots.map(l=>l.parkId)))} total={serviceOptions(value.lots.map(l=>l.parkId)).filter(s=>s.vehicle===shownVehicle).length} plateFree={value.noPlate||value.anyPlate} directory={directory} onChange={id=>selectService(id)}/>:
-        <div className="sr-lot-services">{value.lots.map((lot,i)=><div key={lot.parkId}><ServicePicker label={`Dịch vụ tại ${managementParks.find(p=>p.id===lot.parkId)?.park||`bãi ${i+1}`}`} value={lot.serviceId} options={visible(serviceOptions([lot.parkId],i))} total={serviceOptions([lot.parkId],i).filter(s=>s.vehicle===shownVehicle).length} plateFree={value.noPlate||value.anyPlate} directory={directory} onChange={id=>selectService(id,i)}/>{value.id&&<label className="sm-check"><input type="checkbox" checked={lot.active} onChange={e=>onChange({lots:value.lots.map((l,j)=>i===j?{...l,active:e.target.checked}:l)})}/>Đang áp dụng</label>}</div>)}</div>}
+        <div className="sr-lot-services">{value.lots.map((lot,i)=><div key={lot.parkId}><ServicePicker label={`Dịch vụ tại ${managementParks.find(p=>p.id===lot.parkId)?.park||`bãi ${i+1}`}`} value={lot.serviceId} options={visible(serviceOptions([lot.parkId],i))} total={serviceOptions([lot.parkId],i).filter(s=>s.vehicle===shownVehicle).length} plateFree={value.noPlate||value.anyPlate} directory={directory} onChange={id=>selectService(id,i)}/></div>)}</div>}
       {!!value.lots.length&&!noPlateMissingParks.length&&!serviceOptions(value.lots.map(l=>l.parkId)).length&&serviceMode==="shared"&&<p className="sm-warning">Chưa có dịch vụ phù hợp dùng chung cho các bãi đã chọn. Chọn theo từng bãi hoặc bổ sung dịch vụ tại Danh sách dịch vụ.</p>}
       {noPlateServiceConflict&&<p className="sm-warning" role="status">Dịch vụ đang chọn bắt buộc biển số. {value.type==="VIP"?"Thêm biển số ở phần Phương tiện hoặc đổi sang dịch vụ không bắt buộc biển số nếu chỉ sử dụng thẻ VIP.":"Chọn dịch vụ không bắt buộc biển số cho xe không có biển số."}</p>}
       {profileRequiresFace(directory,value)&&!profileHasFace(directory,value)&&<div className="sm-warning">Dịch vụ yêu cầu khuôn mặt để nhận diện khách hàng. {owner?<Button variant="link" onClick={onEditCustomer}>Bổ sung khuôn mặt cho {owner.name}</Button>:"Chọn chủ thuê bao và bổ sung ảnh khuôn mặt trước khi lưu."}</div>}
@@ -186,10 +212,11 @@ export default function SubscriberRegistration({value:raw,state,onChange,onCreat
       {!servicesReady&&<p className="sr-hint">Chọn dịch vụ để xem các xe phù hợp.</p>}
       {servicesReady&&!value.noPlate&&<p className="sr-hint">Chỉ hiện xe {value.vehicle.toLocaleLowerCase("vi")} phù hợp dịch vụ đã chọn. Xe loại khác ({["Ô tô","Xe máy","Xe đạp"].filter(v=>v!==value.vehicle).map(v=>v.toLocaleLowerCase("vi")).join(", ")}) cần đăng ký thuê bao riêng với dịch vụ của loại xe đó.</p>}
       {value.type==="VIP"&&!value.vehicleIds.length&&<p className={noPlateServiceConflict?"sm-warning":"sr-hint"} role="status">{noPlateServiceConflict?"Dịch vụ bắt buộc biển số: chọn ít nhất một biển số hoặc đổi dịch vụ.":"Không đăng ký biển số: sử dụng thẻ VIP để nhận diện tại các bãi đang áp dụng."}</p>}
+      <Field label="Mô tả xe"><Textarea aria-label="Mô tả xe" placeholder="VD: Xe màu trắng, có giá nóc…" maxLength={1000} value={value.vehicleDescription||""} onChange={e=>onChange({vehicleDescription:e.target.value})}/></Field>
     </Section>
     <Section number={6} title="Hoàn tất">
       <Field label="Ghi chú"><Textarea aria-label="Ghi chú thuê bao" value={value.note} maxLength={500} onChange={e=>onChange({note:e.target.value})}/></Field>
-      <div className="sr-final-summary" aria-live="polite"><strong>{value.type}</strong><span>{selectedParks.length} bãi · {value.vehicleIds.length} biển số · {chosenCard?`Thẻ ${chosenCard.id}`:cardRequired?"Chưa chọn thẻ bắt buộc":"Chưa cấp thẻ"}</span></div>
+      <div className="sr-final-summary" aria-live="polite"><strong>{value.type}</strong><span>{selectedParks.length} bãi ({activeLots.length} đang áp dụng){value.members.length?` · ${value.members.length} thành viên`:""} · {value.vehicleIds.length} biển số · {chosenCard?`Thẻ ${chosenCard.id}`:cardRequired?"Chưa chọn thẻ bắt buộc":"Chưa cấp thẻ"}</span></div>
     </Section>
   </div>
 }

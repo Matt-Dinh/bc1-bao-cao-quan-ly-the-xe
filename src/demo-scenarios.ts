@@ -96,8 +96,15 @@ export function addDemoScenarios(seed: OperationState): OperationState {
 
   // 3. Customers and vehicles.
   const customer = (name: string, apartment: string, phone: string, extra: Record<string, unknown> = {}) => {
+    const resolvedApartment = typeof extra.apartment === "string" ? extra.apartment : apartment
+    const resolvedBlock =
+      typeof extra.block === "string"
+        ? extra.block
+        : resolvedApartment
+          ? resolvedApartment.split("-")[0]
+          : ""
     state = saveManagedCustomer(state, {
-      id: "", estate: "A", name, group: "Cư dân", unitId: "BQL-A", block: apartment.split("-")[0], phone, email: "", identity: "", apartment, address: "",
+      id: "", estate: "A", name, group: "Cư dân", block: resolvedBlock, phone, email: "", identity: "", apartment: resolvedApartment, address: "",
       active: true, source: "Hệ thống", note: "Dữ liệu mẫu", ...extra,
     })
     return directoryOf(state).customers[0].id
@@ -151,7 +158,12 @@ export function addDemoScenarios(seed: OperationState): OperationState {
     longCar3: vehicle("30A-888.03", "Ô tô", "Xăng/dầu", "Mercedes-Benz", "Bạc"),
     longMoto: vehicle("29B2-888.04", "Xe máy", "Xăng/dầu", "Honda", "Đỏ"),
     eventCar: vehicle("30H-999.88", "Ô tô", "Xăng/dầu", "Ford", "Đen", { rfid: "E28011606000029988", note: "Xe sự kiện, có dán tem UHF" }),
-    moved: vehicle("30E-111.22", "Ô tô", "Xăng/dầu", "Hyundai", "Bạc", { active: false, note: "Xe đã bán" }),
+    moved: vehicle("30E-111.22", "Ô tô", "Xăng/dầu", "Hyundai", "Bạc", { note: "Xe thuộc thuê bao đã hủy" }),
+    // Standalone vehicles (unlinked to subscriptions) covering extra Central types, voucher and deletion testing.
+    voucherCar: vehicle("30M-555.88", "Ô tô", "Điện", "VinFast", "Xanh", { useVoucher: true, rfid: "E28011606000025588", note: "Ô tô điện VinFast áp dụng voucher" }),
+    mixedTruck: vehicle("29C-555.01", "Hỗn hợp", "", "Hyundai", "Trắng", { note: "Xe tải nhỏ / phương tiện hỗn hợp" }),
+    noPlateInternal: vehicle("KB_S1_001", "Không biển số", "", "Khác", "Xanh", { note: "Xe nội khu không biển số" }),
+    otherSpecialized: vehicle("29LD-777.09", "Khác", "", "Khác", "Vàng", { note: "Phương tiện chuyên dụng khác" }),
   }
 
   // 4. Subscriptions, one per case.
@@ -208,12 +220,10 @@ export function addDemoScenarios(seed: OperationState): OperationState {
   // Motorbike: plate + card + face.
   reg({ customerId: c.bikeFace, vehicle: "Xe máy", vehicleIds: [v.bikeFace], lots: [lot(PARK.s1, svc.bikeFace)], cardId: "DM-XM-02" })
   // Cancelled subscription of a customer who moved out (vehicle kept for history).
-  state = saveManagedVehicle(state, { ...directoryOf(state).vehicles.find((x) => x.id === v.moved)!, active: true })
   state = saveManagedCustomer(state, { ...directoryOf(state).customers.find((x) => x.id === c.moved)!, active: true })
   const moved = reg({ customerId: c.moved, vehicle: "Ô tô", vehicleIds: [v.moved], lots: [lot(PARK.s1, "DV-TB-1")], cardId: "DM-OT-03" })
   state = applyOperation(state, { kind: "return", cardId: "DM-OT-03", checked: true, result: "pass", reason: "Khách chuyển đi, thu hồi thẻ" })
   state = changeSubscriberState(state, moved, "Đã hủy", "Khách chuyển đi, đã thu hồi thẻ")
-  state = saveManagedVehicle(state, { ...directoryOf(state).vehicles.find((x) => x.id === v.moved)!, active: false })
   state = saveManagedCustomer(state, { ...directoryOf(state).customers.find((x) => x.id === c.moved)!, active: false })
   // 5. Reserve stock at every park, for every card kind and main vehicle group.
   // Two cards of each stock technology keep the demo usable after several allocations.

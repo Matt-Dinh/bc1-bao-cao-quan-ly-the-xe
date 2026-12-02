@@ -10,11 +10,15 @@ import {
   CarFront,
   Check,
   CreditCard,
+  Download,
   FileText,
+  History,
   ListFilter,
   Pencil,
   Plus,
   Search,
+  Trash2,
+  Upload,
   Users,
   X,
 } from "lucide-react"
@@ -46,18 +50,24 @@ import {
   customerSubscriptionGroup,
   controlModes,
   defaultControlMode,
+  deleteManagedVehicle,
+  deleteSubscriber,
   directoryOf,
   issueSubscriberCard,
   managementParks,
   managementUnits,
+  plateModes,
   vehicleBrands,
   parseManagementRelation,
   saveManagedCustomer,
   saveManagedService,
   saveManagedVehicle,
   saveSubscriberRegistration,
+  subscriberHistory,
   subscriberRequiresCard,
   subscriptionCardFits,
+  subscriptionPlateMode,
+  subscriptionTypes,
   serviceMatchesScope,
   profileUsesCard,
   profileRfidVehicle,
@@ -72,11 +82,29 @@ import type {
   ManagedVehicle,
   ManagementScreen,
   SubscriberInput,
+  SubscriptionChangeAction,
   SubscriptionState,
 } from "./subscription-model"
+import {
+  applySubscriptionImportRows,
+  buildSubscriptionExportRows,
+  buildSubscriptionImportDemoRows,
+  buildSubscriptionImportTemplateRows,
+  parseSubscriptionImportRecords,
+  validateSubscriptionImportRows,
+} from "./subscription-transfer"
+import type { SubscriptionImportRawRow } from "./subscription-transfer"
+import { buildVehicleExportRows } from "./vehicle-transfer"
+import VehicleImportModal from "./VehicleImportModal"
 import "./subscription-management.css"
 import CustomerFaces from "./CustomerFaces"
-import { vehicleVariantLabel, vehicleChoiceOptions, matchesVehicleChoices } from "./vehicle-energy"
+import {
+  vehicleVariantLabel,
+  vehicleChoiceOptions,
+  vehicleListTypeOptions,
+  vehicleTypeSelectValue,
+  matchesVehicleChoices,
+} from "./vehicle-energy"
 import {
   controlRequiresPlate,
   issuanceStates,
@@ -99,6 +127,17 @@ type Editor = { kind: "customer"; value: ManagedCustomer } | {
 } | {
   kind: "status"
   value: { id: string; status: SubscriptionState; reason: string }
+} | {
+  kind: "delete"
+  value: { id: string; reason: string }
+}
+type ImportModalState = {
+  estate: string
+  fileName: string
+  fileError: string
+  busy: boolean
+  rows: SubscriptionImportRawRow[]
+  tab: "all" | "valid" | "error"
 }
 type Related = { kind: "customer" | "vehicle" | "service"; id: string }
 const titles = {
@@ -127,6 +166,20 @@ const estateOptions = estates.map((estate) => ({
   value: estate.id,
   label: estate.name,
 }))
+const SUBSCRIPTION_SORTABLE_COLUMNS = ["id", "createdAt", "updatedAt"] as const
+const VEHICLE_SORTABLE_COLUMNS = [
+  "plate",
+  "rfid",
+  "estate",
+  "vehicle",
+  "brand",
+  "color",
+  "voucher",
+  "linked",
+  "id",
+  "createdAt",
+  "updatedAt",
+] as const
 const emptyExtraFilters = {
   unit: [] as string[],
   face: [] as string[],
@@ -134,6 +187,8 @@ const emptyExtraFilters = {
   group: [] as string[],
   brand: [] as string[],
   voucher: [] as string[],
+  service: [] as string[],
+  plateMode: [] as string[],
 }
 /** Multi-select filter: no choice means every value; otherwise match any chosen value. */
 const anyOf = (chosen: readonly string[], value: string) =>
@@ -219,6 +274,14 @@ const tone = (status: string) =>
       : status === "Hết hạn"
         ? "amber"
         : "neutral"
+const historyActionTone = (action: SubscriptionChangeAction) =>
+  action === "Tạo mới" || action === "Kích hoạt lại"
+    ? "green"
+    : action === "Hủy thuê bao" || action === "Xóa thuê bao"
+      ? "red"
+      : action === "Tạm ngừng"
+        ? "amber"
+        : "blue"
 function AuditInformation({
   record,
 }: {
@@ -314,9 +377,26 @@ export default function SubscriptionManagement({
   const filtersPending =
     JSON.stringify(draftFilters) !== JSON.stringify(appliedFilters)
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const [subscriptionSort, setSubscriptionSort] = useState<{
+    key: string
+    dir: "asc" | "desc"
+  } | null>(null)
+  const [vehicleSort, setVehicleSort] = useState<{
+    key: string
+    dir: "asc" | "desc"
+  } | null>(null)
+  const [vehicleImportOpen, setVehicleImportOpen] = useState(false)
+  const [deleteVehicleTarget, setDeleteVehicleTarget] =
+    useState<ManagedVehicle | null>(null)
+  const [deleteVehicleError, setDeleteVehicleError] = useState("")
   const [related, setRelated] = useState<Related | null>(null)
   const [detail, setDetail] = useState<string | null>(null)
+  const [detailTab, setDetailTab] = useState<"info" | "history">("info")
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [importModal, setImportModal] = useState<ImportModalState | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const importFileRef = useRef<HTMLInputElement>(null)
   const [parentEditor, setParentEditor] = useState<Extract<Editor, {
     kind: "subscriber"
   }> | null>(null)
@@ -326,12 +406,15 @@ export default function SubscriptionManagement({
   const errorRef = useRef<HTMLParagraphElement>(null)
   const [cardQuery, setCardQuery] = useState("")
   useEffect(() => {
+    setDetailTab("info")
+  }, [detail])
+  useEffect(() => {
     if (error) errorRef.current?.focus()
   }, [error])
   useEffect(() => {
-    onDirty(!!parentEditor || (!!editor && dirty))
+    onDirty(!!parentEditor || (!!editor && dirty) || !!importModal?.rows.length)
     return () => onDirty(false)
-  }, [editor, dirty, parentEditor, onDirty])
+  }, [editor, dirty, parentEditor, importModal, onDirty])
   useEffect(() => {
     const leave = (event: BeforeUnloadEvent) => {
       if (dirty || parentEditor) {
@@ -353,9 +436,17 @@ export default function SubscriptionManagement({
     setIssuance([])
     setPark([])
     setPage(1)
+    setPageSize(20)
+    setSubscriptionSort(null)
+    setVehicleSort(null)
+    setVehicleImportOpen(false)
+    setDeleteVehicleTarget(null)
+    setDeleteVehicleError("")
     setRelated(null)
     setDetail(null)
+    setDetailTab("info")
     setEditor(null)
+    setImportModal(null)
     setDirty(false)
     setParentEditor(null)
   }, [screen])
@@ -439,6 +530,203 @@ export default function SubscriptionManagement({
       },
     })
   }
+  function openStateModal(id: string, presetStatus?: SubscriptionState) {
+    const profile = profiles.get(id)
+    if (!profile || profile.status === "Đã hủy") return
+    const fallbackStatus: SubscriptionState =
+      profile.status === "Đang hoạt động" ? "Tạm ngừng" : "Đang hoạt động"
+    open({
+      kind: "status",
+      value: {
+        id,
+        status:
+          presetStatus && presetStatus !== profile.status
+            ? presetStatus
+            : fallbackStatus,
+        reason: "",
+      },
+    })
+  }
+  function openDeleteModal(id: string) {
+    if (screen === "vehicles") {
+      const target = vehicleMap.get(id)
+      if (target) {
+        setDeleteVehicleTarget(target)
+        setDeleteVehicleError("")
+      }
+      return
+    }
+    if (!profiles.has(id)) return
+    open({ kind: "delete", value: { id, reason: "" } })
+  }
+  function confirmDeleteVehicle() {
+    if (!deleteVehicleTarget) return
+    try {
+      const next = deleteManagedVehicle(state, deleteVehicleTarget.id)
+      onChange(next)
+      if (detail === deleteVehicleTarget.id) setDetail(null)
+      notify(`Đã xóa xe ${deleteVehicleTarget.plate}.`)
+      setDeleteVehicleTarget(null)
+      setDeleteVehicleError("")
+    } catch (caught) {
+      setDeleteVehicleError(
+        caught instanceof Error ? caught.message : "Không thể xóa xe.",
+      )
+    }
+  }
+  function toggleSubscriptionSort(key: string) {
+    setSubscriptionSort((current) => {
+      if (!current || current.key !== key) return { key, dir: "asc" }
+      if (current.dir === "asc") return { key, dir: "desc" }
+      return null
+    })
+    setPage(1)
+  }
+  function toggleVehicleSort(key: string) {
+    setVehicleSort((current) => {
+      if (!current || current.key !== key) return { key, dir: "asc" }
+      if (current.dir === "asc") return { key, dir: "desc" }
+      return null
+    })
+    setPage(1)
+  }
+  async function exportVehicles() {
+    if (!sortedVehicleRows.length || exporting) return
+    setExporting(true)
+    try {
+      const rows = buildVehicleExportRows(
+        state,
+        sortedVehicleRows.map((row) => row.id),
+      )
+      const XLSX = await import("xlsx")
+      const book = XLSX.utils.book_new()
+      const sheet = XLSX.utils.json_to_sheet(rows)
+      sheet["!cols"] = Object.keys(rows[0] || {}).map(() => ({ wch: 22 }))
+      XLSX.utils.book_append_sheet(book, sheet, "DanhSachXe")
+      XLSX.writeFile(
+        book,
+        `VParking_DanhSachXe_${today.replace(/-/g, "")}.xlsx`,
+      )
+      notify(`Đã xuất ${fmt(rows.length)} xe ra tệp Excel.`)
+    } catch {
+      notify("Không thể xuất tệp Excel. Vui lòng thử lại.")
+    } finally {
+      setExporting(false)
+    }
+  }
+  async function writeExcel(name: string, rows: Record<string, string>[]) {
+    const XLSX = await import("xlsx")
+    const book = XLSX.utils.book_new()
+    const sheet = XLSX.utils.json_to_sheet(rows)
+    sheet["!cols"] = Object.keys(rows[0] || {}).map(() => ({ wch: 24 }))
+    XLSX.utils.book_append_sheet(book, sheet, "ThueBao")
+    XLSX.writeFile(book, `VParking_${name}_${today.replace(/-/g, "")}.xlsx`)
+  }
+  async function exportSubscriptions() {
+    if (!sortedSubscriberRows.length || exporting) return
+    setExporting(true)
+    try {
+      const rows = buildSubscriptionExportRows(
+        state,
+        sortedSubscriberRows.map((row) => row.id),
+      )
+      await writeExcel("DanhSachThueBao", rows)
+      notify(`Đã xuất ${fmt(rows.length)} thuê bao ra tệp Excel.`)
+    } catch {
+      notify("Không thể xuất tệp Excel. Vui lòng thử lại.")
+    } finally {
+      setExporting(false)
+    }
+  }
+  async function readSubscriptionImportFile(file?: File) {
+    if (!file || !importModal) return
+    setImportModal((prev) => (prev ? { ...prev, fileError: "", busy: true } : prev))
+    try {
+      const isCsv = /\.csv$/i.test(file.name)
+      const isExcel = /\.(xlsx|xls)$/i.test(file.name)
+      if (!isExcel && !isCsv)
+        throw new Error("Chỉ nhận tệp Excel (.xlsx, .xls) hoặc .csv.")
+      if (file.size > 10 * 1024 * 1024)
+        throw new Error("Tệp vượt quá dung lượng tối đa 10 MB.")
+      const data = await file.arrayBuffer()
+      if (isExcel) {
+        const bytes = new Uint8Array(data)
+        if (
+          !(
+            (bytes[0] === 0x50 && bytes[1] === 0x4b) ||
+            (bytes[0] === 0xd0 && bytes[1] === 0xcf)
+          )
+        )
+          throw new Error("Nội dung tệp không phải tệp Excel hợp lệ.")
+      }
+      const XLSX = await import("xlsx")
+      const book = isCsv
+        ? XLSX.read(new TextDecoder("utf-8").decode(data), { type: "string" })
+        : XLSX.read(data, { type: "array" })
+      const records = XLSX.utils.sheet_to_json<Record<string, unknown>>(
+        book.Sheets[book.SheetNames[0]],
+        { defval: "", raw: false },
+      )
+      const parsed = parseSubscriptionImportRecords(records)
+      if (!parsed.length)
+        throw new Error(
+          "Tệp chưa có dòng dữ liệu hợp lệ. Hãy tải tệp mẫu để đúng định dạng cột.",
+        )
+      if (parsed.length > 5000)
+        throw new Error("Mỗi lần nhập tối đa 5.000 thuê bao. Vui lòng chia nhỏ tệp.")
+      setImportModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              fileName: file.name,
+              fileError: "",
+              busy: false,
+              rows: parsed,
+              tab: "all",
+            }
+          : prev,
+      )
+    } catch (caught) {
+      setImportModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              fileName: "",
+              rows: [],
+              busy: false,
+              fileError:
+                caught instanceof Error
+                  ? caught.message
+                  : "Không thể đọc tệp tải lên.",
+            }
+          : prev,
+      )
+    } finally {
+      if (importFileRef.current) importFileRef.current.value = ""
+    }
+  }
+  function confirmSubscriptionImport() {
+    if (!importModal || !importModal.rows.length) return
+    const result = applySubscriptionImportRows(
+      state,
+      importModal.estate,
+      importModal.rows,
+      importModal.fileName || "DanhSachThueBao.xlsx",
+    )
+    if (!result.imported) {
+      setImportModal((prev) =>
+        prev
+          ? { ...prev, fileError: "Chưa có dòng hợp lệ nào để nhập vào hệ thống." }
+          : prev,
+      )
+      return
+    }
+    onChange(result.state)
+    setImportModal(null)
+    notify(
+      `Đã nhập ${fmt(result.imported)} thuê bao (${result.created} tạo mới, ${result.updated} cập nhật${result.skipped ? `, bỏ qua ${result.skipped} dòng lỗi` : ""}).`,
+    )
+  }
   function save() {
     if (!editor || customerFaceBusy) return
     try {
@@ -459,12 +747,14 @@ export default function SubscriptionManagement({
                       editor.value.parkId,
                       editor.value.reason,
                     )
-                  : changeSubscriberState(
-                      state,
-                      editor.value.id,
-                      editor.value.status,
-                      editor.value.reason,
-                    )
+                  : editor.kind === "delete"
+                    ? deleteSubscriber(state, editor.value.id, editor.value.reason)
+                    : changeSubscriberState(
+                        state,
+                        editor.value.id,
+                        editor.value.status,
+                        editor.value.reason,
+                      )
       onChange(next)
       const savedSubscriber =
         editor.kind === "subscriber"
@@ -498,10 +788,14 @@ export default function SubscriptionManagement({
         notify(
           editor.kind === "issue"
             ? "Đã cấp thẻ từ kho và cập nhật thuê bao, tra cứu thẻ."
-            : savedSubscriber &&
-                subscriptionIdentificationMissing(next, savedSubscriber.id)
-              ? "Đã lưu thuê bao. Cần cấp thẻ hoặc bổ sung ảnh khuôn mặt để hoàn tất nhận diện cho thuê bao này."
-              : "Đã lưu thông tin.",
+            : editor.kind === "delete"
+              ? `Đã xóa thuê bao ${editor.value.id}.`
+              : editor.kind === "status"
+                ? `Đã chuyển thuê bao ${editor.value.id} sang trạng thái ${editor.value.status}.`
+                : savedSubscriber &&
+                    subscriptionIdentificationMissing(next, savedSubscriber.id)
+                  ? "Đã lưu thuê bao. Cần cấp thẻ hoặc bổ sung ảnh khuôn mặt để hoàn tất nhận diện cho thuê bao này."
+                  : "Đã lưu thông tin.",
         )
       }
       setError("")
@@ -547,14 +841,49 @@ export default function SubscriptionManagement({
       links &&
       anyOf(appliedFilters.estate, profile.estate) &&
       anyOf(appliedFilters.status, profile.status) &&
+      anyOf(appliedFilters.kind, sub.type) &&
+      anyOf(appliedFilters.group, sub.group) &&
+      anyOf(appliedFilters.plateMode, subscriptionPlateMode(profile)) &&
+      (!appliedFilters.service.length ||
+        profile.lots.some((lot) => appliedFilters.service.includes(lot.serviceId))) &&
       (!appliedFilters.vehicleChoices.length || subscriberEnergies(directory,profile).some(energy => matchesVehicleChoices(profile.vehicle,energy,appliedFilters.vehicleChoices))) &&
       (!appliedFilters.park.length ||
         profile.lots.some((lot) => appliedFilters.park.includes(lot.parkId))) &&
       normalize(
-        [sub.id, owner?.name, owner?.phone, sub.plate, card?.id, ...profile.vehicleIds.map((id) => vehicleMap.get(id)?.rfid)].join(" "),
+        [
+          sub.id,
+          owner?.name,
+          owner?.phone,
+          ...profile.members.flatMap((id) => {
+            const member = customers.get(id)
+            return [member?.name, member?.phone]
+          }),
+          sub.plate,
+          card?.id,
+          ...profile.vehicleIds.map((id) => vehicleMap.get(id)?.rfid),
+        ].join(" "),
       ).includes(normalize(appliedFilters.search))
     )
   })
+  const sortedSubscriberRows = useMemo(() => {
+    if (!subscriptionSort) return subscriberRows
+    const { key, dir } = subscriptionSort
+    const factor = dir === "desc" ? -1 : 1
+    const compareText = (a: string, b: string) => {
+      if (!a && !b) return 0
+      if (!a) return 1
+      if (!b) return -1
+      return a.localeCompare(b, "vi", { numeric: true }) * factor
+    }
+    return [...subscriberRows].sort((a, b) => {
+      if (key === "id") return compareText(a.id, b.id)
+      const pa = profiles.get(a.id)
+      const pb = profiles.get(b.id)
+      if (key === "createdAt") return compareText(pa?.createdAt || "", pb?.createdAt || "")
+      if (key === "updatedAt") return compareText(pa?.updatedAt || "", pb?.updatedAt || "")
+      return 0
+    })
+  }, [subscriberRows, subscriptionSort, profiles])
   const customerRows = directory.customers.filter(
     (row) =>
       anyOf(appliedFilters.unit, row.unitId || "") &&
@@ -581,12 +910,64 @@ export default function SubscriptionManagement({
       anyOf(appliedFilters.brand, row.brand) &&
       anyOf(appliedFilters.voucher, String(!!row.useVoucher)) &&
       anyOf(appliedFilters.estate, row.estate) &&
-      anyOf(appliedFilters.status, String(row.active)) &&
       matchesVehicleChoices(row.vehicle,row.energy,appliedFilters.vehicleChoices) &&
       normalize([row.id, row.plate, row.rfid, row.brand, row.color].join(" ")).includes(
         normalize(appliedFilters.search),
       ),
   )
+  const vehicleLinkedCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const profile of directory.profiles) {
+      for (const vehicleId of profile.vehicleIds) {
+        counts.set(vehicleId, (counts.get(vehicleId) ?? 0) + 1)
+      }
+    }
+    return counts
+  }, [directory.profiles])
+  const sortedVehicleRows = useMemo(() => {
+    if (!vehicleSort) return vehicleRows
+    const { key, dir } = vehicleSort
+    const factor = dir === "desc" ? -1 : 1
+    const compareText = (a: string, b: string) => {
+      if (!a && !b) return 0
+      if (!a) return 1
+      if (!b) return -1
+      return a.localeCompare(b, "vi", { numeric: true }) * factor
+    }
+    return [...vehicleRows].sort((a, b) => {
+      if (key === "linked") {
+        return (
+          ((vehicleLinkedCounts.get(a.id) ?? 0) -
+            (vehicleLinkedCounts.get(b.id) ?? 0)) *
+          factor
+        )
+      }
+      if (key === "voucher") {
+        return (Number(!!a.useVoucher) - Number(!!b.useVoucher)) * factor
+      }
+      if (key === "estate") {
+        const ea = estates.find((e) => e.id === a.estate)?.short || ""
+        const eb = estates.find((e) => e.id === b.estate)?.short || ""
+        return compareText(ea, eb)
+      }
+      if (key === "vehicle") {
+        return compareText(
+          vehicleVariantLabel(a.vehicle, a.energy),
+          vehicleVariantLabel(b.vehicle, b.energy),
+        )
+      }
+      if (key === "rfid") return compareText(a.rfid || "", b.rfid || "")
+      if (key === "plate") return compareText(a.plate, b.plate)
+      if (key === "brand") return compareText(a.brand || "", b.brand || "")
+      if (key === "color") return compareText(a.color || "", b.color || "")
+      if (key === "id") return compareText(a.id, b.id)
+      if (key === "createdAt")
+        return compareText(a.createdAt || "", b.createdAt || "")
+      if (key === "updatedAt")
+        return compareText(a.updatedAt || "", b.updatedAt || "")
+      return 0
+    })
+  }, [vehicleRows, vehicleSort, vehicleLinkedCounts])
   const serviceRows = directory.services.filter(
     (row) =>
       serviceMatchesScope(row, appliedFilters.estate, appliedFilters.park) &&
@@ -599,25 +980,25 @@ export default function SubscriptionManagement({
   )
   const count =
     screen === "subscriptions"
-      ? subscriberRows.length
+      ? sortedSubscriberRows.length
       : screen === "customers"
         ? customerRows.length
         : screen === "vehicles"
-          ? vehicleRows.length
+          ? sortedVehicleRows.length
           : serviceRows.length
-  const totalPages = Math.max(1, Math.ceil(count / 20))
+  const totalPages = Math.max(1, Math.ceil(count / pageSize))
   const currentPage = Math.min(page, totalPages)
-  const start = (currentPage - 1) * 20
+  const start = (currentPage - 1) * pageSize
   const ids = (
     screen === "subscriptions"
-      ? subscriberRows
+      ? sortedSubscriberRows
       : screen === "customers"
         ? customerRows
         : screen === "vehicles"
-          ? vehicleRows
+          ? sortedVehicleRows
           : serviceRows
   )
-    .slice(start, start + 20)
+    .slice(start, start + pageSize)
     .map((row) => row.id)
   const linkedCount = (kind: Related["kind"], id: string) =>
     directory.profiles.filter((row) =>
@@ -642,12 +1023,50 @@ export default function SubscriptionManagement({
   const selectedVehicle = detail ? vehicleMap.get(detail) : undefined
   const selectedService = detail ? services.get(detail) : undefined
   const selectedCard = detail ? cards.get(detail) : undefined
+  const selectedHistory = useMemo(
+    () =>
+      screen === "subscriptions" && detail
+        ? subscriberHistory(state, detail)
+        : [],
+    [screen, detail, state],
+  )
+  const checkedImportRows = useMemo(
+    () =>
+      importModal && importModal.rows.length
+        ? validateSubscriptionImportRows(
+            state,
+            importModal.estate,
+            importModal.rows,
+          )
+        : [],
+    [state, importModal],
+  )
+  const importValidCount = checkedImportRows.filter((row) => !row.error).length
+  const importErrorCount = checkedImportRows.length - importValidCount
+  const visibleImportRows = checkedImportRows.filter((row) =>
+    importModal?.tab === "valid"
+      ? !row.error
+      : importModal?.tab === "error"
+        ? !!row.error
+        : true,
+  )
   const issueSub =
     editor?.kind === "issue"
       ? state.subscriptions.find((row) => row.id === editor.value.id)
       : undefined
   const issueProfile = issueSub ? profiles.get(issueSub.id) : undefined
   const oldCard = issueSub ? cards.get(issueSub.id) : undefined
+  const statusSub =
+    editor?.kind === "status"
+      ? state.subscriptions.find((row) => row.id === editor.value.id)
+      : undefined
+  const statusProfile = statusSub ? profiles.get(statusSub.id) : undefined
+  const deleteSub =
+    editor?.kind === "delete"
+      ? state.subscriptions.find((row) => row.id === editor.value.id)
+      : undefined
+  const deleteProfile = deleteSub ? profiles.get(deleteSub.id) : undefined
+  const deleteCard = deleteSub ? cards.get(deleteSub.id) : undefined
   const issuePark =
     editor?.kind === "issue"
       ? managementParks.find((park) => park.id === editor.value.parkId)
@@ -683,10 +1102,14 @@ export default function SubscriptionManagement({
               ? "Sửa thuê bao"
               : "Đăng ký thuê bao"
             : editor?.kind === "status"
-              ? "Thay đổi trạng thái thuê bao"
-              : issueSub?.cardId
-                ? "Cấp lại thẻ"
-                : "Cấp thẻ cho thuê bao"
+              ? editor.value.status === "Đã hủy"
+                ? "Hủy thuê bao"
+                : "Thay đổi trạng thái thuê bao"
+              : editor?.kind === "delete"
+                ? "Xóa thuê bao"
+                : issueSub?.cardId
+                  ? "Cấp lại thẻ"
+                  : "Cấp thẻ cho thuê bao"
   return (
     <div className="subscription-management">
       <div className="breadcrumbs">
@@ -699,16 +1122,62 @@ export default function SubscriptionManagement({
           <Heading level={1}>{titles[screen]}</Heading>
           <p className="page-description">{descriptions[screen]}</p>
         </div>
-        <Button variant="primary" onClick={newRecord}>
-          <Plus size={15} />
-          {screen === "subscriptions"
-            ? "Đăng ký thuê bao"
-            : screen === "customers"
-              ? "Thêm khách hàng"
-              : screen === "vehicles"
-                ? "Thêm xe"
-                : "Thêm dịch vụ"}
-        </Button>
+        <div className="op-heading-actions">
+          {screen === "subscriptions" && (
+            <>
+              <Button
+                onClick={() =>
+                  setImportModal({
+                    estate:
+                      appliedFilters.estate.length === 1
+                        ? appliedFilters.estate[0]
+                        : estates[0].id,
+                    fileName: "",
+                    fileError: "",
+                    busy: false,
+                    rows: [],
+                    tab: "all",
+                  })
+                }
+              >
+                <Upload size={14} />
+                Tải lên
+              </Button>
+              <Button
+                disabled={!subscriberRows.length || exporting}
+                onClick={() => void exportSubscriptions()}
+              >
+                <Download size={14} />
+                {exporting ? "Đang xuất…" : "Xuất Excel"}
+              </Button>
+            </>
+          )}
+          {screen === "vehicles" && (
+            <>
+              <Button onClick={() => setVehicleImportOpen(true)}>
+                <Upload size={14} />
+                Tải lên
+              </Button>
+              <Button
+                disabled={!sortedVehicleRows.length || exporting}
+                onClick={() => void exportVehicles()}
+              >
+                <Download size={14} />
+                {exporting ? "Đang xuất…" : "Tải xuống"}
+              </Button>
+            </>
+          )}
+          <Button variant="primary" onClick={newRecord}>
+            <Plus size={15} />
+            {screen === "subscriptions"
+              ? "Đăng ký thuê bao"
+              : screen === "customers"
+                ? "Thêm khách hàng"
+                : screen === "vehicles"
+                  ? "Thêm xe"
+                  : "Thêm dịch vụ"}
+          </Button>
+        </div>
       </div>
       {screen === "subscriptions" && (
         <div className="sm-overview">
@@ -790,34 +1259,75 @@ export default function SubscriptionManagement({
               maxLength={100}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Nhập mã, tên, biển số…"
+              placeholder={
+                screen === "subscriptions"
+                  ? "Nhập mã TB, chủ/thành viên, SĐT, biển số, mã thẻ, RFID…"
+                  : "Nhập mã, tên, biển số…"
+              }
             />
           </Field>
           <CardLookupMultiFilter label="Công ty PnL" value={estate} options={estateOptions} allLabel="Tất cả công ty PnL"
             onChange={(next) => {
+              const nextParks = park.filter((id) => !next.length || next.includes(id.split(":")[0]))
               setEstate(next)
-              setPark(park.filter((id) => !next.length || next.includes(id.split(":")[0])))
-              setExtraFilters({ ...extraFilters, unit: extraFilters.unit.filter((id) => !next.length || managementUnits.some((u) => u.id === id && next.includes(u.estate))) })
+              setPark(nextParks)
+              setExtraFilters({
+                ...extraFilters,
+                unit: extraFilters.unit.filter((id) => !next.length || managementUnits.some((u) => u.id === id && next.includes(u.estate))),
+                service: extraFilters.service.filter((id) => {
+                  const svc = services.get(id)
+                  return !!svc && serviceMatchesScope(svc, next, nextParks)
+                }),
+              })
             }} />
         </div>
         <div className="filter-grid lookup-filter-row">
-          <CardLookupMultiFilter label={screen === "subscriptions" ? "Trạng thái thuê bao" : "Trạng thái"} value={status}
+          {screen === "subscriptions" && <CardLookupMultiFilter label="Loại thuê bao" value={kind}
+            allLabel="Tất cả loại thuê bao" onChange={setKind}
+            options={subscriptionTypes.map((value) => ({ value, label: value }))} />}
+          {screen !== "vehicles" && <CardLookupMultiFilter label={screen === "subscriptions" ? "Trạng thái thuê bao" : "Trạng thái"} value={status}
             allLabel="Tất cả trạng thái" onChange={setStatus}
             options={screen === "subscriptions"
               ? subscriptionStates.map((value) => ({ value, label: value }))
-              : [{ value: "true", label: "Đang hoạt động" }, { value: "false", label: "Ngừng hoạt động" }]} />
+              : [{ value: "true", label: "Đang hoạt động" }, { value: "false", label: "Ngừng hoạt động" }]} />}
+          {screen === "subscriptions" && <CardLookupMultiFilter label="Nhóm thuê bao" value={extraFilters.group}
+            allLabel="Tất cả nhóm thuê bao" onChange={(group) => setExtraFilters({ ...extraFilters, group })}
+            options={customerGroups.map((value) => ({ value, label: value }))} />}
           {screen !== "customers" && <CardLookupMultiFilter label="Loại phương tiện" value={vehicleChoices}
-            options={vehicleChoiceOptions()}
+            options={screen === "vehicles" ? vehicleListTypeOptions() : vehicleChoiceOptions()}
             allLabel="Tất cả loại phương tiện" onChange={setVehicleChoices}
             note={screen === "services"?"Dịch vụ dùng chung cho xe xăng và xe điện xuất hiện khi chọn một trong hai loại. Bỏ chọn hết để xem mọi loại.":undefined}/>
           }
           {screen === "services" && <CardLookupMultiFilter label="Kiểu dịch vụ" value={kind} allLabel="Tất cả kiểu dịch vụ"
             onChange={setKind} options={["Thuê bao", "Vãng lai"].map((value) => ({ value, label: value }))} />}
           {(screen === "subscriptions" || screen === "services") && <CardLookupMultiFilter label="Bãi xe" value={park}
-            allLabel="Tất cả bãi xe" onChange={setPark}
+            allLabel="Tất cả bãi xe"
+            onChange={(nextParks) => {
+              setPark(nextParks)
+              if (screen === "subscriptions") {
+                setExtraFilters({
+                  ...extraFilters,
+                  service: extraFilters.service.filter((id) => {
+                    const svc = services.get(id)
+                    return !!svc && serviceMatchesScope(svc, estate, nextParks)
+                  }),
+                })
+              }
+            }}
             options={managementParks.filter((row) => !estate.length || estate.includes(row.estate)).map((row) => ({ value: row.id, label: row.label }))} />}
-          {screen === "subscriptions" && <CardLookupMultiFilter label="Tình trạng cấp thẻ" value={issuance}
-            allLabel="Tất cả tình trạng cấp thẻ" onChange={setIssuance} options={issuanceStates.map((value) => ({ value, label: value }))} />}
+          {screen === "subscriptions" && <>
+            <CardLookupMultiFilter label="Dịch vụ" value={extraFilters.service}
+              allLabel="Tất cả dịch vụ" onChange={(service) => setExtraFilters({ ...extraFilters, service })}
+              options={directory.services
+                .filter((row) => row.category === "Thuê bao" && serviceMatchesScope(row, estate, park))
+                .sort((a, b) => a.name.localeCompare(b.name, "vi"))
+                .map((row) => ({ value: row.id, label: `${row.name}${!row.active ? " (Đã ngừng)" : ""}` }))} />
+            <CardLookupMultiFilter label="Chế độ biển số" value={extraFilters.plateMode}
+              allLabel="Tất cả chế độ biển số" onChange={(plateMode) => setExtraFilters({ ...extraFilters, plateMode })}
+              options={plateModes.map((value) => ({ value, label: value }))} />
+            <CardLookupMultiFilter label="Tình trạng cấp thẻ" value={issuance}
+              allLabel="Tất cả tình trạng cấp thẻ" onChange={setIssuance} options={issuanceStates.map((value) => ({ value, label: value }))} />
+          </>}
           {screen === "customers" && <>
             <CardLookupMultiFilter label="Nhóm thuê bao" value={extraFilters.group} options={customerGroups.map(value=>({value,label:value}))}
               allLabel="Tất cả nhóm thuê bao" onChange={group=>setExtraFilters({...extraFilters,group})}/>
@@ -861,6 +1371,36 @@ export default function SubscriptionManagement({
       </Form>
       <div className="panel sm-list">
         <ManagementListTable key={screen} screen={screen} state={state} directory={directory} ids={ids}
+          showIndexColumn={screen === "vehicles" || screen === "subscriptions"}
+          startIndex={start}
+          sortableColumns={
+            screen === "vehicles"
+              ? VEHICLE_SORTABLE_COLUMNS
+              : screen === "subscriptions"
+                ? SUBSCRIPTION_SORTABLE_COLUMNS
+                : undefined
+          }
+          sortKey={
+            screen === "vehicles"
+              ? vehicleSort?.key
+              : screen === "subscriptions"
+                ? subscriptionSort?.key
+                : undefined
+          }
+          sortDir={
+            screen === "vehicles"
+              ? vehicleSort?.dir
+              : screen === "subscriptions"
+                ? subscriptionSort?.dir
+                : undefined
+          }
+          onSort={
+            screen === "vehicles"
+              ? toggleVehicleSort
+              : screen === "subscriptions"
+                ? toggleSubscriptionSort
+                : undefined
+          }
           heading={<>
 <strong>
             {fmt(count)}{" "}
@@ -875,18 +1415,32 @@ export default function SubscriptionManagement({
           <span>
             {screen === "subscriptions"
               ? "Mỗi thuê bao một dòng, có thể áp dụng nhiều bãi."
-              : "Chọn mã để xem thông tin và các liên kết."}
+              : screen === "vehicles"
+                ? "Chọn biển số để xem thông tin và các liên kết."
+                : "Chọn mã để xem thông tin và các liên kết."}
           </span>
           </>}
-          onDetail={setDetail} onEdit={editRecord} onIssue={issue} onCard={onCard}
+          onDetail={setDetail} onEdit={editRecord} onIssue={issue} onState={openStateModal} onDelete={openDeleteModal} onCard={onCard}
           onRelated={(kind,id)=>onNavigate("subscriptions",`${kind}:${id}`)}
           onCopyService={id=>{const row=services.get(id);if(row)open({kind:"service",value:{...row,id:"",name:`${row.name} (bản sao)`}})}}/>
         <div className="sm-pagination">
           <span>
             {count
-              ? `${start + 1}–${Math.min(start + 20, count)} trên ${fmt(count)}`
+              ? `${start + 1}–${Math.min(start + pageSize, count)} trên ${fmt(count)}`
               : "0 kết quả"}
           </span>
+          <Select
+            aria-label="Số dòng mỗi trang"
+            value={String(pageSize)}
+            onChange={(event) => {
+              setPageSize(Number(event.target.value))
+              setPage(1)
+            }}
+            options={[10, 20, 50, 100].map((size) => ({
+              value: String(size),
+              label: `${size} / trang`,
+            }))}
+          />
           <Button
             disabled={currentPage <= 1}
             onClick={() => setPage(currentPage - 1)}
@@ -919,6 +1473,15 @@ export default function SubscriptionManagement({
           onClose={() => setDetail(null)}
           footer={
             <>
+              {screen === "vehicles" && selectedVehicle && (
+                <Button
+                  className="sm-action-danger sm-footer-left"
+                  onClick={() => openDeleteModal(selectedVehicle.id)}
+                >
+                  <Trash2 size={14} />
+                  Xóa xe
+                </Button>
+              )}
               <Button onClick={() => setDetail(null)}>Đóng</Button>
               <Button
                 variant="primary"
@@ -947,186 +1510,272 @@ export default function SubscriptionManagement({
                   {selectedProfile.status}
                 </Badge>
               </div>
-              <div className="sm-detail-grid">
-                <div>
-                  <span>Chủ thuê bao</span>
-                  <Button
-                    variant="link"
-                    onClick={() =>
-                      onNavigate("customers", selectedProfile.customerId)
-                    }
-                  >
-                    {customers.get(selectedProfile.customerId)?.name}
-                  </Button>
-                </div>
-                <div>
-                  <span>Nhóm thuê bao</span>
-                  <strong>
-                    {selectedSub.type === "VIP" ? "—" : selectedSub.group}
-                  </strong>
-                </div>
-                <div>
-                  <span>Hiệu lực</span>
-                  <strong>
-                    {date(selectedSub.effectiveFrom)} –{" "}
-                    {selectedSub.expiry
-                      ? date(selectedSub.expiry)
-                      : "Không giới hạn"}
-                  </strong>
-                </div>
-                <div>
-                  <span>Thành viên</span>
-                  {selectedProfile.members.length ? (
-                    selectedProfile.members.map((id) => (
+              <div className="detail-tabs" role="tablist" aria-label="Chi tiết thuê bao">
+                <Button
+                  variant="ghost"
+                  role="tab"
+                  aria-selected={detailTab === "info"}
+                  className={detailTab === "info" ? "selected" : ""}
+                  onClick={() => setDetailTab("info")}
+                >
+                  Thông tin thuê bao
+                </Button>
+                <Button
+                  variant="ghost"
+                  role="tab"
+                  aria-selected={detailTab === "history"}
+                  className={detailTab === "history" ? "selected" : ""}
+                  onClick={() => setDetailTab("history")}
+                >
+                  <History size={13} />
+                  Lịch sử thay đổi
+                  <span className="tab-counter">({selectedHistory.length})</span>
+                </Button>
+              </div>
+              {detailTab === "info" ? (
+                <>
+                  <div className="sm-detail-grid">
+                    <div>
+                      <span>Chủ thuê bao</span>
                       <Button
-                        key={id}
                         variant="link"
-                        onClick={() => onNavigate("customers", id)}
+                        onClick={() =>
+                          onNavigate("customers", selectedProfile.customerId)
+                        }
                       >
-                        {customers.get(id)?.name}
+                        {customers.get(selectedProfile.customerId)?.name}
                       </Button>
-                    ))
-                  ) : (
-                    <strong>Chưa có thành viên</strong>
-                  )}
-                </div>
-                <div>
-                  <span>Phương tiện</span>
-                  {selectedProfile.vehicleIds.map((id) => (
-                    <Button
-                      key={id}
-                      variant="link"
-                      onClick={() => onNavigate("vehicles", id)}
-                    >
-                      {vehicleMap.get(id)?.plate}
-                    </Button>
-                  ))}
-                  {!selectedProfile.vehicleIds.length && (
-                    <strong>
-                      {selectedProfile.anyPlate
-                        ? "VIP không giới hạn biển số"
-                        : "Xe không có biển số"}
-                    </strong>
-                  )}
-                </div>
-                <div>
-                  <span>Căn hộ / Hợp đồng</span>
-                  <strong>
-                    {customers.get(selectedProfile.customerId)?.apartment ||
-                      selectedSub.contract ||
-                      "—"}
-                  </strong>
-                  {selectedSub.contract && (
-                    <small>Hợp đồng đến {date(selectedSub.contractEnd)}</small>
-                  )}
-                </div>
-              </div>
-              <h3 className="sm-subheading">Bãi xe và dịch vụ áp dụng</h3>
-              <div className="sm-lot-details">
-                {selectedProfile.lots.map((lot) => (
-                  <div key={lot.parkId}>
-                    <span>
-                      {
-                        managementParks.find((park) => park.id === lot.parkId)
-                          ?.label
-                      }
-                    </span>
-                    <Button
-                      variant="link"
-                      onClick={() => onNavigate("services", lot.serviceId)}
-                    >
-                      {services.get(lot.serviceId)?.name}
-                    </Button>
-                    <Badge tone={lot.active ? "green" : "neutral"}>
-                      {lot.active ? "Đang áp dụng" : "Tạm ngừng"}
-                    </Badge>
+                    </div>
+                    <div>
+                      <span>Nhóm thuê bao</span>
+                      <strong>
+                        {selectedSub.type === "VIP" ? "—" : selectedSub.group}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Hiệu lực</span>
+                      <strong>
+                        {date(selectedSub.effectiveFrom)} –{" "}
+                        {selectedSub.expiry
+                          ? date(selectedSub.expiry)
+                          : "Không giới hạn"}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Thành viên</span>
+                      {selectedProfile.members.length ? (
+                        selectedProfile.members.map((id) => (
+                          <Button
+                            key={id}
+                            variant="link"
+                            onClick={() => onNavigate("customers", id)}
+                          >
+                            {customers.get(id)?.name}
+                          </Button>
+                        ))
+                      ) : (
+                        <strong>Chưa có thành viên</strong>
+                      )}
+                    </div>
+                    <div>
+                      <span>Phương tiện</span>
+                      {selectedProfile.vehicleIds.map((id) => (
+                        <Button
+                          key={id}
+                          variant="link"
+                          onClick={() => onNavigate("vehicles", id)}
+                        >
+                          {vehicleMap.get(id)?.plate}
+                        </Button>
+                      ))}
+                      {!selectedProfile.vehicleIds.length && (
+                        <strong>
+                          {selectedProfile.anyPlate
+                            ? "VIP không giới hạn biển số"
+                            : "Xe không có biển số"}
+                        </strong>
+                      )}
+                    </div>
+                    <div>
+                      <span>Căn hộ / Hợp đồng</span>
+                      <strong>
+                        {customers.get(selectedProfile.customerId)?.apartment ||
+                          selectedSub.contract ||
+                          "—"}
+                      </strong>
+                      {selectedSub.contract && (
+                        <small>Hợp đồng đến {date(selectedSub.contractEnd)}</small>
+                      )}
+                    </div>
+                    <div>
+                      <span>Nguồn</span>
+                      <strong>{selectedProfile.source || "Hệ thống"}</strong>
+                    </div>
+                    <div>
+                      <span>Mô tả xe</span>
+                      <strong>{selectedProfile.vehicleDescription || "—"}</strong>
+                    </div>
+                    <div>
+                      <span>Mô tả</span>
+                      <strong>{selectedProfile.note || "—"}</strong>
+                    </div>
                   </div>
-                ))}
-              </div>
-              <h3 className="sm-subheading">Thẻ cấp cho thuê bao</h3>
-              {profileUsesUhf(directory, selectedProfile) && profileRfidVehicle(directory, selectedProfile) && (
-                <div className="sm-card-panel">
-                  <CreditCard size={23} />
-                  <div>
-                    <strong>Thẻ UHF {profileRfidVehicle(directory, selectedProfile)!.rfid}</strong>
-                    <p>
-                      Mã thẻ RFID của xe {profileRfidVehicle(directory, selectedProfile)!.plate}, dán trên xe,
-                      không quản lý trong kho. Đổi mã thẻ RFID tại Danh sách xe.
+                  <h3 className="sm-subheading">Bãi xe và dịch vụ áp dụng</h3>
+                  <div className="sm-lot-details">
+                    {selectedProfile.lots.map((lot) => (
+                      <div key={lot.parkId}>
+                        <span>
+                          {
+                            managementParks.find((park) => park.id === lot.parkId)
+                              ?.label
+                          }
+                        </span>
+                        <Button
+                          variant="link"
+                          onClick={() => onNavigate("services", lot.serviceId)}
+                        >
+                          {services.get(lot.serviceId)?.name}
+                        </Button>
+                        <Badge tone={lot.active ? "green" : "neutral"}>
+                          {lot.active ? "Đang áp dụng" : "Tạm ngừng"}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                  <h3 className="sm-subheading">Thẻ cấp cho thuê bao</h3>
+                  {profileUsesUhf(directory, selectedProfile) && profileRfidVehicle(directory, selectedProfile) && (
+                    <div className="sm-card-panel">
+                      <CreditCard size={23} />
+                      <div>
+                        <strong>Thẻ UHF {profileRfidVehicle(directory, selectedProfile)!.rfid}</strong>
+                        <p>
+                          Mã thẻ RFID của xe {profileRfidVehicle(directory, selectedProfile)!.plate}, dán trên xe,
+                          không quản lý trong kho. Đổi mã thẻ RFID tại Danh sách xe.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {subscriptionPlateControlConflict(state, selectedSub.id) && (
+                    <p className="sm-warning">
+                      Gói hiện tại đang bắt buộc biển số.{" "}
+                      {plateFreeControlMessage(selectedProfile)} Chỉnh sửa thuê bao
+                      để chuyển sang gói phù hợp trước khi cấp thẻ.
                     </p>
+                  )}
+                  {subscriptionIdentificationMissing(state, selectedSub.id) && (
+                    <p className="sm-note">
+                      {selectedProfile.noPlate
+                        ? "Thuê bao xe không có biển số"
+                        : "VIP không giới hạn biển số"}{" "}
+                      chưa có thẻ lưu hành hoặc ảnh khuôn mặt nên chưa thể nhận diện
+                      tại cổng. Cấp thẻ hoặc bổ sung ảnh khuôn mặt cho chủ thuê
+                      bao để hoàn tất đăng ký.
+                    </p>
+                  )}
+                  <div className="sm-card-panel">
+                    <CreditCard size={22} />
+                    <div>
+                      <strong>{selectedCard?.id || "Chưa có thẻ lưu hành"}</strong>
+                      <p>
+                        {selectedCard
+                          ? `${lookupCardStatus(selectedCard, today)} · Kho ${selectedCard.park}`
+                          : selectedSub.cardId
+                            ? `Thẻ gần nhất: ${selectedSub.cardId}. Có thể cấp lại sau khi thẻ cũ đã được xử lý.`
+                            : "Chỉnh sửa thuê bao để chọn và cấp thẻ ngay trong hồ sơ."}
+                      </p>
+                    </div>
+                    {selectedCard && (
+                      <Button onClick={() => onCard(selectedCard, selectedSub.id)}>
+                        Quản lý thẻ
+                        <ArrowRight size={14} />
+                      </Button>
+                    )}
+                    {profileUsesCard(directory, selectedProfile) ? (
+                      <Button
+                        onClick={() => issue(selectedSub.id)}
+                        disabled={selectedProfile.status !== "Đang hoạt động"}
+                      >
+                        {selectedSub.cardId ? "Cấp lại thẻ" : "Cấp thẻ"}
+                      </Button>
+                    ) : (
+                      <span className="sr-hint">Dịch vụ không sử dụng thẻ</span>
+                    )}
                   </div>
+                  <AuditInformation record={selectedProfile} />
+                  <div className="sm-state-controls">
+                    <p>
+                      Ngừng/hủy thuê bao không ghi nhận thẻ về kho. Thẻ cần được thu
+                      hồi và kiểm tra vật lý riêng trước khi xóa thuê bao.
+                    </p>
+                    <div className="sm-state-actions">
+                      {selectedProfile.status !== "Đã hủy" && (
+                        <Button onClick={() => openStateModal(selectedSub.id)}>
+                          Thay đổi trạng thái thuê bao
+                        </Button>
+                      )}
+                      <Button
+                        className="sm-action-danger"
+                        onClick={() => openDeleteModal(selectedSub.id)}
+                      >
+                        <Trash2 size={14} />
+                        Xóa thuê bao
+                      </Button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <div className="timeline sm-history-timeline">
+                  {selectedHistory.map((entry) => (
+                    <div key={entry.id} className="timeline-event">
+                      <span className="timeline-point">
+                        <History size={10} />
+                      </span>
+                      <div>
+                        <div className="timeline-title">
+                          <Badge tone={historyActionTone(entry.action)}>
+                            {entry.action}
+                          </Badge>
+                          <span>
+                            {new Date(entry.at).toLocaleString("vi-VN", {
+                              timeZone: "Asia/Ho_Chi_Minh",
+                            })}
+                          </span>
+                        </div>
+                        <span className="timeline-user">
+                          Người thực hiện: {entry.actor}
+                        </span>
+                        {entry.reason && (
+                          <p className="muted">Lý do: {entry.reason}</p>
+                        )}
+                        {!!entry.changes.length && (
+                          <div className="sm-history-diffs">
+                            {entry.changes.map((diff, index) => (
+                              <div key={`${entry.id}-${index}`} className="sm-history-diff-row">
+                                <span>{diff.field}</span>
+                                <div>
+                                  {diff.before !== "—" && (
+                                    <>
+                                      <del>{diff.before}</del>
+                                      <ArrowRight size={11} />
+                                    </>
+                                  )}
+                                  <strong>{diff.after}</strong>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {!selectedHistory.length && (
+                    <div className="sm-empty">
+                      <History size={22} />
+                      <strong>Chưa có lịch sử thay đổi</strong>
+                    </div>
+                  )}
                 </div>
               )}
-              {subscriptionPlateControlConflict(state, selectedSub.id) && (
-                <p className="sm-warning">
-                  Gói hiện tại đang bắt buộc biển số.{" "}
-                  {plateFreeControlMessage(selectedProfile)} Chỉnh sửa thuê bao
-                  để chuyển sang gói phù hợp trước khi cấp thẻ.
-                </p>
-              )}
-              {subscriptionIdentificationMissing(state, selectedSub.id) && (
-                <p className="sm-note">
-                  {selectedProfile.noPlate
-                    ? "Thuê bao xe không có biển số"
-                    : "VIP không giới hạn biển số"}{" "}
-                  chưa có thẻ lưu hành hoặc ảnh khuôn mặt nên chưa thể nhận diện
-                  tại cổng. Cấp thẻ hoặc bổ sung ảnh khuôn mặt cho chủ thuê
-                  bao để hoàn tất đăng ký.
-                </p>
-              )}
-              <div className="sm-card-panel">
-                <CreditCard size={22} />
-                <div>
-                  <strong>{selectedCard?.id || "Chưa có thẻ lưu hành"}</strong>
-                  <p>
-                    {selectedCard
-                      ? `${lookupCardStatus(selectedCard, today)} · Kho ${selectedCard.park}`
-                      : selectedSub.cardId
-                        ? `Thẻ gần nhất: ${selectedSub.cardId}. Có thể cấp lại sau khi thẻ cũ đã được xử lý.`
-                        : "Chỉnh sửa thuê bao để chọn và cấp thẻ ngay trong hồ sơ."}
-                  </p>
-                </div>
-                {selectedCard && (
-                  <Button onClick={() => onCard(selectedCard, selectedSub.id)}>
-                    Quản lý thẻ
-                    <ArrowRight size={14} />
-                  </Button>
-                )}
-                {profileUsesCard(directory, selectedProfile) ? (
-                  <Button
-                    onClick={() => issue(selectedSub.id)}
-                    disabled={selectedProfile.status !== "Đang hoạt động"}
-                  >
-                    {selectedSub.cardId ? "Cấp lại thẻ" : "Cấp thẻ"}
-                  </Button>
-                ) : (
-                  <span className="sr-hint">Dịch vụ không sử dụng thẻ</span>
-                )}
-              </div>
-              <div className="sm-state-controls">
-                <p>
-                  Ngừng/hủy thuê bao không ghi nhận thẻ về kho. Thẻ cần được thu
-                  hồi và kiểm tra vật lý riêng.
-                </p>
-                {selectedProfile.status !== "Đã hủy" && (
-                  <Button
-                    onClick={() =>
-                      open({
-                        kind: "status",
-                        value: {
-                          id: selectedSub.id,
-                          status:
-                            selectedProfile.status === "Đang hoạt động"
-                              ? "Tạm ngừng"
-                              : "Đang hoạt động",
-                          reason: "",
-                        },
-                      })
-                    }
-                  >
-                    Thay đổi trạng thái thuê bao
-                  </Button>
-                )}
-              </div>
             </>
           )}
           {screen === "customers" && selectedCustomer && (
@@ -1180,9 +1829,6 @@ export default function SubscriptionManagement({
           {screen === "vehicles" && selectedVehicle && (
             <>
               <Heading>{selectedVehicle.plate}</Heading>
-              <Badge tone={selectedVehicle.active ? "green" : "neutral"}>
-                {selectedVehicle.active ? "Đang hoạt động" : "Ngừng hoạt động"}
-              </Badge>
               <div className="sm-detail-grid">
                 {[
                   ["Mã xe", selectedVehicle.id],
@@ -1282,11 +1928,24 @@ export default function SubscriptionManagement({
                 disabled={
                   customerFaceBusy ||
                   (editor.kind === "issue" &&
-                    (!!oldCard || !editor.value.cardId))
+                    (!!oldCard || !editor.value.cardId)) ||
+                  (editor.kind === "delete" && !!deleteCard) ||
+                  (editor.kind === "status" &&
+                    statusProfile?.status === editor.value.status)
                 }
               >
-                <Check size={14} />
-                {editor.kind === "issue" ? "Xác nhận cấp thẻ" : "Lưu thông tin"}
+                {editor.kind === "delete" ? (
+                  <Trash2 size={14} />
+                ) : (
+                  <Check size={14} />
+                )}
+                {editor.kind === "issue"
+                  ? "Xác nhận cấp thẻ"
+                  : editor.kind === "delete"
+                    ? "Xác nhận xóa"
+                    : editor.kind === "status" && editor.value.status === "Đã hủy"
+                      ? "Xác nhận hủy thuê bao"
+                      : "Lưu thông tin"}
               </Button>
             </>
           }
@@ -1497,9 +2156,21 @@ export default function SubscriptionManagement({
                   />
                 </Field>
                 <Field label="Loại phương tiện" required>
-                  <Select aria-label="Loại phương tiện xe" value={editor.value.energy && editor.value.energy !== "Chưa xác định" ? `${editor.value.vehicle}|${editor.value.energy}` : ""}
-                    onChange={e=>{const [vehicle,energy]=e.target.value.split("|");change({vehicle:vehicle||"Ô tô",energy:energy||""})}}
-                    options={[{value:"",label:"Chọn loại phương tiện"},...vehicleChoiceOptions()]}/>
+                  <Select
+                    aria-label="Loại phương tiện xe"
+                    value={vehicleTypeSelectValue(
+                      editor.value.vehicle,
+                      editor.value.energy,
+                    )}
+                    onChange={(e) => {
+                      const [vehicle, energy] = e.target.value.split("|")
+                      change({ vehicle: vehicle || "", energy: energy || "" })
+                    }}
+                    options={[
+                      { value: "", label: "Chọn loại phương tiện" },
+                      ...vehicleListTypeOptions(),
+                    ]}
+                  />
                 </Field>
                 <Field label="Mã thẻ RFID" hint="Mã EPC của tem UHF dán trên xe. Không bắt buộc; cần khi xe dùng dịch vụ có đầu đọc UHF. Mã là duy nhất và không nhập kho.">
                   <Input
@@ -1545,19 +2216,6 @@ export default function SubscriptionManagement({
                   />
                   Áp dụng voucher (theo dữ liệu voucher)
                 </label>
-                <Field label="Trạng thái xe">
-                  <Select
-                    aria-label="Trạng thái xe"
-                    value={String(editor.value.active)}
-                    onChange={(event) =>
-                      change({ active: event.target.value === "true" })
-                    }
-                    options={[
-                      { value: "true", label: "Đang hoạt động" },
-                      { value: "false", label: "Ngừng hoạt động" },
-                    ]}
-                  />
-                </Field>
                 <Field label="Ghi chú">
                   <Textarea
                     aria-label="Ghi chú xe"
@@ -1775,19 +2433,34 @@ export default function SubscriptionManagement({
                 )}
               </>
             )}
-            {editor.kind === "status" && (
+            {editor.kind === "status" && statusSub && statusProfile && (
               <>
-                <Field label="Trạng thái thuê bao">
+                <div className="sm-card-panel">
+                  <FileText size={22} />
+                  <div>
+                    <Heading>{statusSub.id}</Heading>
+                    <span>
+                      {statusSub.owner} · {statusSub.type} · {statusSub.plate}
+                    </span>
+                  </div>
+                  <Badge tone={tone(statusProfile.status)}>
+                    Hiện tại: {statusProfile.status}
+                  </Badge>
+                </div>
+                <Field label="Trạng thái thuê bao mới" required>
                   <Select
                     aria-label="Trạng thái thuê bao mới"
                     value={editor.value.status}
                     onChange={(event) => change({ status: event.target.value })}
-                    options={[...subscriptionStates]}
+                    options={subscriptionStates
+                      .filter((value) => value !== statusProfile.status)
+                      .map((value) => ({ value, label: value }))}
                   />
                 </Field>
-                <p className="sm-note">
-                  Hủy là trạng thái cuối. Thao tác này không thu hồi thẻ về kho
-                  thẻ đang lưu hành vẫn cần xử lý tại Quản lý thẻ.
+                <p className={editor.value.status === "Đã hủy" ? "sm-warning" : "sm-note"}>
+                  {editor.value.status === "Đã hủy"
+                    ? "Hủy là trạng thái cuối, không thể kích hoạt lại hoặc chỉnh sửa sau này. Thao tác này không tự thu hồi thẻ về kho — thẻ đang lưu hành vẫn cần xử lý riêng tại Quản lý thẻ."
+                    : "Thay đổi trạng thái thuê bao sẽ áp dụng ngay và được lưu vào Lịch sử thay đổi. Thẻ vật lý đang gắn (nếu có) không tự động về kho."}
                 </p>
                 <Field label="Lý do thay đổi" required>
                   <Textarea
@@ -1799,9 +2472,61 @@ export default function SubscriptionManagement({
                 </Field>
               </>
             )}
+            {editor.kind === "delete" && deleteSub && deleteProfile && (
+              <>
+                <div className="sm-card-panel">
+                  <Trash2 size={22} />
+                  <div>
+                    <Heading>{deleteSub.id}</Heading>
+                    <span>
+                      {deleteSub.owner} · {deleteSub.type} · {deleteSub.plate}
+                    </span>
+                  </div>
+                  <Badge tone={tone(deleteProfile.status)}>
+                    {deleteProfile.status}
+                  </Badge>
+                </div>
+                {deleteCard ? (
+                  <div className="sm-warning">
+                    <strong>
+                      Không thể xóa: thuê bao đang có thẻ lưu hành {deleteCard.id} (
+                      {lookupCardStatus(deleteCard, today)}).
+                    </strong>
+                    <p>
+                      Vui lòng thu hồi kiểm tra vật lý hoặc lập biên bản mất / hỏng
+                      cho thẻ trước khi xóa thuê bao.
+                    </p>
+                    <Button onClick={() => onCard(deleteCard, deleteSub.id)}>
+                      Mở quản lý thẻ
+                      <ArrowRight size={14} />
+                    </Button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="sm-warning">
+                      <strong>Xóa thuê bao {deleteSub.id}?</strong>
+                      <p>
+                        Thuê bao sẽ bị xóa khỏi danh sách và không thể hoàn tác. Các phương tiện
+                        đã gắn sẽ được giải phóng để đăng ký thuê bao mới.
+                      </p>
+                    </div>
+                    <Field label="Lý do xóa (tùy chọn)">
+                      <Textarea
+                        aria-label="Lý do xóa thuê bao"
+                        maxLength={500}
+                        placeholder="Ví dụ: Tạo nhầm thông tin thuê bao…"
+                        value={editor.value.reason}
+                        onChange={(event) => change({ reason: event.target.value })}
+                      />
+                    </Field>
+                  </>
+                )}
+              </>
+            )}
             {(editor.kind === "customer" ||
               editor.kind === "vehicle" ||
-              editor.kind === "service") &&
+              editor.kind === "service" ||
+              editor.kind === "subscriber") &&
               editor.value.id && <AuditInformation record={editor.value} />}
             {error && (
               <p className="sm-error" role="alert" ref={errorRef} tabIndex={-1}>
@@ -1815,6 +2540,298 @@ export default function SubscriptionManagement({
               aria-hidden="true"
             />
           </Form>
+        </Overlay>
+      )}
+      {importModal && (
+        <Overlay
+          wide
+          title="Tải lên danh sách thuê bao"
+          subtitle="Nhập hàng loạt thuê bao mới hoặc cập nhật thuê bao theo mã từ tệp Excel / CSV."
+          onClose={() => setImportModal(null)}
+          dismissOnBackdrop={false}
+          footer={
+            <>
+              <Button onClick={() => setImportModal(null)}>Đóng</Button>
+              <Button
+                variant="primary"
+                disabled={importModal.busy || !importValidCount}
+                onClick={confirmSubscriptionImport}
+              >
+                <Check size={14} />
+                Nhập {fmt(importValidCount)} thuê bao hợp lệ
+              </Button>
+            </>
+          }
+        >
+          <div className="sm-form">
+            <Field
+              label="Công ty PnL"
+              required
+              hint="Khách hàng, phương tiện, bãi xe và thẻ trong tệp phải thuộc công ty PnL đã chọn."
+            >
+              <Select
+                aria-label="Công ty PnL nhập thuê bao"
+                value={importModal.estate}
+                onChange={(event) =>
+                  setImportModal((prev) =>
+                    prev ? { ...prev, estate: event.target.value } : prev,
+                  )
+                }
+                options={estateOptions}
+              />
+            </Field>
+            <div
+              className="op-dropzone"
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault()
+                void readSubscriptionImportFile(event.dataTransfer.files[0])
+              }}
+            >
+              <span className="op-upload-icon">
+                <Upload size={24} />
+              </span>
+              <Heading level={3}>
+                {importModal.busy
+                  ? "Đang đọc và kiểm tra tệp…"
+                  : importModal.fileName || "Kéo thả tệp Excel / CSV vào đây"}
+              </Heading>
+              <span className="muted">
+                {importModal.fileName
+                  ? `${fmt(checkedImportRows.length)} dòng · ${fmt(importValidCount)} hợp lệ · ${fmt(importErrorCount)} lỗi`
+                  : "Định dạng .xlsx, .xls, .csv · Tối đa 10 MB (tối đa 5.000 dòng)"}
+              </span>
+              <Button
+                disabled={importModal.busy}
+                onClick={() => importFileRef.current?.click()}
+              >
+                <Upload size={14} />
+                {importModal.fileName ? "Chọn tệp khác" : "Chọn tệp"}
+              </Button>
+              <Input
+                ref={importFileRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                aria-label="Tệp danh sách thuê bao"
+                className="op-file-input"
+                onChange={(event) =>
+                  void readSubscriptionImportFile(event.target.files?.[0])
+                }
+              />
+            </div>
+            {importModal.fileError && (
+              <p className="sm-error" role="alert">
+                {importModal.fileError}
+              </p>
+            )}
+            <div className="op-upload-links">
+              <Button
+                variant="link"
+                onClick={() =>
+                  void writeExcel(
+                    "MauNhapThueBao",
+                    buildSubscriptionImportTemplateRows(state, importModal.estate),
+                  )
+                }
+              >
+                <Download size={13} />
+                Tải tệp mẫu (.xlsx)
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() =>
+                  setImportModal((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          fileName: "Danh_sach_thue_bao_minh_hoa.xlsx",
+                          fileError: "",
+                          tab: "all",
+                          rows: buildSubscriptionImportDemoRows(state, prev.estate),
+                        }
+                      : prev,
+                  )
+                }
+              >
+                Dùng dữ liệu minh họa
+              </Button>
+            </div>
+            {!!checkedImportRows.length && (
+              <div className="sm-import-preview">
+                <div className="sm-import-toolbar">
+                  <div className="op-review-tabs">
+                    {(
+                      [
+                        ["all", `Tất cả (${checkedImportRows.length})`],
+                        ["valid", `Hợp lệ (${importValidCount})`],
+                        ["error", `Lỗi (${importErrorCount})`],
+                      ] as const
+                    ).map(([tabKey, label]) => (
+                      <Button
+                        key={tabKey}
+                        variant="ghost"
+                        className={importModal.tab === tabKey ? "selected" : ""}
+                        onClick={() =>
+                          setImportModal((prev) =>
+                            prev ? { ...prev, tab: tabKey } : prev,
+                          )
+                        }
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
+                  {importErrorCount > 0 && (
+                    <Button
+                      variant="ghost"
+                      onClick={() =>
+                        void writeExcel(
+                          "LoiNhapThueBao",
+                          checkedImportRows
+                            .filter((row) => !!row.error)
+                            .map((row) => ({
+                              "Dòng": String(row.rowNumber),
+                              "Mã thuê bao": row.code,
+                              "Chủ thuê bao": row.owner,
+                              "Thành viên": row.members,
+                              "Bãi xe": row.parks,
+                              "Dịch vụ": row.services,
+                              "Biển số": row.plates,
+                              "Mã thẻ": row.cardId,
+                              "Hiệu lực từ": row.from,
+                              "Hiệu lực đến": row.to,
+                              "Lý do lỗi": row.error,
+                            })),
+                        )
+                      }
+                    >
+                      <Download size={13} />
+                      Tải danh sách lỗi
+                    </Button>
+                  )}
+                </div>
+                <div className="table-scroll">
+                  <table className="data-table sm-import-table">
+                    <thead>
+                      <tr>
+                        <th>Dòng</th>
+                        <th>Thao tác</th>
+                        <th>Chủ thuê bao</th>
+                        <th>Thành viên</th>
+                        <th>Bãi xe &amp; Dịch vụ</th>
+                        <th>Biển số</th>
+                        <th>Thẻ</th>
+                        <th>Kết quả kiểm tra</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleImportRows.slice(0, 100).map((row) => (
+                        <tr key={row.rowNumber}>
+                          <td>{row.rowNumber}</td>
+                          <td>
+                            <Badge tone={row.mode === "Cập nhật" ? "blue" : "neutral"}>
+                              {row.mode}
+                            </Badge>
+                          </td>
+                          <td>{row.ownerLabel}</td>
+                          <td>{row.membersLabel}</td>
+                          <td className="sm-cell-wrap">{row.lotsLabel}</td>
+                          <td>{row.platesLabel}</td>
+                          <td>{row.cardLabel}</td>
+                          <td className="sm-cell-wrap">
+                            {row.error ? (
+                              <span className="sm-import-error">{row.error}</span>
+                            ) : (
+                              <Badge tone="green">Hợp lệ</Badge>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        </Overlay>
+      )}
+      {vehicleImportOpen && (
+        <VehicleImportModal
+          state={state}
+          initialEstate={
+            appliedFilters.estate.length === 1 ? appliedFilters.estate[0] : ""
+          }
+          onClose={() => setVehicleImportOpen(false)}
+          onApplied={(next, summary) => {
+            onChange(next)
+            setVehicleImportOpen(false)
+            notify(summary)
+          }}
+        />
+      )}
+      {deleteVehicleTarget && (
+        <Overlay
+          title="Xóa xe?"
+          onClose={() => {
+            setDeleteVehicleTarget(null)
+            setDeleteVehicleError("")
+          }}
+          footer={
+            <>
+              <Button
+                onClick={() => {
+                  setDeleteVehicleTarget(null)
+                  setDeleteVehicleError("")
+                }}
+              >
+                Hủy
+              </Button>
+              <Button
+                variant="primary"
+                disabled={linkedCount("vehicle", deleteVehicleTarget.id) > 0}
+                onClick={confirmDeleteVehicle}
+              >
+                <Trash2 size={14} />
+                Xác nhận xóa
+              </Button>
+            </>
+          }
+        >
+          <p>
+            Xe <strong>“{deleteVehicleTarget.plate}”</strong> (
+            {deleteVehicleTarget.id}) sẽ bị xóa khỏi danh sách và không thể hoàn
+            tác.
+          </p>
+          {linkedCount("vehicle", deleteVehicleTarget.id) > 0 && (
+            <div className="sm-warning">
+              <strong>
+                Không thể xóa xe đang gắn với{" "}
+                {linkedCount("vehicle", deleteVehicleTarget.id)} thuê bao.
+              </strong>
+              <p>
+                Theo quy tắc hệ thống, xe đã phát sinh thuê bao (kể cả thuê bao
+                đã hủy) không thể xóa khỏi danh sách.
+              </p>
+              <Button
+                onClick={() => {
+                  const targetId = deleteVehicleTarget.id
+                  setDeleteVehicleTarget(null)
+                  setDeleteVehicleError("")
+                  setDetail(null)
+                  onNavigate("subscriptions", `vehicle:${targetId}`)
+                }}
+              >
+                Xem {linkedCount("vehicle", deleteVehicleTarget.id)} thuê bao
+                liên quan
+                <ArrowRight size={14} />
+              </Button>
+            </div>
+          )}
+          {deleteVehicleError && (
+            <p className="sm-error" role="alert">
+              {deleteVehicleError}
+            </p>
+          )}
         </Overlay>
       )}
       {discard && (

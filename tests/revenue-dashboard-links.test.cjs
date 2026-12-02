@@ -64,6 +64,8 @@ function select(patch) {
   const scope = { ...filter, ...Object.fromEntries(["estate", "site", "vehicle", "start", "end"].filter((key) => key in patch).map((key) => [key, patch[key] || ""])) }
   return lookup.selectRevenueLookup(ledger, state, scope, parking.demoAccess, filter.end, paramsFor(patch))
 }
+const expectedScreen = (patch) =>
+  patch.debtMeasure ? "revenue-debt" : patch.closeTab === "non-trip" || patch.entryPanel ? "revenue-close" : "parking-trips"
 test("all six KPI handlers open the appropriate revenue or voucher-debt view and reconcile to the displayed amount", () => {
   popup = null
   const { calls } = render()
@@ -76,7 +78,8 @@ test("all six KPI handlers open the appropriate revenue or voucher-debt view and
   for (const [index, button] of kpis.entries()) {
     button.onClick()
     const { patch, screen, preserve } = calls.at(-1)
-    assert.equal(screen, patch.debtMeasure ? "revenue-debt" : "revenue-lookup")
+    assert.equal(screen, expectedScreen(patch))
+    if (screen === "parking-trips") assert.equal(patch.revView, "1")
     assert.equal(preserve, false)
     assert.equal(patch.origin, window.location.search)
     assert.equal(patch.drill, null)
@@ -88,7 +91,7 @@ test("all six KPI handlers open the appropriate revenue or voucher-debt view and
     assert.equal(actual, expected[index], button.children[0].props.children)
   }
 })
-test("each daily payment segment preserves its day and method and includes all vehicle types", () => {
+test("each payment mix method preserves its method across the period and includes all vehicle types", () => {
   popup = null
   const sample = model.scopeRows(ledger, filter, parking.demoAccess)[0]
   const payment = { id: "VINCLUB", at: sample.at, method: "VinClub", amount: 123000, status: "Thành công" }
@@ -97,37 +100,43 @@ test("each daily payment segment preserves its day and method and includes all v
   const fixture = [...ledger, extra]
   const { calls } = render({ ledger: fixture })
   const all = model.scopeRows(fixture, filter, parking.demoAccess, false)
+  const periodTotals = model.totals(all)
   for (const method of [...model.methods, "Voucher"]) {
-    const segment = buttons.find((button) => button["aria-label"]?.includes(` · ${method} · `))
-    assert.ok(segment, method)
-    segment.onClick()
+    const drill = buttons.find((button) => button.className === "revenue-mix-amount" && button["aria-label"]?.includes(` · ${method} · `))
+    assert.ok(drill, method)
+    drill.onClick()
     const { patch } = calls.at(-1)
     assert.equal(patch.vehicle, "")
-    assert.equal(patch.start, patch.end)
+    assert.equal(patch.start, filter.start)
+    assert.equal(patch.end, filter.end)
     assert.equal(patch.debtMeasure || patch.amount, method === "Voucher" ? "debt" : `${method} (₫)`)
-    const result = lookup.selectRevenueLookup(fixture, state, { ...filter, vehicle: "", start: patch.start, end: patch.end }, parking.demoAccess, filter.end, paramsFor(patch))
-    assert.ok(result.list.every((row) => row.revenueDay === patch.start))
-    const dayTotal = model.totals(all.filter((row) => row.revenueDay === patch.start))
-    const expected = method === "Voucher" ? dayTotal.debt : dayTotal.moneyByMethod[model.methods.indexOf(method)]
+    const result = lookup.selectRevenueLookup(fixture, state, { ...filter, vehicle: "" }, parking.demoAccess, filter.end, paramsFor(patch))
+    const expected = method === "Voucher" ? periodTotals.debt : periodTotals.moneyByMethod[model.methods.indexOf(method)]
     assert.equal(result.list.reduce((n, row) => n + result.valueFor(row), 0), expected)
   }
 })
-test("chart labels, bar values, and segments navigate, while all seven detail popups remain available", () => {
+test("chart labels, area/line daily trend, payment mix, PnL unit ranking, A2 debt donut, and B2 subscription dumbbell navigate, while all five detail popups remain available", () => {
   popup = null
-  const { calls } = render()
-  assert.equal(buttons.filter((button) => button.className?.includes("parking-chart-footer")).length, 7)
-  for (const className of ["revenue-bar-name", "revenue-bar-value"]) {
-    const items = buttons.filter((button) => button.className === className)
-    for (const label of ["gross", "reduction", "revenue", "paid", "debt", "lost"].map((key) => model.amountLabels[key]))
-      assert.ok(items.some((item) => className === "revenue-bar-name" ? item.children === label : item["aria-label"]?.startsWith(`${label} · Tổng `)), label)
-    for (const day of model.daysFor(filter.start, filter.end)) {
-      const label = day.slice(8) + "/" + day.slice(5, 7)
-      assert.ok(items.some((item) => className === "revenue-bar-name" ? item.children === label : item["aria-label"]?.startsWith(`${label} · Tổng `)), day)
-    }
+  const { html, calls } = render()
+  assert.equal(buttons.filter((button) => button.className?.includes("parking-chart-footer")).length, 5)
+  assert.ok(!html.includes("Thất thu theo lý do"), "rare loss-by-reason chart is removed from dashboard")
+  assert.ok(html.includes("revenue-area-svg") && html.includes("revenue-mix-panel"), "daily chart renders Area/Line SVG + Payment Mix panel")
+  assert.ok(html.includes("Không tiền mặt (QR, Ví, VinClub)"), "payment mix footer summarizes cashless share")
+  assert.ok(html.includes("revenue-unit-panel") && html.includes("Theo công ty PnL") && html.includes("Theo nguồn thu"), "Chart 02 renders PnL unit ranking + source toggle without redundant bridge strip")
+  assert.ok(html.includes("revenue-debt-donut-block") && html.includes("revenue-top-debt"), "debt chart renders A2 Donut + 3 flat legend rows + Top 3 debtors")
+  assert.ok(html.includes("revenue-dumbbell") && html.includes("revenue-db-dot"), "subscription chart renders B2 Dumbbell dot-range chart")
+  const dayButtons = buttons.filter((button) => button.className?.includes("revenue-daily-day"))
+  for (const day of model.daysFor(filter.start, filter.end)) {
+    const label = day.slice(8) + "/" + day.slice(5, 7)
+    assert.ok(dayButtons.some((item) => item["aria-label"]?.startsWith(`${label} · Tổng `)), day)
+  }
+  for (const className of ["revenue-bar-name", "revenue-bar-value", "revenue-daily-day", "revenue-top-site-name", "revenue-debt-legend-row", "revenue-db-dot", "revenue-db-gap"]) {
+    const items = buttons.filter((button) => button.className?.split(" ").includes(className))
+    assert.ok(items.length > 0, className)
     for (const item of items) {
       item.onClick()
       const { patch, screen } = calls.at(-1)
-      assert.equal(screen, patch.debtMeasure ? "revenue-debt" : "revenue-lookup")
+      assert.equal(screen, expectedScreen(patch))
       const result = select(patch)
       assert.ok(result.subscriptions || result.list.every((row) => parking.allowedSites(parking.demoAccess).some((site) => site.id === row.site)))
     }
@@ -138,26 +147,29 @@ test("every popup continues to render and dispatch ordinary URL filters for nume
   const ui = load("ui"), original = ui.Overlay
   ui.Overlay = ({ children }) => React.createElement("div", null, children)
   try {
-    for (popup = 0; popup < 7; popup++) {
+    for (popup = 0; popup < 5; popup++) {
       const { html, calls } = render()
       assert.ok(html.includes("parking-table"), `popup ${popup}`)
+      if (popup === 1) assert.ok(html.includes("Theo nguồn thu") && html.includes("Theo công ty PnL"), "merged M1 popup offers both tabs")
       const links = buttons.filter((button) => button.className === "parking-link")
       for (const link of links) link.onClick()
       assert.ok(calls.length > 0, `popup ${popup} has lookup links`)
-      assert.ok(calls.every((call) => call.screen === (call.patch.debtMeasure ? "revenue-debt" : "revenue-lookup") && call.patch.drill === null))
+      assert.ok(calls.every((call) => call.screen === expectedScreen(call.patch) && (call.patch.entryPanel || call.patch.drill === null)))
       assert.ok(calls.every((call) => !["gross", "net", "vat"].includes(call.patch.amount)), "PRD keeps price and VAT cells read-only in detail popups")
     }
   } finally { ui.Overlay = original; popup = null }
 })
 
-test("daily trend points and ranked loss reasons reconcile to their exact lookup totals", () => {
+test("daily trend day buttons reconcile to their exact lookup totals and render average reference line", () => {
   popup = null
-  const { calls } = render()
-  const points = buttons.filter((button) => button.className === "revenue-trend-point")
-  assert.equal(points.length, model.daysFor(filter.start, filter.end).length)
+  const { html, calls } = render()
+  assert.ok(html.includes("revenue-avg-line"), "daily chart renders period daily average dashed line")
   const all = model.scopeRows(ledger, filter, parking.demoAccess, false)
-  for (const point of points) {
-    point.onClick()
+  for (const day of model.daysFor(filter.start, filter.end)) {
+    const label = day.slice(8) + "/" + day.slice(5, 7)
+    const dayBtn = buttons.find((button) => button.className?.includes("revenue-daily-day") && button["aria-label"]?.startsWith(`${label} · Tổng `))
+    assert.ok(dayBtn, day)
+    dayBtn.onClick()
     const { patch } = calls.at(-1)
     assert.equal(patch.vehicle, "")
     assert.equal(patch.start, patch.end)
@@ -165,19 +177,9 @@ test("daily trend points and ranked loss reasons reconcile to their exact lookup
     const amounts = model.totals(all.filter((row) => row.revenueDay === patch.start))
     assert.equal(result.list.reduce((sum, row) => sum + result.valueFor(row), 0), amounts.collected + amounts.debt)
   }
-  const losses = buttons.filter((button) => button.className === "revenue-loss-row")
-  const scope = model.scopeRows(ledger, filter, parking.demoAccess)
-  assert.equal(losses.length, model.lossReasons.filter((reason) => model.totals(scope.filter((row) => row.reason === reason)).lost > 0).length)
-  for (const loss of losses) {
-    loss.onClick()
-    const { patch } = calls.at(-1)
-    assert.equal(patch.amount, "lost")
-    const result = select(patch)
-    assert.equal(result.list.reduce((sum, row) => sum + result.valueFor(row), 0), model.totals(scope.filter((row) => row.reason === patch.reason)).lost)
-  }
 })
 
-test("discount donut groups voucher codes by source, bounds long lists, and preserves every monetary drill including Other", () => {
+test("discount donut groups voucher codes by source, bounds long lists to Top 4 + Other, and preserves every monetary drill", () => {
   const { discountChartGroups, topDiscountGroups } = load("revenue-charts")
   const sample = model.scopeRows(ledger, filter, parking.demoAccess)[0]
   const row = (id, discounts) => ({ ...sample, id, source: "VL", voucher: undefined, price: 1000000, discounts, payments: [],
@@ -194,15 +196,15 @@ test("discount donut groups voucher codes by source, bounds long lists, and pres
   assert.equal(combined.count, 1, "a trip with two voucher codes counts once")
   assert.deepEqual([...combined.codes].sort(), ["GROUP-A1", "GROUP-A2"])
   const visible = topDiscountGroups(groups)
-  assert.equal(visible.length, 6)
+  assert.equal(visible.length, 5)
   const expectedTotal = model.totals(fixture, true).reduction
   assert.equal(visible.reduce((sum, item) => sum + item.value, 0), expectedTotal)
   assert.deepEqual(visible.flatMap((item) => item.codes).sort(), groups.flatMap((item) => item.codes).sort())
   popup = null
   const { calls } = render({ ledger: fixture, state: input })
   const legends = buttons.filter((button) => button.className === "revenue-donut-row")
-  assert.equal(legends.length, 6)
-  assert.equal(chartKeys.length, 6)
+  assert.equal(legends.length, 5)
+  assert.equal(chartKeys.length, 5)
   for (const [index, button] of legends.entries()) {
     button.onClick()
     const { patch } = calls.at(-1)
@@ -237,7 +239,6 @@ test("discount donut groups voucher codes by source, bounds long lists, and pres
 test("empty financial charts remain explicit and do not create actionable amounts", () => {
   const { html } = render({ ledger: [], filter: { ...filter, end: filter.start } })
   assert.ok(html.includes("Chưa phát sinh miễn / giảm"))
-  assert.ok(html.includes("Chưa phát sinh thất thu trong kỳ"))
   assert.equal(buttons.filter((button) => button.className === "revenue-donut-total").length, 0)
   assert.equal(chartKeys.length, 0)
 })

@@ -6,6 +6,79 @@ export const parkingVehicles = [
   "Xe máy",
   "Xe đạp",
 ] as const
+export const tripOpenModes = ["AUTO", "MANUAL"] as const
+export type TripOpenMode = typeof tripOpenModes[number]
+export const tripOpenModeLabels: Record<TripOpenMode, string> = {
+  AUTO: "Tự động",
+  MANUAL: "Thủ công",
+}
+/** 7 vehicle types for Tra cứu lượt xe (excluding "Khác", and omitting "Hỗn hợp" because the filter is multi-select). */
+export const tripVehicleTypeOptions = [
+  { value: "Ô tô|Xăng/dầu", label: "Ô tô (xăng/dầu)" },
+  { value: "Ô tô|Điện", label: "Ô tô điện" },
+  { value: "Xe máy|Xăng/dầu", label: "Xe máy (xăng/dầu)" },
+  { value: "Xe máy|Điện", label: "Xe máy điện" },
+  { value: "Xe đạp|Không động cơ", label: "Xe đạp thường" },
+  { value: "Xe đạp|Điện", label: "Xe đạp điện" },
+  { value: "Không biển số|", label: "Không biển số" },
+] as const
+export type TripVehicleTypeValue = typeof tripVehicleTypeOptions[number]["value"]
+export type TripEnergy = "Xăng/dầu" | "Điện" | "Không động cơ"
+export const tripDefaultEnergy = (vehicle: Vehicle): TripEnergy =>
+  vehicle === "Xe đạp" ? "Không động cơ" : "Xăng/dầu"
+export const tripVehicleTypeValue = (
+  trip: Pick<Trip, "vehicle" | "energy" | "noPlate">,
+): TripVehicleTypeValue =>
+  trip.noPlate
+    ? "Không biển số|"
+    : (`${trip.vehicle}|${trip.energy ?? tripDefaultEnergy(trip.vehicle)}` as TripVehicleTypeValue)
+export const tripVehicleDisplay = (
+  trip: Pick<Trip, "vehicle" | "energy" | "noPlate">,
+): string => {
+  if (trip.noPlate) return "Không biển số"
+  if (!trip.energy) return trip.vehicle
+  const value = `${trip.vehicle}|${trip.energy}`
+  return tripVehicleTypeOptions.find((option) => option.value === value)?.label ?? trip.vehicle
+}
+export function expandTripVehicleSelection(values: readonly string[]): string[] {
+  const expanded: string[] = []
+  for (const raw of values) {
+    if (raw === "Không biển số" || raw === "Không biển số|") {
+      expanded.push("Không biển số|")
+    } else if (raw.includes("|")) {
+      if (tripVehicleTypeOptions.some((option) => option.value === raw)) expanded.push(raw)
+    } else if ((parkingVehicles as readonly string[]).includes(raw)) {
+      for (const option of tripVehicleTypeOptions) {
+        if (option.value.startsWith(`${raw}|`)) expanded.push(option.value)
+      }
+    }
+  }
+  return [...new Set(expanded)]
+}
+export function tripMatchesVehicleSelection(
+  trip: Pick<Trip, "vehicle" | "energy" | "noPlate">,
+  selected: readonly string[],
+  vehicleOverride?: string,
+): boolean {
+  if (!selected.length) return true
+  const baseVehicle = vehicleOverride ?? trip.vehicle
+  return selected.some((choice) => {
+    if (choice === "Không biển số" || choice === "Không biển số|") return Boolean(trip.noPlate)
+    if (!choice.includes("|")) return baseVehicle === choice
+    const [group, energy] = choice.split("|")
+    return !trip.noPlate && baseVehicle === group && (trip.energy ?? tripDefaultEnergy(trip.vehicle)) === energy
+  })
+}
+export function tripBaseVehicles(selected: readonly string[]): readonly Vehicle[] {
+  if (!selected.length) return parkingVehicles
+  if (selected.some((choice) => choice === "Không biển số" || choice === "Không biển số|")) return parkingVehicles
+  const groups = [...new Set(
+    selected
+      .map((choice) => choice.split("|")[0])
+      .filter((group): group is Vehicle => (parkingVehicles as readonly string[]).includes(group)),
+  )]
+  return groups.length ? groups : parkingVehicles
+}
 export const parkingGroups = ["Vãng lai", "Thuê bao", "VIP"] as const
 export const durationGroups = [
   "Dưới 15 phút",
@@ -97,7 +170,7 @@ export function canOpen(access: ParkingAccess, screen: ParkingScreen) {
     case "reviewer":
       return screen === "parking-alerts" || screen === "parking-trips"
     case "security":
-      return screen === "parking-report"
+      return screen === "parking-report" || screen === "parking-trips"
     case "finance":
       return screen !== "parking-capacity" && screen !== "parking-settings"
     default:
@@ -170,7 +243,7 @@ export interface ParkingFilters {
 export interface ParkingTripScope {
   estates: readonly string[]
   sites: readonly string[]
-  vehicles: readonly Vehicle[]
+  vehicles: readonly string[]
 }
 export const defaultParkingFilters = (
   cutoff = lastReportDay(),
@@ -196,21 +269,31 @@ export interface Trip {
   id: string
   site: string
   vehicle: Vehicle
+  energy?: TripEnergy
+  noPlate?: boolean
   group: Guest
   plate: string
   ticket: string
+  checkinCustomerCode?: string
+  serviceId?: string
+  serviceName?: string
+  serviceCategory?: "Thuê bao" | "Vãng lai"
+  credentialRuleName?: string
   owner: string
   phone: string
   entered: number
   exited: number | null
   laneIn: string
   laneOut: string
+  openModeIn?: TripOpenMode
+  openModeOut?: TripOpenMode
   sourceIn: Source
   sourceOut: Source
   cameraIn?: string
   cameraOut?: string
   photoIn?: string
   photoOut?: string
+  isBlacklisted?: boolean
   demoSupplement?: boolean
   due: number | null
   paid: number | null
@@ -390,13 +473,18 @@ export const deficit = (trip: Trip) =>
     ? 0
     : Math.max(0, trip.due - trip.voucher - trip.paid)
 export const normalizeTripSearch = (text: string) => normalize(text.replace(/[\u2010-\u2015\u2212]/g, ""))
-export const searchTrips = (trip: Trip, text: string) => {
+export const searchTrips = (trip: Trip, text: string, minLength = 1) => {
   const query = normalizeTripSearch(text)
   return (
-    query.length < 3 ||
-    [trip.id, trip.plate, trip.ticket].some((value) =>
-      normalizeTripSearch(value).includes(query),
-    )
+    query.length < minLength ||
+    [
+      trip.id,
+      trip.plate,
+      trip.cameraIn ?? "",
+      trip.cameraOut ?? "",
+      trip.ticket,
+      trip.checkinCustomerCode ?? "",
+    ].some((value) => normalizeTripSearch(value).includes(query))
   )
 }
 export function supplementTripCandidates(trips: Trip[], updates: Trip[], access: ParkingAccess, text: string, now = vnNow()) {
@@ -733,10 +821,12 @@ export function buildParkingReport(
       (selection ? !selection.estates.length || selection.estates.includes(site.estate) : !filters.estate || filters.estate === site.estate) &&
       (selection ? !selection.sites.length || selection.sites.includes(site.id) : !filters.site || filters.site === site.id),
   )
-  const vehicles = selection ? selection.vehicles.length ? selection.vehicles : parkingVehicles : [filters.vehicle]
+  const vehicles = selection ? tripBaseVehicles(selection.vehicles) : [filters.vehicle]
   const valid = trips.filter(
     (trip) =>
-      vehicles.includes(trip.vehicle) &&
+      (selection
+        ? tripMatchesVehicleSelection(trip, selection.vehicles)
+        : trip.vehicle === filters.vehicle) &&
       (trip.exited === null || trip.exited >= trip.entered),
   )
   const scoped = valid.filter((trip) =>
@@ -1032,7 +1122,11 @@ export function tripLookupDrill(params: URLSearchParams, filters: ParkingFilters
   const selectedBucket = Number(params.get("durationGroup"))
   const bucket = Number.isInteger(selectedBucket) && selectedBucket >= 1 && selectedBucket <= durationGroups.length
     ? selectedBucket : undefined
-  const metric = mode === "outgoing" && bucket !== undefined ? "duration" : mode
+  const metric =
+    mode === "outgoing" &&
+    (bucket !== undefined || params.get("reportMetric") === "duration")
+      ? "duration"
+      : mode
   return {
     metric, label: tripLookupModes[metric], start, end,
     days: kinds.length ? data.daily.filter((row) => kinds.includes(row.type)).map((row) => row.day) : undefined,

@@ -48,23 +48,31 @@ const parking = load("parking-model")
 const { seedTrips, readSettings } = load("parking-data")
 const Dashboard = load("ParkingDashboard").default
 const Billing = load("ParkingSupplementBilling").ParkingSupplementBilling
-const { ParkingTripList, ParkingTripDetail, TripLookupFields, readTripLookupParams } = load("ParkingTrips")
+const { ParkingTripList, ParkingTripDetail, TripAdvancedFilterButton, TripLookupFields, readTripLookupParams, tripLookupFilterError } = load("ParkingTrips")
 const { tripExport } = load("parking-export")
 const { ParkingFiltersBar } = load("parking-ui")
 
-test("trip lookup uses the existing card multi-select for operational and behavior filters", () => {
+test("trip lookup uses a clean 6-field primary bar and one streamlined Bộ lọc nâng cao button", () => {
   const filters = { estate: "", site: "", vehicle: "Ô tô", start: "2026-11-18", end: "2026-11-18" }
   const params = new URLSearchParams({ estate: JSON.stringify(['A', 'B']), vehicle: JSON.stringify(['Ô tô', 'Xe máy']),
     group: JSON.stringify(['Vãng lai', 'VIP']), lane: JSON.stringify(['Làn vào 1', 'Làn ra 1']) })
   const html = renderToStaticMarkup(React.createElement(ParkingFiltersBar, {
     filters, cutoff: filters.end, access: parking.demoAccess, error: '', change() {},
-    lookup: { params, error() { return '' }, fields: (params, update) => React.createElement(TripLookupFields, { params, update, data: null }) },
+    lookup: {
+      params,
+      error() { return '' },
+      fields: (params, update, applyNow) => React.createElement(TripLookupFields, { params, update, applyNow, data: null }),
+      beforeApply: (params, _update, applyNow) => React.createElement(TripAdvancedFilterButton, { params, applyNow, data: null }),
+    },
   }))
-  assert.equal((html.match(/aria-haspopup="dialog"/g) || []).length, 10)
-  for (const label of ['Công ty PnL', 'Bãi xe', 'Phương tiện', 'Trạng thái lượt xe', 'Loại khách', 'Làn xe', 'Loại ngày', 'Cảnh báo', 'Sự kiện', 'Nhóm thời gian lưu trú'])
+  assert.equal((html.match(/aria-haspopup="dialog"/g) || []).length, 5)
+  for (const label of ['Công ty PnL', 'Bãi xe', 'Phương tiện', 'Trạng thái lượt xe', 'Loại khách'])
     assert.ok(html.includes(`aria-label="${label}" aria-haspopup="dialog"`), label)
-  for (const label of ['Ô tô', 'Xe máy', 'Vãng lai', 'VIP', 'Làn vào 1', 'Làn ra 1'])
+  for (const label of ['Ô tô', 'Xe máy', 'Vãng lai', 'VIP'])
     assert.ok(html.includes(`class="lookup-status-tag">${label}`), label)
+  assert.ok(html.includes('Làn xe: Làn vào 1, Làn ra 1'))
+  assert.ok(html.includes('Bộ lọc nâng cao (1)'))
+  assert.ok(!html.includes('Lọc doanh thu'))
   assert.ok(!html.includes('<select'))
   const read = readTripLookupParams(new URLSearchParams('estate=A&estate=B&group=VIP'))
   assert.deepEqual(JSON.parse(read.get('estate')), ['A', 'B'])
@@ -84,8 +92,7 @@ test("occupancy day-type links preselect the visible filter and show the corresp
       start: parking.dayStart(filters.start), end: parking.dayStart(filters.end) + parking.dayMinutes }, filters, settings)
     const params = readTripLookupParams(new URLSearchParams(Object.entries(patch).filter(([, value]) => value != null)))
     const fields = renderToStaticMarkup(React.createElement(TripLookupFields, { params, update() {}, data }))
-    assert.ok(fields.includes('aria-label="Loại ngày" aria-haspopup="dialog"'))
-    assert.ok(fields.includes(`class="lookup-status-tag">${kind}`), kind)
+    assert.ok(fields.includes(`Loại ngày: ${kind}`), kind)
     const html = renderToStaticMarkup(React.createElement(ParkingTripList, {
       data, settings, filters, params, update() {}, access: parking.demoAccess, exportFile() {}, changes: [], openTrip() {}, headingActions: null,
     }))
@@ -226,4 +233,36 @@ test("dashboard KPI, chart, and detail-table buttons dispatch valid lookup links
   for (const metric of ["incoming", "outgoing", "opening", "closing", "parked", "planned", "duration", "nightly", "unusual", "exceeded"])
     assert.ok(covered.has(metric), metric)
   t.diagnostic(`${linked} rendered button handlers dispatched valid report-to-lookup links`)
+})
+
+test("trip lookup renders chips and badge counts for laneIn/laneOut, openModeIn/Out, service, blacklisted, and accepts short keywords", () => {
+  const filters = { estate: "", site: "", vehicle: "Ô tô", start: "2026-11-18", end: "2026-11-18" }
+  const params = new URLSearchParams({
+    q: "A1",
+    laneIn: "Làn vào 1",
+    laneOut: "Làn ra 2",
+    openModeIn: "MANUAL",
+    openModeOut: "AUTO",
+    service: "DV-TB-1",
+    blacklisted: "yes",
+  })
+  assert.equal(tripLookupFilterError(params, filters), "")
+  const services = [{ id: "DV-TB-1", name: "Ô tô – thẻ + biển số", parkIds: ["A:0"] }]
+  const html = renderToStaticMarkup(React.createElement(ParkingFiltersBar, {
+    filters, cutoff: filters.end, access: parking.demoAccess, error: "", change() {},
+    lookup: {
+      params: readTripLookupParams(params),
+      services,
+      error: tripLookupFilterError,
+      fields: (p, update, applyNow) => React.createElement(TripLookupFields, { params: p, update, applyNow, data: null, services }),
+      beforeApply: (p, _update, applyNow) => React.createElement(TripAdvancedFilterButton, { params: p, applyNow, data: null, services }),
+    },
+  }))
+  assert.ok(html.includes("Làn vào: Làn vào 1"))
+  assert.ok(html.includes("Làn ra: Làn ra 2"))
+  assert.ok(html.includes("Chế độ mở chiều vào: Thủ công"))
+  assert.ok(html.includes("Chế độ mở chiều ra: Tự động"))
+  assert.ok(html.includes("Gói dịch vụ: Ô tô – thẻ + biển số"))
+  assert.ok(html.includes("Danh sách đen: Có"))
+  assert.ok(html.includes("Bộ lọc nâng cao (6)"))
 })

@@ -181,3 +181,46 @@
 .sr-svc-option span span, .sr-svc-chosen span { font-size: 11px; color: #53647a; }
 .sr-svc-option small, .sr-svc-chosen small { font-size: 10px; color: var(--color-muted); line-height: 1.5; }
 .sr-svc-chosen { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid #ed9aad; background: #fff7f8; border-radius: 7px; }
+.sr-lot-active-box { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 7px; background: #f8fafc; }
+.sr-lot-active-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.sr-lot-active-item { display: flex; align-items: flex-start; gap: 8px; padding: 8px 11px; border: 1px solid var(--color-border); border-radius: 6px; background: #fff; cursor: pointer; font-size: 11px; }
+.sr-lot-active-item.active { border-color: #b7dfc9; background: #f3faf6; }
+.sr-lot-active-item.paused { border-color: #e6d7b9; background: #fffaf0; }
+.sr-lot-active-item input { accent-color: var(--color-brand); width: 15px; height: 15px; margin-top: 2px; flex-shrink: 0; }
+.sr-lot-active-item strong { display: block; color: #35445a; line-height: 1.4; }
+.sr-lot-active-item small { display: block; color: var(--color-muted); font-size: 10px; margin-top: 2px; }
+.sr-members-picker { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.sr-members-picker:disabled { opacity: .55; }
+.sm-action-danger { color: #b53c4b; }
+.sm-action-danger:hover:not(:disabled) { background: #fff1f3; color: #9c2737; }
+.sm-state-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.sm-state-actions .button { margin-top: 0; }
+.sm-history-timeline { margin-top: 6px; }
+.sm-history-diffs { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 10px 12px; border-radius: 6px; background: #f8fafc; border: 1px solid var(--color-border); font-size: 11px; }
+.sm-history-diff-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 10px; align-items: baseline; line-height: 1.6; }
+.sm-history-diff-row > span { color: var(--color-muted); font-size: 10px; }
+.sm-history-diff-row > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #35445a; overflow-wrap: anywhere; }
+.sm-history-diff-row del { color: #9aa7b8; text-decoration: line-through; }
+.sm-import-preview { display: flex; flex-direction: column; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
+.sm-import-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-right: 12px; border-bottom: 1px solid var(--color-border); background: #f8fafc; }
+.sm-import-table { min-width: 760px; }
+.sm-import-table th { font-size: 10px; padding: 10px 12px; white-space: nowrap; }
+.sm-import-table td { font-size: 11px; padding: 10px 12px; vertical-align: top; }
+.sm-import-error { color: #b53c4b; font-size: 11px; line-height: 1.5; }
+.sm-sort-btn { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-weight: inherit; cursor: pointer; white-space: nowrap; }
+.sm-sort-btn:hover { color: #2e3b4e; }
+.sm-sort-btn svg { color: #9aa7b8; flex-shrink: 0; }
+.sm-sort-btn.active { color: var(--color-brand); }
+.sm-sort-btn.active svg { color: var(--color-brand); }
+.sm-separated-table .index-column { width: 44px; text-align: center; color: var(--color-muted); }
+.sm-pagination .select-wrap { width: auto; min-width: 102px; }
+.sm-pagination .select-wrap .input { min-height: 29px; height: 29px; padding: 0 26px 0 9px; font-size: 10px; }
+.sm-footer-left { margin-right: auto; }
+.sm-import-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.sm-import-filename { font-size: 11px; color: var(--color-muted); margin-left: auto; }
+.sm-import-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sm-import-error-export { margin-left: auto; font-size: 11px; }
+.sm-import-preview.table-scroll { max-height: 300px; overflow: auto; }
+.sm-import-row-error td { background: #fff6f7; }
+.sm-import-error-text { color: #b53c4b; font-size: 11px; line-height: 1.5; }
+@media (max-width: 640px) { .sm-history-diff-row { grid-template-columns: minmax(0, 1fr); gap: 2px; } }

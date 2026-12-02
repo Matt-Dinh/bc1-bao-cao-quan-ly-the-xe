@@ -2,17 +2,27 @@ import { useEffect, useRef, useState } from "react"
 import CardLookupFilterPanel from "./CardLookupFilterPanel"
 import CardImportRows from "./CardImportRows"
 import CardEditor from "./CardEditor"
+import { ParkingTabs } from "./parking-ui"
 import { managementUnits } from "./subscription-model"
-import { checkCardImportRows, emptyImportRow } from "./card-import"
+import {
+  checkCardImportRows,
+  emptyImportRow,
+  findImportPark,
+  groupImportRowsByPark,
+  resolveImportParkKey,
+} from "./card-import"
 import type { CardImportRow } from "./card-import"
 import { cardTechnologies, unknownTechnology } from "./vehicle-energy"
 import ColumnSettingsDrawer, { readColumnSelection } from "./ColumnSettingsDrawer"
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpDown,
+  ArrowUpRight,
   Building2,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
@@ -65,16 +75,28 @@ import {
 } from "./data"
 import type { Card } from "./data"
 import type { ReactNode } from "react"
-import { cardHistory, defaultCardLookupFilters, lookupCardStatus, lookupParkKey, lookupSelection, lookupStatusesForLifecycle, matchesCardKeyword, stockMetricLabels } from "./report-model"
-import type { CardEvent, CardLookupFilters, ReportLookupResult } from "./report-model"
+import {
+  cardHistory,
+  defaultCardLookupFilters,
+  lookupCardStatus,
+  lookupParkKey,
+  lookupSelection,
+  lookupStatusesForLifecycle,
+  matchesCardKeyword,
+  sortCardLookupRows,
+  stockMetricLabels,
+} from "./report-model"
+import type { CardEvent, CardLookupFilters, LookupSort, ReportLookupResult } from "./report-model"
 import {
   applyOperation,
   cardStatuses,
+  lotSummary,
   operationMenus,
   seedOperations,
 } from "./operations-model"
 import type {
   Handoff,
+  ImportAction,
   Incident,
   Lot,
   OperationAction,
@@ -132,6 +154,7 @@ interface RecordSelection {
 interface Editor {
   technology: string
   kind: "import" | "subscription" | "handoff"
+  handoffLotId?: string
   parkKey: string
   supplier: string
   type: string
@@ -165,6 +188,7 @@ interface CardAction {
 }
 export default function Operations({
   screen,
+  initialImportsTab,
   lookupResult,
   lookupFilters,
   onLookupFilters,
@@ -178,6 +202,7 @@ export default function Operations({
   onStateChange,
 }: {
   screen: OperationScreen | null
+  initialImportsTab?: "lots" | "handoffs"
   lookupResult: ReportLookupResult | null
   lookupFilters: CardLookupFilters | null
   onLookupFilters: (filters: CardLookupFilters) => void
@@ -193,6 +218,11 @@ export default function Operations({
   const [localState, setLocalState] = useState(seedOperations)
   const state = sharedState ?? localState
   const setState = onStateChange ?? setLocalState
+  const [importsTab, setImportsTab] = useState<"lots" | "handoffs">(initialImportsTab ?? "lots")
+  const [pickerIncludeOtherLots, setPickerIncludeOtherLots] = useState(false)
+  useEffect(() => {
+    if (initialImportsTab) setImportsTab(initialImportsTab)
+  }, [initialImportsTab])
   const [search, setSearch] = useState("")
   const [query, setQuery] = useState("")
   const [parkFilter, setParkFilter] = useState("")
@@ -207,6 +237,17 @@ export default function Operations({
     movement: readColumnSelection(`${cardColumnsKey}:movement`),
   }))
   const [size, setSize] = useState(20)
+  const [lookupSort, setLookupSort] = useState<LookupSort>({ key: "", desc: false })
+  const toggleLookupSort = (key: string) => {
+    setLookupSort((current) =>
+      current.key !== key
+        ? { key, desc: false }
+        : !current.desc
+          ? { key, desc: true }
+          : { key: "", desc: false },
+    )
+    setPage(1)
+  }
   const [editor, setEditor] = useState<Editor | null>(null)
   const [dirty, setDirty] = useState(false)
   const [cardEdit, setCardEdit] = useState<{id:string;fromDetail:boolean}|null>(null)
@@ -319,6 +360,12 @@ export default function Operations({
   const chosen = state.cards.find(
     (c) => normalize(c.id) === normalize(editor?.code || ""),
   )
+  const handoffSourceLot = editor?.handoffLotId
+    ? state.lots.find((l) => l.id === editor.handoffLotId)
+    : undefined
+  const handoffLotReadyCards = handoffSourceLot
+    ? lotSummary(state, handoffSourceLot).readyTransientCards
+    : []
   const candidates = state.cards.filter(
     (c) =>
       c.status === "Trong kho" &&
@@ -328,7 +375,11 @@ export default function Operations({
         ? c.type === "Vãng lai"
         : c.vehicle === editor?.vehicle),
   )
-  const pickerCards = candidates.filter(
+  const pickerSource =
+    editor?.kind === "handoff" && handoffSourceLot && !pickerIncludeOtherLots
+      ? handoffLotReadyCards
+      : candidates
+  const pickerCards = pickerSource.filter(
     (c) =>
       !pickerQuery.trim() || normalize(c.id).includes(normalize(pickerQuery)),
   )
@@ -560,8 +611,29 @@ export default function Operations({
           : "Đã mở khóa thẻ.",
       )
   }
+  function openLotHandoff(lot: Lot) {
+    const lotPark = parks.find((p) => p.estate === lot.estate && p.park === lot.park)
+    const readyIds = lotSummary(state, lot).readyTransientCards.map((c) => c.id)
+    openEditor("handoff")
+    setEditor((old) =>
+      old
+        ? {
+            ...old,
+            handoffLotId: lot.id,
+            parkKey: lotPark?.key || "",
+          }
+        : old,
+    )
+    setPickerIncludeOtherLots(false)
+    setSelected(readyIds.length <= 20 ? readyIds : [])
+  }
   function checkRows(rows: (string | CardImportRow)[]) {
-    return checkCardImportRows(rows.map((row) => typeof row === "string" ? { ...emptyImportRow(), id: row } : row), state.cards, editor?.technology || "")
+    return checkCardImportRows(
+      rows.map((row) => (typeof row === "string" ? { ...emptyImportRow(), id: row } : row)),
+      state.cards,
+      editor?.technology || "",
+      editor?.parkKey || "",
+    )
   }
   function switchImportMethod(method: "manual" | "excel") {
     if (method === importMethod) return
@@ -572,8 +644,11 @@ export default function Operations({
     setDirty(true)
   }
   useEffect(() => {
-    if (editor?.kind === "import") setImportRows((rows) => checkCardImportRows(rows, state.cards, editor.technology))
-  }, [editor?.technology, state.cards])
+    if (editor?.kind === "import")
+      setImportRows((rows) =>
+        checkCardImportRows(rows, state.cards, editor.technology, editor.parkKey || ""),
+      )
+  }, [editor?.technology, editor?.parkKey, state.cards])
   async function readFile(file?: File) {
     if (!file) return
     setFileError("")
@@ -604,10 +679,21 @@ export default function Operations({
         throw new Error(
           "Mỗi lần nhập tối đa 10.000 mã thẻ. Vui lòng chia nhỏ tệp.",
         )
-      setImportRows(checkRows(rows.map((r) => ({
-        id: String(r["Mã thẻ"]), frontCode: String(r["Mã thẻ mặt trước"] || ""),
-        rearCode: String(r["Mã thẻ mặt sau"] || ""), technology: String(r["Kiểu thẻ"] || ""), error: "",
-      }))))
+      setImportRows(
+        checkRows(
+          rows.map((r) => {
+            const rawPark = String(r["Kho bãi nhận"] || r["Bãi xe"] || r["Kho bãi"] || "").trim()
+            return {
+              id: String(r["Mã thẻ"]),
+              parkKey: rawPark ? resolveImportParkKey(rawPark) : "",
+              frontCode: String(r["Mã thẻ mặt trước"] || ""),
+              rearCode: String(r["Mã thẻ mặt sau"] || ""),
+              technology: String(r["Kiểu thẻ"] || ""),
+              error: "",
+            }
+          }),
+        ),
+      )
       setFileName(file.name)
       setDirty(true)
     } catch (e) {
@@ -665,30 +751,48 @@ export default function Operations({
     setScanError("")
     setDirty(true)
   }
+  const importGroups =
+    editor?.kind === "import"
+      ? groupImportRowsByPark(importRows, editor.parkKey || "")
+      : []
   function saveEditor(another = false) {
-    if (!editor || !park) return
+    if (!editor) return
     setActionError("")
     if (editor.kind === "import") {
       const valid = checkRows(importRows).filter((row) => !row.error)
-      const ids = valid.map((row) => row.id)
-      const saved = commit(
-        {
-          kind: "import",
-          lot: {
-            method: importMethod,
-            id: `LO-20261029-${String(state.lots.length + 1).padStart(3, "0")}`,
-            estate: park.estate,
-            park: park.park,
-            supplier: editor.supplier.trim() || "Không ghi nhận",
-            date: today,
-            ids,
-          },
-          type: editor.type,
-          vehicle: editor.vehicle,
-          details: valid.map((row) => ({ ...row, technology: row.technology || editor.technology })),
+      const groups = groupImportRowsByPark(valid, editor.parkKey || "")
+      if (!groups.length) return
+      const supplier = editor.supplier.trim() || "Không ghi nhận"
+      const batchGroup = groups.length > 1 ? `Đợt nhập ${date(today)}` : undefined
+      const items: ImportAction[] = groups.map((group, idx) => ({
+        kind: "import",
+        lot: {
+          method: importMethod,
+          batchGroup,
+          id: `LO-20261029-${String(state.lots.length + idx + 1).padStart(3, "0")}`,
+          estate: group.park.estate,
+          park: group.park.park,
+          supplier,
+          date: today,
+          ids: group.rows.map((row) => row.id),
         },
-        `Đã nhập ${ids.length} thẻ hợp lệ vào kho ${park.park}.`,
+        type: editor.type,
+        vehicle: editor.vehicle,
+        details: group.rows.map((row) => ({
+          id: row.id,
+          frontCode: row.frontCode,
+          rearCode: row.rearCode,
+          technology: row.technology || editor.technology,
+        })),
+      }))
+      const totalCards = valid.length
+      const saved = commit(
+        items.length === 1 ? items[0] : { kind: "importBatch", items },
+        items.length === 1
+          ? `Đã nhập ${totalCards} thẻ hợp lệ vào kho ${groups[0].park.park}.`
+          : `Đã nhập ${totalCards} thẻ hợp lệ, tự tách thành ${items.length} lô theo ${items.length} kho bãi nhận.`,
       )
+      if (saved) setImportsTab("lots")
       if (saved && another) {
         setEditor({ ...editor })
         setImportRows([emptyImportRow()])
@@ -697,11 +801,13 @@ export default function Operations({
         setDirty(false)
       }
     } else if (editor.kind === "handoff") {
+      if (!park) return
       commit(
         {
           kind: "handoff",
           handoff: {
             id: `BG-20261029-${String(state.handoffs.length + 1).padStart(3, "0")}`,
+            lotId: editor.handoffLotId || undefined,
             estate: park.estate,
             park: park.park,
             recipient: editor.recipient.trim(),
@@ -713,7 +819,7 @@ export default function Operations({
         `Đã bàn giao ${selected.length} thẻ vãng lai. Trạng thái thẻ chuyển sang Đang hoạt động.`,
       )
     } else {
-      if (!canActivate || !chosen) return
+      if (!park || !canActivate || !chosen) return
       const sub: Subscription = {
         id:
           editor.replacement || `TB-20261029-${state.subscriptions.length + 1}`,
@@ -761,6 +867,15 @@ export default function Operations({
   } else {
     cardRows = visibleCards.map((card) => ({ key: card.id, card }))
   }
+  const activeLookupSort =
+    screen === "lookup" &&
+    lookupSort.key &&
+    (lookupFilters?.mode === "movement" || !Object.prototype.hasOwnProperty.call(cardEventColumns, lookupSort.key))
+      ? lookupSort
+      : { key: "", desc: false }
+  if (activeLookupSort.key) {
+    cardRows = sortCardLookupRows(cardRows, activeLookupSort, lookupResult?.asOf ?? today)
+  }
   const detailRow = reportLookup ? cardRows.find((row) => row.key === detailId) : undefined
   const detail = reportLookup ? detailRow?.card : state.cards.find((c) => c.id === detailId)
   const detailEvent = detailRow?.event
@@ -781,9 +896,13 @@ export default function Operations({
           (r.estate === filteredPark.estate && r.park === filteredPark.park)) &&
         (!q ||
           normalize(
-            [r.id, "supplier" in r ? r.supplier : r.recipient, r.park].join(
-              " ",
-            ),
+            [
+              r.id,
+              "supplier" in r ? r.supplier : r.recipient,
+              "lotId" in r ? r.lotId || "" : "",
+              r.park,
+              ...r.ids.slice(0, 50),
+            ].join(" "),
           ).includes(q)),
     )
   const incidentRows = state.incidents.filter(
@@ -806,15 +925,18 @@ export default function Operations({
         ),
       }
     })
+  const showingHandoffs = screen === "imports" && importsTab === "handoffs"
+  const lotRecords = scopedRecords(state.lots) as Lot[]
+  const handoffRecords = scopedRecords(state.handoffs) as Handoff[]
   const currentCount = isCardList
     ? cardRows.length
     : screen === "subscriptions"
       ? subRows.length
       : screen === "imports"
-        ? scopedRecords(state.lots).length
-        : screen === "handoffs"
-          ? scopedRecords(state.handoffs).length
-          : incidentRows.length
+        ? showingHandoffs
+          ? handoffRecords.length
+          : lotRecords.length
+        : incidentRows.length
   const lastPage = Math.max(1, Math.ceil(currentCount / size))
   useEffect(() => {
     setPage((p) => Math.min(p, lastPage))
@@ -892,13 +1014,30 @@ export default function Operations({
           : "Đăng ký & kích hoạt thẻ"
     : section.title
   const parkField = (
-    <Field label="Kho bãi nhận" required>
+    <Field
+      label={editor?.kind === "import" ? "Kho bãi nhận mặc định" : "Kho bãi nhận"}
+      required={editor?.kind !== "import"}
+      hint={
+        editor?.kind === "import"
+          ? "Áp dụng cho dòng chưa chỉ định kho bãi riêng. Khi chia nhiều bãi trong một đợt, hệ thống tự tách thành từng lô theo bãi."
+          : handoffSourceLot
+            ? `Cố định theo lô ${handoffSourceLot.id}.`
+            : undefined
+      }
+    >
       <Select
-        aria-label="Kho bãi nhận"
+        aria-label={editor?.kind === "import" ? "Kho bãi nhận mặc định" : "Kho bãi nhận"}
         value={editor?.parkKey || ""}
+        disabled={!!handoffSourceLot}
         onChange={(e) => set("parkKey", e.target.value)}
         options={[
-          { value: "", label: "Chọn bãi xe nhận thẻ" },
+          {
+            value: "",
+            label:
+              editor?.kind === "import"
+                ? "Chọn kho bãi mặc định (hoặc chia theo từng dòng)"
+                : "Chọn bãi xe nhận thẻ",
+          },
           ...parks.map((p) => ({ value: p.key, label: p.label })),
         ]}
       />
@@ -1076,7 +1215,9 @@ export default function Operations({
         : "Kích hoạt thẻ"
       : editor?.kind === "handoff"
         ? `Xác nhận giao ${selected.length} thẻ`
-        : `Nhập ${importRows.filter((r) => !r.error).length} thẻ hợp lệ`
+        : importGroups.length > 1
+          ? `Nhập ${importRows.filter((r) => !r.error).length} thẻ (${importGroups.length} lô)`
+          : `Nhập ${importRows.filter((r) => !r.error).length} thẻ hợp lệ`
   const cardActionValid =
     !!action &&
     !!actCard &&
@@ -1182,14 +1323,30 @@ export default function Operations({
                             SĐT: maskedPhone(s.phone),
                             "Biển số": s.plate,
                           }))
-                        : scopedRecords(
-                            screen === "imports" ? state.lots : state.handoffs,
-                          ).map((r) => ({
-                            "Mã phiếu": r.id,
-                            "Bãi xe": r.park,
-                            Ngày: date(r.date),
-                            "Số thẻ": r.ids.length,
-                          })),
+                        : (showingHandoffs ? handoffRecords : lotRecords).map((r) => {
+                            if ("supplier" in r) {
+                              const summary = lotSummary(state, r)
+                              return {
+                                "Mã lô": r.id,
+                                "Kho bãi": r.park,
+                                "Loại thẻ": summary.type,
+                                "Nhà cung cấp": r.supplier,
+                                Ngày: date(r.date),
+                                "Số thẻ": r.ids.length,
+                                "Còn trong kho": summary.inStockCount,
+                                "Đã cấp phát": summary.circulatingCount,
+                                "Mất / hỏng": summary.lostCount,
+                              }
+                            }
+                            return {
+                              "Mã phiếu giao": r.id,
+                              "Bãi nhận": r.park,
+                              "Từ lô": r.lotId || "—",
+                              "Người nhận": r.recipient,
+                              Ngày: date(r.date),
+                              "Số thẻ": r.ids.length,
+                            }
+                          }),
                 )
               }
               disabled={!!reportLookup && !currentCount}
@@ -1205,21 +1362,21 @@ export default function Operations({
                     ? openAction("incident")
                     : openEditor(
                         screen === "imports"
-                          ? "import"
-                          : screen === "subscriptions"
-                            ? "subscription"
-                            : "handoff",
+                          ? showingHandoffs
+                            ? "handoff"
+                            : "import"
+                          : "subscription",
                       )
                 }
               >
                 <Plus size={15} />
                 {screen === "imports"
-                  ? "Nhập kho"
+                  ? showingHandoffs
+                    ? "Giao thẻ từ kho"
+                    : "Nhập kho"
                   : screen === "subscriptions"
                     ? "Đăng ký thuê bao / VIP"
-                    : screen === "handoffs"
-                      ? "Tạo phiếu giao"
-                      : "Lập biên bản"}
+                    : "Lập biên bản"}
               </Button>
             )}
           </div>
@@ -1293,13 +1450,13 @@ export default function Operations({
               </div>
             </>
           )}
-          {screen === "handoffs" && (
+          {screen === "imports" && (
             <div className="settings-info">
               <Info size={17} />
               <span>
-                Giao thẻ cho bàn thẻ là cấp phát từ kho bãi. Việc phát thẻ cho
-                khách ở làn vào và nhận lại ở làn ra không làm thay đổi trạng
-                thái thẻ.
+                {showingHandoffs
+                  ? "Giao thẻ cho bàn thẻ là cấp phát từ kho bãi (Trong kho → Đang hoạt động). Việc phát thẻ cho khách ở làn vào và nhận lại ở làn ra không làm thay đổi trạng thái thẻ."
+                  : "Khi nhập đợt lớn cho nhiều bãi, chia luôn kho bãi nhận ngay khi nhập để thẻ vào đúng kho từng bãi. Cột Tình trạng cấp phát theo dõi tồn kho của cả thẻ thuê bao, VIP và vãng lai; bấm “Giao thẻ vãng lai” trên dòng lô để giao hết hoặc giao một phần cho bàn thẻ."}
               </span>
             </div>
           )}
@@ -1313,6 +1470,17 @@ export default function Operations({
             </div>
           )}
           <section className="panel">
+            {screen === "imports" && (
+              <ParkingTabs
+                options={["Lô nhập kho", "Phiếu giao bàn thẻ"]}
+                value={showingHandoffs ? "Phiếu giao bàn thẻ" : "Lô nhập kho"}
+                counts={[state.lots.length, state.handoffs.length]}
+                change={(label) => {
+                  setImportsTab(label === "Phiếu giao bàn thẻ" ? "handoffs" : "lots")
+                  setPage(1)
+                }}
+              />
+            )}
             {screen === "lookup" ? (
               <div className="op-table-toolbar lookup-table-toolbar">
                 <div className="lookup-result-summary">
@@ -1411,17 +1579,54 @@ export default function Operations({
                   <table className="data-table op-table">
                     <thead>
                       <tr>
-                        {(isCardList
-                          ? [...selectedLookupColumns.map((key) => lookupColumnNames[key]), "Thao tác"]
-                          : screen === "imports"
+                        {isCardList ? (
+                          <>
+                            {selectedLookupColumns.map((key) => {
+                              const active = activeLookupSort.key === key
+                              const label = lookupColumnNames[key]
+                              return (
+                                <th
+                                  key={key}
+                                  aria-sort={
+                                    active
+                                      ? activeLookupSort.desc
+                                        ? "descending"
+                                        : "ascending"
+                                      : "none"
+                                  }
+                                >
+                                  <Button
+                                    variant="ghost"
+                                    className={`column-sort${active ? " active" : ""}`}
+                                    aria-label={`Sắp xếp theo ${label}`}
+                                    onClick={() => toggleLookupSort(key)}
+                                  >
+                                    {label}
+                                    {active ? (
+                                      <ChevronDown
+                                        size={12}
+                                        className={activeLookupSort.desc ? "rotated" : ""}
+                                      />
+                                    ) : (
+                                      <ArrowUpDown size={11} className="sort-idle" />
+                                    )}
+                                  </Button>
+                                </th>
+                              )
+                            })}
+                            <th>Thao tác</th>
+                          </>
+                        ) : (
+                          (screen === "imports" && !showingHandoffs
                             ? [
                                 "Mã lô nhập",
                                 "Kho bãi nhận",
+                                "Loại thẻ",
                                 "Nhà cung cấp",
                                 "Số thẻ",
+                                "Tình trạng cấp phát",
                                 "Ngày nhập",
-                                "Người nhập",
-                                "",
+                                "Thao tác",
                               ]
                             : screen === "subscriptions"
                               ? [
@@ -1435,10 +1640,11 @@ export default function Operations({
                                   "Tình trạng",
                                   "",
                                 ]
-                              : screen === "handoffs"
+                              : showingHandoffs
                                 ? [
                                     "Mã phiếu giao",
                                     "Bãi nhận",
+                                    "Từ lô",
                                     "Người nhận tại bàn thẻ",
                                     "Số thẻ",
                                     "Ngày giao",
@@ -1455,9 +1661,10 @@ export default function Operations({
                                     "Người lập",
                                     "",
                                   ]
-                        ).map((h, i) => (
-                          <th key={i}>{h}</th>
-                        ))}
+                          ).map((h, i) => (
+                            <th key={i}>{h}</th>
+                          ))
+                        )}
                       </tr>
                     </thead>
                     <tbody>
@@ -1563,9 +1770,11 @@ export default function Operations({
                                 </tr>
                               )
                             })
-                          : screen === "imports"
-                            ? slice(scopedRecords(state.lots) as Lot[]).map(
-                                (l) => (
+                          : screen === "imports" && !showingHandoffs
+                            ? slice(lotRecords).map((l) => {
+                                const summary = lotSummary(state, l)
+                                const readyCount = summary.readyTransientCards.length
+                                return (
                                   <tr key={l.id}>
                                     <td>
                                       <Button
@@ -1577,6 +1786,9 @@ export default function Operations({
                                       >
                                         {l.id}
                                       </Button>
+                                      {l.batchGroup && (
+                                        <span className="estate-code">{l.batchGroup}</span>
+                                      )}
                                     </td>
                                     <td>
                                       {l.park}
@@ -1587,30 +1799,77 @@ export default function Operations({
                                         }
                                       </span>
                                     </td>
+                                    <td>
+                                      <span className={summary.type === "VIP" ? "vip-label" : ""}>
+                                        {summary.type}
+                                      </span>
+                                    </td>
                                     <td>{l.supplier}</td>
                                     <td>
                                       <strong>{fmt(l.ids.length)}</strong> thẻ
                                     </td>
-                                    <td>{date(l.date)}</td>
-                                    <td>Admin Local</td>
                                     <td>
-                                      <Button
-                                        variant="ghost"
-                                        aria-label={`Chi tiết lô ${l.id}`}
-                                        onClick={() =>
-                                          setRecord({ kind: "lot", id: l.id })
-                                        }
-                                      >
-                                        <ChevronRight size={15} />
-                                      </Button>
+                                      {summary.inStockCount === l.ids.length ? (
+                                        <Badge tone="blue">
+                                          Còn {fmt(summary.inStockCount)}/{fmt(l.ids.length)} trong kho
+                                        </Badge>
+                                      ) : summary.inStockCount > 0 ? (
+                                        <>
+                                          <Badge tone="amber">
+                                            Còn {fmt(summary.inStockCount)}/{fmt(l.ids.length)} trong kho
+                                          </Badge>
+                                          <span className="estate-code">
+                                            Đã cấp {fmt(summary.circulatingCount)}
+                                            {summary.lostCount ? ` · Mất/hỏng ${fmt(summary.lostCount)}` : ""}
+                                          </span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Badge tone={summary.lostCount === l.ids.length ? "red" : "green"}>
+                                            {summary.lostCount === l.ids.length ? "Mất / hỏng hết" : "Đã cấp hết"}
+                                          </Badge>
+                                          {summary.lostCount > 0 && summary.lostCount < l.ids.length && (
+                                            <span className="estate-code">
+                                              Đã cấp {fmt(summary.circulatingCount)} · Mất/hỏng {fmt(summary.lostCount)}
+                                            </span>
+                                          )}
+                                        </>
+                                      )}
+                                    </td>
+                                    <td>{date(l.date)}</td>
+                                    <td>
+                                      <div className="op-row-actions">
+                                        {summary.isTransient && (
+                                          <Button
+                                            variant="ghost"
+                                            disabled={!readyCount}
+                                            title={
+                                              readyCount
+                                                ? `Giao thẻ vãng lai từ lô ${l.id} cho bàn thẻ`
+                                                : "Không còn thẻ vãng lai Trong kho thuộc lô này"
+                                            }
+                                            onClick={() => openLotHandoff(l)}
+                                          >
+                                            <ArrowUpRight size={14} />
+                                            Giao thẻ vãng lai
+                                          </Button>
+                                        )}
+                                        <Button
+                                          variant="ghost"
+                                          aria-label={`Chi tiết lô ${l.id}`}
+                                          onClick={() =>
+                                            setRecord({ kind: "lot", id: l.id })
+                                          }
+                                        >
+                                          <ChevronRight size={15} />
+                                        </Button>
+                                      </div>
                                     </td>
                                   </tr>
-                                ),
-                              )
-                            : screen === "handoffs"
-                              ? slice(
-                                  scopedRecords(state.handoffs) as Handoff[],
-                                ).map((h) => (
+                                )
+                              })
+                            : showingHandoffs
+                              ? slice(handoffRecords).map((h) => (
                                   <tr key={h.id}>
                                     <td>
                                       <Button
@@ -1626,7 +1885,30 @@ export default function Operations({
                                         {h.id}
                                       </Button>
                                     </td>
-                                    <td>{h.park}</td>
+                                    <td>
+                                      {h.park}
+                                      <span className="estate-code">
+                                        {
+                                          estates.find((e) => e.id === h.estate)
+                                            ?.short
+                                        }
+                                      </span>
+                                    </td>
+                                    <td>
+                                      {h.lotId ? (
+                                        <Button
+                                          variant="link"
+                                          className="op-code"
+                                          onClick={() =>
+                                            setRecord({ kind: "lot", id: h.lotId! })
+                                          }
+                                        >
+                                          {h.lotId}
+                                        </Button>
+                                      ) : (
+                                        <span className="muted">Nhiều lô / Kho bãi</span>
+                                      )}
+                                    </td>
                                     <td>{h.recipient}</td>
                                     <td>
                                       <strong>{h.ids.length}</strong> thẻ
@@ -1848,8 +2130,20 @@ export default function Operations({
                             variant="link"
                             onClick={() =>
                               workbook("MauNhapKho", [
-                                { "Mã thẻ": "0000001001", "Mã thẻ mặt trước": "00001", "Mã thẻ mặt sau": "00101", "Kiểu thẻ": "Thẻ Mifare" },
-                                { "Mã thẻ": "0000001002", "Mã thẻ mặt trước": "00002", "Mã thẻ mặt sau": "00102", "Kiểu thẻ": "Thẻ Proximity" },
+                                {
+                                  "Mã thẻ": "0000001001",
+                                  "Kho bãi nhận": parks[0].label,
+                                  "Mã thẻ mặt trước": "00001",
+                                  "Mã thẻ mặt sau": "00101",
+                                  "Kiểu thẻ": "Thẻ Mifare",
+                                },
+                                {
+                                  "Mã thẻ": "0000001002",
+                                  "Kho bãi nhận": parks[1].label,
+                                  "Mã thẻ mặt trước": "00002",
+                                  "Mã thẻ mặt sau": "00102",
+                                  "Kiểu thẻ": "Thẻ Proximity",
+                                },
                               ])
                             }
                           >
@@ -1861,10 +2155,10 @@ export default function Operations({
                             onClick={() => {
                               setImportRows(
                                 checkRows([
-                                  "DEMO-NEW-1001",
-                                  "DEMO-NEW-1002",
-                                  state.cards[0].id,
-                                  "DEMO-NEW-1002",
+                                  { id: "DEMO-NEW-1001", parkKey: "A:0", frontCode: "01001", rearCode: "R1001", technology: "Thẻ Mifare", error: "" },
+                                  { id: "DEMO-NEW-1002", parkKey: "A:0", frontCode: "01002", rearCode: "R1002", technology: "Thẻ Mifare", error: "" },
+                                  { id: "DEMO-NEW-2001", parkKey: "A:1", frontCode: "02001", rearCode: "R2001", technology: "Thẻ Proximity", error: "" },
+                                  { id: state.cards[0].id, parkKey: "A:0", frontCode: "", rearCode: "", technology: "Thẻ Mifare", error: "" },
                                 ]),
                               )
                               setFileName("Danh_sach_the_minh_hoa.xlsx")
@@ -1885,7 +2179,11 @@ export default function Operations({
                       <div>
                         <Heading>Kết quả kiểm tra danh sách thẻ</Heading>
                         <span className="muted">
-                          {importMethod === "manual" ? "Nhập trực tiếp" : fileName} · {park?.label} · {editor.supplier || "Không ghi nhận nhà cung cấp"}
+                          {importMethod === "manual" ? "Nhập trực tiếp" : fileName} ·{" "}
+                          {importGroups.length > 1
+                            ? `Tự động tách thành ${importGroups.length} lô theo kho bãi nhận`
+                            : importGroups[0]?.park.label || park?.label || "Chưa chọn kho bãi"}{" "}
+                          · {editor.supplier || "Không ghi nhận nhà cung cấp"}
                         </span>
                       </div>
                       <Button onClick={() => setImportStage(0)}>
@@ -1893,6 +2191,17 @@ export default function Operations({
                         Sửa danh sách
                       </Button>
                     </div>
+                    {importGroups.length > 1 && (
+                      <div className="settings-info">
+                        <Warehouse size={16} />
+                        <span>
+                          Sẽ tự động tách thành <strong>{importGroups.length} lô nhập</strong>:{" "}
+                          {importGroups
+                            .map((g) => `${g.park.label} (${g.rows.length} thẻ)`)
+                            .join(" · ")}
+                        </span>
+                      </div>
+                    )}
                     <div className="op-validation-grid">
                       <div>
                         <span>Tổng số dòng</span>
@@ -1957,6 +2266,7 @@ export default function Operations({
                           <tr>
                             <th>STT</th>
                             <th>Mã thẻ</th>
+                            <th>Kho bãi nhận</th>
                             <th>Mã mặt trước</th><th>Mã mặt sau</th><th>Kiểu thẻ</th>
                             <th>Kiểm tra</th>
                             <th>Chi tiết phân tích</th>
@@ -1974,6 +2284,7 @@ export default function Operations({
                               <tr key={r.index}>
                                 <td>{r.index}</td>
                                 <td>{r.id || "—"}</td>
+                                <td>{findImportPark(r.parkKey || editor.parkKey)?.label || "Chưa chọn"}</td>
                                 <td>{r.frontCode || "—"}</td><td>{r.rearCode || "—"}</td><td>{r.technology || editor.technology || "Chưa chọn"}</td>
                                 <td>
                                   <Badge tone={r.error ? "red" : "green"}>
@@ -2324,19 +2635,51 @@ export default function Operations({
                         <span className="tab-counter">{selected.length}</span>
                       </Heading>
                       <span className="muted">
-                        Chỉ nhận thẻ vãng lai đang trong kho của bãi đã chọn
+                        {handoffSourceLot
+                          ? `Giao từ lô ${handoffSourceLot.id} (còn ${fmt(handoffLotReadyCards.length)} thẻ vãng lai Trong kho) — có thể giao hết hoặc chọn một phần`
+                          : "Chỉ nhận thẻ vãng lai đang trong kho của bãi đã chọn"}
                       </span>
                     </div>
-                    <Button
-                      disabled={!park}
-                      onClick={() => {
-                        setPickerQuery("")
-                        setPicker(true)
-                      }}
-                    >
-                      <Plus size={14} />
-                      Chọn từ kho
-                    </Button>
+                    <div className="op-row-actions">
+                      {handoffSourceLot && handoffLotReadyCards.length > 0 && (
+                        <>
+                          <Button
+                            variant="ghost"
+                            disabled={handoffLotReadyCards.every((c) => selected.includes(c.id))}
+                            onClick={() => {
+                              setSelected((old) => [
+                                ...new Set([...old, ...handoffLotReadyCards.map((c) => c.id)]),
+                              ])
+                              setDirty(true)
+                            }}
+                          >
+                            Chọn hết {fmt(handoffLotReadyCards.length)} thẻ của lô
+                          </Button>
+                          {selected.length > 0 && (
+                            <Button
+                              variant="ghost"
+                              onClick={() => {
+                                setSelected([])
+                                setDirty(true)
+                              }}
+                            >
+                              Bỏ chọn hết
+                            </Button>
+                          )}
+                        </>
+                      )}
+                      <Button
+                        disabled={!park}
+                        onClick={() => {
+                          setPickerQuery("")
+                          setPickerIncludeOtherLots(false)
+                          setPicker(true)
+                        }}
+                      >
+                        <Plus size={14} />
+                        {handoffSourceLot ? "Chọn trong lô / kho" : "Chọn từ kho"}
+                      </Button>
+                    </div>
                   </div>
                   <div className="op-handoff-scan">
                     <Textarea
@@ -2430,9 +2773,8 @@ export default function Operations({
                   <Button
                     variant="primary"
                     disabled={
-                      !park ||
                       (importMethod === "excel" && !editor.supplier.trim()) ||
-                      !importRows.length ||
+                      !importRows.some((r) => r.id.trim()) ||
                       fileBusy
                     }
                     onClick={() => setImportStage(1)}
@@ -2479,10 +2821,12 @@ export default function Operations({
           wide
           title={
             editor?.kind === "handoff"
-              ? "Chọn thẻ vãng lai trong kho"
+              ? handoffSourceLot
+                ? `Chọn thẻ vãng lai · Lô ${handoffSourceLot.id}`
+                : "Chọn thẻ vãng lai trong kho"
               : "Chọn thẻ để kích hoạt"
           }
-          subtitle={`${park?.label || "Chưa chọn kho bãi"} · ${candidates.length} thẻ sẵn sàng`}
+          subtitle={`${park?.label || "Chưa chọn kho bãi"} · ${pickerSource.length} thẻ sẵn sàng`}
           onClose={() => setPicker(false)}
           footer={
             <>
@@ -2505,6 +2849,16 @@ export default function Operations({
               aria-label="Tìm thẻ trong kho"
             />
           </div>
+          {editor?.kind === "handoff" && handoffSourceLot && candidates.length > handoffLotReadyCards.length && (
+            <Label className="op-check mb-3">
+              <Input
+                type="checkbox"
+                checked={pickerIncludeOtherLots}
+                onChange={(e) => setPickerIncludeOtherLots(e.target.checked)}
+              />
+              Hiện thêm thẻ vãng lai Trong kho từ các lô khác cùng bãi ({candidates.length - handoffLotReadyCards.length} thẻ)
+            </Label>
+          )}
           {pickerCards.length ? (
             <div className="table-scroll op-picker-table">
               <table className="data-table">
@@ -3032,6 +3386,7 @@ export default function Operations({
               : record.kind === "handoff"
                 ? state.handoffs.find((x) => x.id === record.id)!
                 : state.incidents.find((x) => x.id === record.id)!
+          const lotInfo = record.kind === "lot" ? lotSummary(state, item as Lot) : null
           const ids = "ids" in item ? item.ids : [item.cardId]
           return (
             <Overlay
@@ -3074,6 +3429,18 @@ export default function Operations({
                     <Download size={14} />
                     Tải chi tiết
                   </Button>
+                  {lotInfo && lotInfo.readyTransientCards.length > 0 && (
+                    <Button
+                      onClick={() => {
+                        const lot = item as Lot
+                        setRecord(null)
+                        openLotHandoff(lot)
+                      }}
+                    >
+                      <ArrowUpRight size={14} />
+                      Giao thẻ vãng lai ({fmt(lotInfo.readyTransientCards.length)})
+                    </Button>
+                  )}
                   <Button variant="primary" onClick={() => setRecord(null)}>
                     Đóng
                   </Button>
@@ -3089,11 +3456,28 @@ export default function Operations({
                     ? [
                         ["Kho bãi", item.park],
                         ["Nhà cung cấp", item.supplier],
-                        ["Cách nhập", item.method === "manual" ? "Nhập trực tiếp" : item.method === "excel" ? "Nhập từ Excel" : "Theo lô"],
+                        ["Loại thẻ", lotInfo?.type || "—"],
+                        [
+                          "Cách nhập",
+                          item.opening
+                            ? "Số dư đầu kỳ"
+                            : item.method === "manual"
+                              ? "Nhập trực tiếp"
+                              : item.method === "excel"
+                                ? "Nhập từ Excel"
+                                : "Theo lô",
+                        ],
+                        [
+                          "Tình trạng cấp phát",
+                          lotInfo
+                            ? `Còn ${fmt(lotInfo.inStockCount)}/${fmt(item.ids.length)} trong kho · Đã cấp ${fmt(lotInfo.circulatingCount)}${lotInfo.lostCount ? ` · Mất/hỏng ${fmt(lotInfo.lostCount)}` : ""}`
+                            : "—",
+                        ],
                       ]
                     : "recipient" in item
                       ? [
                           ["Bãi nhận", item.park],
+                          ["Từ lô nhập", item.lotId || "Nhiều lô / Kho bãi"],
                           ["Người nhận", item.recipient],
                           ["Ghi chú", item.note || "—"],
                         ]
@@ -3109,6 +3493,41 @@ export default function Operations({
                   </div>
                 ))}
               </div>
+              {lotInfo && lotInfo.handoffs.length > 0 && (
+                <div className="mb-4">
+                  <Heading level={3}>Phiếu giao bàn thẻ từ lô này ({lotInfo.handoffs.length})</Heading>
+                  <div className="table-scroll">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Mã phiếu giao</th>
+                          <th>Người nhận tại bàn thẻ</th>
+                          <th>Số thẻ giao</th>
+                          <th>Ngày giao</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {lotInfo.handoffs.map((h) => (
+                          <tr key={h.id}>
+                            <td>
+                              <Button
+                                variant="link"
+                                className="op-code"
+                                onClick={() => setRecord({ kind: "handoff", id: h.id })}
+                              >
+                                {h.id}
+                              </Button>
+                            </td>
+                            <td>{h.recipient}</td>
+                            <td>{fmt(h.ids.length)} thẻ</td>
+                            <td>{date(h.date)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>

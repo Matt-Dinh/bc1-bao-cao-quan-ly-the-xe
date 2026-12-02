@@ -687,3 +687,70 @@ export function lossBreakdown(f: Filters) {
   }
   return values
 }
+
+export interface LookupSort {
+  key: string
+  desc: boolean
+}
+
+const emptySortValue = (value: string) => !value || value === "—" || value === unknownTechnology
+
+function lookupSortValue(
+  card: Card,
+  event: CardEvent | undefined,
+  key: string,
+  asOf: string,
+): string | number {
+  switch (key) {
+    case "status":
+      return lookupCardStatus(card, asOf)
+    case "park":
+      return event?.park ?? card.park
+    case "estate":
+      return estates.find((e) => e.id === card.estate)?.name || ""
+    case "technology":
+      return card.technology || ""
+    case "alerts":
+      return card.alerts.map((id) => alertNames[id]).join(", ")
+    case "unused":
+      return card.unused
+    case "eventTime":
+      return event?.at || ""
+    case "movement":
+      return event ? stockMetricLabels[movementKinds.indexOf(event.kind as typeof movementKinds[number]) + 2] || event.kind : ""
+    case "before":
+      return event?.before?.status || ""
+    case "after":
+      return event?.after.status || ""
+    default: {
+      const value = card[key as keyof Card]
+      return typeof value === "number" ? value : String(value ?? "")
+    }
+  }
+}
+
+/** Sort card lookup rows by any displayed column, keeping empty/placeholder values at the end. */
+export function sortCardLookupRows<T extends { card: Card; event?: CardEvent }>(
+  rows: readonly T[],
+  sort: LookupSort,
+  asOf: string,
+): T[] {
+  if (!sort.key) return [...rows]
+  const dir = sort.desc ? -1 : 1
+  return [...rows].sort((a, b) => {
+    const av = lookupSortValue(a.card, a.event, sort.key, asOf)
+    const bv = lookupSortValue(b.card, b.event, sort.key, asOf)
+    if (typeof av === "number" && typeof bv === "number") {
+      if (av !== bv) return (av - bv) * dir
+      return a.card.id.localeCompare(b.card.id, "vi", { numeric: true })
+    }
+    const as = String(av),
+      bs = String(bv)
+    const aEmpty = emptySortValue(as),
+      bEmpty = emptySortValue(bs)
+    if (aEmpty !== bEmpty) return aEmpty ? 1 : -1
+    const cmp = as.localeCompare(bs, "vi", { numeric: true })
+    if (cmp !== 0) return cmp * dir
+    return a.card.id.localeCompare(b.card.id, "vi", { numeric: true })
+  })
+}

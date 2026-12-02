@@ -35,6 +35,7 @@ import {
   LayoutDashboard,
   ListFilter,
   LoaderCircle,
+  MapPin,
   Menu,
   Package,
   ParkingSquare,
@@ -44,6 +45,7 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  Signpost,
   SlidersHorizontal,
   TriangleAlert,
   Users,
@@ -138,6 +140,9 @@ import Behavior from "./Behavior"
 import { behaviorManagementTitle, behaviorOperations, behaviorOperationsTitle, behaviorReport, behaviorTitle, isBehaviorScreen } from "./behavior-routes"
 import type { BehaviorScreen } from "./behavior-routes"
 import { canEditEvent, canEditHoliday, canReadBehavior } from "./behavior-model"
+import Infrastructure from "./Infrastructure"
+import { infraMenus, isInfraScreen, seedInfraState } from "./infra-model"
+import type { InfraScreen } from "./infra-model"
 import { handoffModeStorageKey, initialHandoffLocation, modeAllowsScreen, modeHome } from "./handoff-mode"
 import type { HandoffMode } from "./handoff-mode"
 
@@ -155,11 +160,10 @@ const operationIcons = {
   customers: Users,
   vehicles: CarFront,
   services: Settings2,
-  handoffs: ArrowUpRight,
   lookup: Search,
   incidents: FileCheck2,
 }
-type ModuleScreen = ParkingScreen | RevenueScreen | BehaviorScreen
+type ModuleScreen = ParkingScreen | RevenueScreen | BehaviorScreen | InfraScreen
 interface LeaveTarget {
   report?: Screen
   operation?: OperationScreen
@@ -236,15 +240,16 @@ function App() {
   const modeAllows = (id: string) => modeAllowsScreen(handoffMode, id)
   const [parking, setParking] = useState<ModuleScreen | null>(() => {
     const value = startupParams.get("module")
-    return isParkingScreen(value) || isRevenueScreen(value) || isBehaviorScreen(value) ? value : null
+    return isParkingScreen(value) || isRevenueScreen(value) || isBehaviorScreen(value) || isInfraScreen(value) ? value : null
   })
   const [parkingParams, setParkingParams] = useState(() => {
     const params = new URLSearchParams(startupParams)
-    if (!isParkingScreen(params.get("module")) && !isRevenueScreen(params.get("module")) && !isBehaviorScreen(params.get("module"))) return new URLSearchParams()
+    if (!isParkingScreen(params.get("module")) && !isRevenueScreen(params.get("module")) && !isBehaviorScreen(params.get("module")) && !isInfraScreen(params.get("module"))) return new URLSearchParams()
     params.delete("module")
     params.delete("mode")
     return params
   })
+  const [infraState, setInfraState] = useState(seedInfraState)
   const [parkingAccess, setParkingAccess] = useState<ParkingAccess>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("vparking:parking:demo-access") ?? "null") as ParkingAccess | null
@@ -256,10 +261,14 @@ function App() {
   const [parkingDirty, setParkingDirty] = useState(false)
   const [operation, setOperation] = useState<OperationScreen | null>(() => {
     const value = startupParams.get("module")
+    if (value === "handoffs") return "imports"
     return operationMenus.some((m) => m.id === value)
       ? value as OperationScreen
       : null
   })
+  const [initialImportsTab] = useState<"lots" | "handoffs">(() =>
+    startupParams.get("module") === "handoffs" ? "handoffs" : "lots",
+  )
   const [operationDirty, setOperationDirty] = useState(false)
   const [operationFocus, setOperationFocus] = useState<string | null>(null)
   const [managementOrigin, setManagementOrigin] = useState<string | null>(null)
@@ -2146,10 +2155,27 @@ function App() {
       </Button>
     })
   }
+  function renderInfraConfigMenu() {
+    const icons: Record<"infra-parking-lots" | "infra-lanes", typeof ParkingSquare> = {
+      "infra-parking-lots": ParkingSquare,
+      "infra-lanes": Signpost,
+    }
+    return infraMenus
+      .filter((menu): menu is typeof infraMenus[0] | typeof infraMenus[1] => menu.group === "Cấu hình" && modeAllows(menu.id))
+      .map((menu) => {
+        const Icon = icons[menu.id]
+        const active = parking === menu.id
+        return <Button key={menu.id} variant="ghost" className={`subnav-item ${active ? "active" : ""}`}
+          aria-current={active ? "page" : undefined} onClick={() => chooseParking(menu.id)}>
+          <Icon size={15} /><span>{menu.title}</span>{active && <span className="active-dot" />}
+        </Button>
+      })
+  }
   const firstRevenueOperation = revenueMenus.find((menu) => menu.group === "Quản lý doanh thu" && modeAllows(menu.id) && revenueAccess(parkingAccess, menu.id))
   const firstParkingOperation = parkingMenus.find(menu => menu.group === "Quản lý chỗ đỗ" && menu.id !== "parking-alerts" && modeAllows(menu.id) && canOpen(parkingAccess, menu.id))
-  const firstConfiguration = modeAllows("settings") ? "settings" : parkingMenus.find(menu => menu.group === "Cấu hình" && modeAllows(menu.id) && canOpen(parkingAccess, menu.id))?.id ??
-    revenueMenus.find(menu => menu.group === "Cấu hình" && modeAllows(menu.id) && revenueAccess(parkingAccess, menu.id))?.id
+  const firstConfiguration = infraMenus.find((menu) => menu.group === "Cấu hình" && modeAllows(menu.id))?.id ??
+    (modeAllows("settings") ? "settings" : parkingMenus.find(menu => menu.group === "Cấu hình" && modeAllows(menu.id) && canOpen(parkingAccess, menu.id))?.id ??
+    revenueMenus.find(menu => menu.group === "Cấu hình" && modeAllows(menu.id) && revenueAccess(parkingAccess, menu.id))?.id)
 
   return (
     <div className={`app ${collapsed ? "sidebar-collapsed" : ""}`}>
@@ -2338,6 +2364,7 @@ function App() {
               <ChevronDown size={14} />
             </Button>
             <div className="subnav">
+              {renderInfraConfigMenu()}
               {modeAllows("settings") && <Button
                 variant="ghost"
                 className={`subnav-item ${
@@ -2356,6 +2383,16 @@ function App() {
               {renderRevenueMenu("Cấu hình")}
             </div>
           </div>}
+          {modeAllows("infra-locations") && <Button
+            variant="ghost"
+            className={`nav-item ${parking === "infra-locations" ? "active" : ""}`}
+            aria-current={parking === "infra-locations" ? "page" : undefined}
+            onClick={() => chooseParking("infra-locations")}
+          >
+            <MapPin size={18} />
+            <span>Quản lý khu vực</span>
+            {parking === "infra-locations" && <span className="active-dot" />}
+          </Button>}
         </nav>
         <div className="sidebar-bottom">
           <div className="support-card">
@@ -2528,6 +2565,7 @@ function App() {
           {operation === "lookup" && managementOrigin && <Button className="sm-back-link" variant="ghost" onClick={() => navigateManagement("subscriptions", managementOrigin)}><ArrowLeft size={14} />Quay lại thuê bao</Button>}
           <Operations
             screen={operation && isManagementScreen(operation) ? null : operation}
+            initialImportsTab={initialImportsTab}
             lookupResult={lookupResult}
             lookupFilters={lookupFilters}
             onLookupFilters={setLookupFilters}
@@ -2542,7 +2580,8 @@ function App() {
           />
           {parking && isParkingScreen(parking) && <Parking key={`${parkingAccess.role}/${parkingAccess.estate}`} screen={parking} params={parkingParams}
             access={parkingAccess} model={parkingModel} update={updateParking} navigate={chooseParking}
-            home={navigateHome} onDirty={setParkingDirty} notify={setToast} revenue={modeAllows("revenue-lookup") ? revenueModel : undefined}
+            home={navigateHome} onDirty={setParkingDirty} notify={setToast} revenue={modeAllows("revenue-close") ? revenueModel : undefined}
+            operations={sharedCards}
             tripUpdates={modeAllows(behaviorReport) ? behaviorTripUpdates : undefined} />}
           {parking && isRevenueScreen(parking) && <Revenue key={`${parking}/${parkingAccess.role}/${parkingAccess.estate}`}
             screen={parking} params={parkingParams} access={parkingAccess} model={parkingModel}
@@ -2556,6 +2595,11 @@ function App() {
             openTrips={(patch) => chooseParking("parking-trips", patch)}
             manageEvent={(id, origin) => chooseParking(behaviorOperations, { configView: "Sự kiện", focusEvent: id, fromEvent: origin })}
             backToReport={(origin) => chooseParking(behaviorReport, Object.fromEntries(new URLSearchParams(origin)))} />}
+          {parking && isInfraScreen(parking) && <Infrastructure key={`${parking}/${parkingAccess.role}/${parkingAccess.estate}`}
+            screen={parking} state={infraState} onChange={setInfraState}
+            access={parkingAccess} operations={sharedCards}
+            onNavigateServices={(serviceId) => navigateManagement("services", serviceId)}
+            notify={setToast} onDirty={setParkingDirty} />}
           <div hidden={!!operation || !!parking}>
             <div className="breadcrumbs">
               <span>{screen === "settings" ? "Cấu hình" : "Báo cáo"}</span>

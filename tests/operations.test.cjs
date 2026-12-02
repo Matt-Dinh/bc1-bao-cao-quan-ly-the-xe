@@ -6,7 +6,14 @@ const {
   cardStatuses,
   operationMenus,
   warehouseBalances,
+  lotSummary,
 } = require("/tmp/vparking-model-tests/operations-model.js")
+const {
+  checkCardImportRows,
+  groupImportRowsByPark,
+  resolveImportParkKey,
+} = require("/tmp/vparking-model-tests/card-import.js")
+const { sortCardLookupRows } = require("/tmp/vparking-model-tests/report-model.js")
 const { estates, today } = require("/tmp/vparking-model-tests/data.js")
 const incident = (cardId, kind = "Hỏng") => ({
   id: "BB-TEST-001",
@@ -296,10 +303,14 @@ test("lock and unlock require a reason and append audit entries", () => {
   )
 })
 
-test("navigation separates customers, warehouse overview and one card lookup", () => {
+test("navigation separates customers, warehouse overview, merged import/handoff and one card lookup", () => {
   assert.equal(
     operationMenus.find((menu) => menu.id === "inventory").title,
     "Kho thẻ theo bãi",
+  )
+  assert.equal(
+    operationMenus.find((menu) => menu.id === "imports").title,
+    "Nhập & giao thẻ",
   )
   assert.equal(
     operationMenus.find((menu) => menu.id === "subscriptions").group,
@@ -309,9 +320,182 @@ test("navigation separates customers, warehouse overview and one card lookup", (
     operationMenus
       .filter((menu) => menu.group === "Quản lý thẻ")
       .map((menu) => menu.id),
-    ["inventory", "imports", "handoffs", "lookup", "incidents"],
+    ["inventory", "imports", "lookup", "incidents"],
   )
   assert.equal(operationMenus.filter((menu) => menu.id === "lookup").length, 1)
+})
+
+test("multi-park batch import splits into per-park lots and validates ambiguous park names", () => {
+  const state = seedOperations()
+  const rows = [
+    { id: "SPLIT-001", parkKey: resolveImportParkKey(`${estates[0].parks[0]} · ${estates[0].short}`), technology: "Thẻ Mifare", error: "" },
+    { id: "SPLIT-002", parkKey: "", technology: "Thẻ Mifare", error: "" },
+    { id: "SPLIT-003", parkKey: resolveImportParkKey("Hầm B2 - S2"), technology: "Thẻ Proximity", error: "" },
+    { id: "SPLIT-BAD", parkKey: resolveImportParkKey("Bãi ngoài trời"), technology: "Thẻ Mifare", error: "" },
+  ]
+  const checked = checkCardImportRows(rows, state.cards, "", "A:0")
+  assert.equal(checked[0].error, "")
+  assert.equal(checked[1].error, "")
+  assert.equal(checked[2].error, "")
+  assert.match(checked[3].error, /Tên bãi trùng/)
+
+  const groups = groupImportRowsByPark(checked, "A:0")
+  assert.equal(groups.length, 2)
+  assert.equal(groups[0].park.key, "A:0")
+  assert.equal(groups[0].rows.length, 2)
+  assert.equal(groups[1].park.key, "A:1")
+  assert.equal(groups[1].rows.length, 1)
+
+  const items = groups.map((group, idx) => ({
+    kind: "import",
+    lot: {
+      id: `LO-SPLIT-${idx + 1}`,
+      estate: group.park.estate,
+      park: group.park.park,
+      supplier: "NCC Test",
+      date: today,
+      ids: group.rows.map((r) => r.id),
+      batchGroup: "Đợt nhập test",
+    },
+    type: "Vãng lai",
+    vehicle: "Ô tô",
+    details: group.rows.map((r) => ({ id: r.id, technology: r.technology })),
+  }))
+  const next = applyOperation(state, { kind: "importBatch", items })
+  assert.equal(next.cards.find((c) => c.id === "SPLIT-001").park, estates[0].parks[0])
+  assert.equal(next.cards.find((c) => c.id === "SPLIT-002").park, estates[0].parks[0])
+  assert.equal(next.cards.find((c) => c.id === "SPLIT-003").park, estates[0].parks[1])
+  assert.equal(next.lots.some((l) => l.id === "LO-SPLIT-1"), true)
+  assert.equal(next.lots.some((l) => l.id === "LO-SPLIT-2"), true)
+})
+
+test("lot-level transient handoff supports partial/full delivery and re-enables after card return", () => {
+  const state = seedOperations()
+  // Every lot (including opening-stock lots) contains strictly one card type
+  assert.ok(state.lots.some((l) => l.opening))
+  for (const l of state.lots) {
+    const types = new Set(lotSummary(state, l).cards.map((c) => c.type))
+    assert.equal(types.size, 1, `Lot ${l.id} should contain a single card type`)
+  }
+
+  const imported = applyOperation(state, {
+    kind: "import",
+    lot: {
+      id: "LO-PARTIAL-001",
+      estate: "A",
+      park: estates[0].parks[0],
+      supplier: "NCC Vãng lai",
+      date: today,
+      ids: ["VL-P-001", "VL-P-002", "VL-P-003"],
+    },
+    type: "Vãng lai",
+    vehicle: "Ô tô",
+  })
+  const lot = imported.lots.find((l) => l.id === "LO-PARTIAL-001")
+  assert.equal(lotSummary(imported, lot).readyTransientCards.length, 3)
+
+  // Partial handoff: 2 of 3 cards
+  const partial = applyOperation(imported, {
+    kind: "handoff",
+    handoff: {
+      id: "BG-PARTIAL-001",
+      lotId: lot.id,
+      estate: lot.estate,
+      park: lot.park,
+      recipient: "Ca trưởng B1",
+      date: today,
+      ids: ["VL-P-001", "VL-P-002"],
+      note: "Giao đợt 1",
+    },
+  })
+  const afterPartial = lotSummary(partial, lot)
+  assert.equal(afterPartial.inStockCount, 1)
+  assert.equal(afterPartial.circulatingCount, 2)
+  assert.equal(afterPartial.lostCount, 0)
+  assert.equal(afterPartial.readyTransientCards.length, 1)
+  assert.equal(afterPartial.readyTransientCards[0].id, "VL-P-003")
+  assert.equal(afterPartial.handoffs.length, 1)
+
+  // Deliver remaining 1 card -> lot is fully handed off
+  const full = applyOperation(partial, {
+    kind: "handoff",
+    handoff: {
+      id: "BG-PARTIAL-002",
+      lotId: lot.id,
+      estate: lot.estate,
+      park: lot.park,
+      recipient: "Ca trưởng B1",
+      date: today,
+      ids: ["VL-P-003"],
+      note: "Giao đợt 2",
+    },
+  })
+  assert.equal(lotSummary(full, lot).inStockCount, 0)
+  assert.equal(lotSummary(full, lot).circulatingCount, 3)
+  assert.equal(lotSummary(full, lot).readyTransientCards.length, 0)
+  assert.equal(lotSummary(full, lot).handoffs.length, 2)
+
+  // Return 1 card to warehouse -> lot immediately becomes deliverable again
+  const returned = applyOperation(full, {
+    kind: "return",
+    cardId: "VL-P-001",
+    checked: true,
+    result: "pass",
+    reason: "Thu hồi thẻ dư sau sự kiện",
+  })
+  assert.equal(lotSummary(returned, lot).inStockCount, 1)
+  assert.equal(lotSummary(returned, lot).circulatingCount, 2)
+  assert.equal(lotSummary(returned, lot).readyTransientCards.length, 1)
+  assert.equal(lotSummary(returned, lot).readyTransientCards[0].id, "VL-P-001")
+
+  // Monthly/VIP lot tracks progressive activation & damaged cards too
+  const monthlyLot = applyOperation(state, {
+    kind: "import",
+    lot: {
+      id: "LO-MONTHLY-001",
+      estate: "A",
+      park: estates[0].parks[0],
+      supplier: "NCC Thuê bao",
+      date: today,
+      ids: ["TB-LOT-001", "TB-LOT-002"],
+    },
+    type: "Thuê bao tháng",
+    vehicle: "Ô tô",
+  })
+  const mLot = monthlyLot.lots.find((l) => l.id === "LO-MONTHLY-001")
+  assert.equal(lotSummary(monthlyLot, mLot).inStockCount, 2)
+  assert.equal(lotSummary(monthlyLot, mLot).circulatingCount, 0)
+  assert.equal(lotSummary(monthlyLot, mLot).transientCards.length, 0)
+  const activated = applyOperation(monthlyLot, {
+    kind: "activate",
+    subscription: {
+      id: "TB-LOT-SUB-1",
+      cardId: "TB-LOT-001",
+      owner: "Nguyễn Văn A",
+      phone: "0901234567",
+      plate: "30A-999.88",
+      type: "Thuê bao tháng",
+      group: "Cư dân",
+      apartment: "S1-1001",
+      contract: "",
+      contractEnd: "",
+      effectiveFrom: today,
+      expiry: "2026-12-31",
+      ended: false,
+    },
+    park: mLot.park,
+    vehicle: "Ô tô",
+    replacement: false,
+    reason: "",
+  })
+  const damaged = applyOperation(activated, {
+    kind: "incident",
+    incident: { ...incident("TB-LOT-002", "Hỏng"), id: "BB-LOT-DMG-1", fromReturn: false },
+  })
+  const mSummary = lotSummary(damaged, mLot)
+  assert.equal(mSummary.inStockCount, 0)
+  assert.equal(mSummary.circulatingCount, 1)
+  assert.equal(mSummary.lostCount, 1)
 })
 
 test("ready-stock calculation groups available cards by site, type and vehicle", () => {
@@ -400,4 +584,33 @@ test("an empty warehouse stays visible with zero ready cards", () => {
   const balances = warehouseBalances([])
   assert.equal(balances.length, 9)
   assert.ok(balances.every((row) => row.stock === 0))
+})
+
+test("card lookup sorting orders by id, status, timestamps and numeric fields with empty values last", () => {
+  const base = seedOperations().cards[0]
+  const rows = [
+    { card: { ...base, id: "C-10", status: "Trong kho", owner: "—", unused: 0, createdAt: "2026-10-02T08:00:00Z" } },
+    { card: { ...base, id: "C-2", status: "Đang hoạt động", owner: "An", unused: 12, createdAt: "2026-10-01T08:00:00Z" } },
+    { card: { ...base, id: "C-1", status: "Khóa", owner: "Bình", unused: 3, createdAt: "2026-10-03T08:00:00Z" } },
+  ]
+  assert.deepEqual(
+    sortCardLookupRows(rows, { key: "id", desc: false }, today).map((r) => r.card.id),
+    ["C-1", "C-2", "C-10"],
+  )
+  assert.deepEqual(
+    sortCardLookupRows(rows, { key: "id", desc: true }, today).map((r) => r.card.id),
+    ["C-10", "C-2", "C-1"],
+  )
+  assert.deepEqual(
+    sortCardLookupRows(rows, { key: "owner", desc: false }, today).map((r) => r.card.id),
+    ["C-2", "C-1", "C-10"],
+  )
+  assert.deepEqual(
+    sortCardLookupRows(rows, { key: "createdAt", desc: true }, today).map((r) => r.card.id),
+    ["C-1", "C-10", "C-2"],
+  )
+  assert.deepEqual(
+    sortCardLookupRows(rows, { key: "unused", desc: true }, today).map((r) => r.card.id),
+    ["C-2", "C-1", "C-10"],
+  )
 })

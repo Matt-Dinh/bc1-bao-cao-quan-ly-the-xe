@@ -9,6 +9,16 @@ import { revenueMatches, revenueValues } from "./revenue-filter-values"
 export type RevenueDrill = { label: string; source?: string; estate?: string; site?: string; vehicle?: string; day?: string; shift?: string; policy?: string; review?: string; reason?: string; unit?: string; unitType?: string; amount?: string; month?: string; group?: string; countOnly?: string; freeOnly?: string }
 export const revenueLookupKeys = ["source", "amount", "balance", "shift", "policy", "review", "reason", "unit", "unitType", "month", "group", "countOnly", "freeOnly", "closeStatus"] as const
 export type RevenueLookupKey = typeof revenueLookupKeys[number]
+export const nonTripRevenueSources = new Set(["VG", "MT", "CT", "DC"])
+export const revenueTripViewKeys = ["source", "amount", "balance", "shift", "policy", "review", "reason", "unit", "unitType", "countOnly", "freeOnly", "closeStatus"] as const
+export const isNonTripSourceFilter = (source: string) => {
+  const values = revenueValues(source)
+  return values.length > 0 && values.every((value) => nonTripRevenueSources.has(value))
+}
+export const revenueDrillTarget = (drill: RevenueDrill): "revenue-close" | "parking-trips" =>
+  drill.month || isNonTripSourceFilter(drill.source ?? "") ? "revenue-close" : "parking-trips"
+export const isTripRevenueView = (params: URLSearchParams) =>
+  params.get("revView") === "1" || params.has("detail") || revenueTripViewKeys.some((key) => Boolean(params.get(key)))
 export const measureOptions = [
   ...amountKeys.map((value) => ({ value, label: amountLabels[value] })),
   ...methods.map((method) => ({ value: `${method} (₫)`, label: `Tiền thu · ${method}` })),

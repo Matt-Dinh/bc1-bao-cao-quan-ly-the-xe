@@ -380,6 +380,7 @@ export default function ParkingDashboard({
   const [popupPage, setPopupPage] = useState(1)
   const [popupSize, setPopupSize] = useState(20)
   const [showRatios, setShowRatios] = useState(false)
+  const [activeSlice, setActiveSlice] = useState("")
   const chartRef = useRef<HTMLDivElement>(null)
   const security = access.role === "security"
   const detailDayParam = params.get("flowDay")
@@ -1336,15 +1337,46 @@ export default function ParkingDashboard({
           total: site.total,
           ids: [site.id],
         }))),
-  ]
-  const usageScale =
-    Math.max(
-      1.15,
-      ...chartUnits.flatMap(({ total }) => [
-        total.occupancy ?? 0,
-        total.attainment ?? 0,
-      ]),
-    ) * 1.05
+  ].map((unit) => {
+    const occ = unit.total.occupancy
+    const att = unit.total.attainment
+    const target =
+      unit.total.plannedHours === null || occ === null
+        ? null
+        : att !== null && att > 0
+          ? occ / att
+          : ratio(unit.total.plannedHours, unit.total.maxHours)
+    return { ...unit, target }
+  })
+  const bulletScale = Math.max(
+    1,
+    ...chartUnits.flatMap(({ total: row, target }) => [
+      row.occupancy ?? 0,
+      target ?? 0,
+    ]),
+  )
+  const durationColors = ["#7da8e3", "#3e9c8c", "#4b73bd", "#df9d48", "#c95b73"]
+  const donutRadius = 64
+  const donutCircumference = 2 * Math.PI * donutRadius
+  const donutSlices = (() => {
+    let offset = 0
+    const totalCount = duration.departed.length
+    return duration.groups.map(({ label, trips }, index) => {
+      const share = totalCount > 0 ? trips.length / totalCount : 0
+      const length = share * donutCircumference
+      const slice = {
+        label,
+        count: trips.length,
+        share,
+        color: durationColors[index % durationColors.length],
+        length,
+        offset,
+        bucket: index + 1,
+      }
+      offset += length
+      return slice
+    })
+  })()
   const dailyPoints = data.daily.map((row) => ({
     id: row.day,
     label: row.day.slice(8),
@@ -1448,96 +1480,344 @@ export default function ParkingDashboard({
               title="Lấp đầy và đạt kế hoạch"
               description={scope}
               icon={<BarChart3 size={18} />}
-              note="Chọn thanh để xem bảng số liệu, chọn tỷ lệ để xem các lượt xe. Nét đứt đánh dấu mốc 100%."
+              note={hasHolidayDays
+                ? "Chọn thanh để xem bảng số liệu, chọn tỷ lệ để tra cứu lượt xe. Vạch cam đánh dấu mốc kế hoạch; ngày lễ lấy theo Sự kiện và ngày lễ → Ngày lễ."
+                : "Chọn thanh để xem bảng số liệu, chọn tỷ lệ để tra cứu lượt xe. Vạch cam đánh dấu mốc kế hoạch; kỳ đang xem không có ngày lễ."}
               details={() => open({ kind: "use" })}
             >
-              <div className="parking-utilization">
-                {chartUnits.map((unit) => (
-                  <div className="parking-util-row" key={unit.id}>
-                    <strong title={unit.label}>{unit.label}</strong>
-                    <div
-                      className="parking-util-tracks"
-                      style={
-                        {
-                          "--mark": `${100 / usageScale}%`,
-                        } as React.CSSProperties
-                      }
+              <div className="parking-bullet-axis" aria-hidden="true">
+                <span />
+                <div className="parking-bullet-ticks">
+                  {[0, 0.25, 0.5, 0.75, 1].map((tick) => (
+                    <span
+                      key={tick}
+                      style={{ left: `${(tick / bulletScale) * 100}%` }}
                     >
-                      {([
-                        ["Lấp đầy", unit.total.occupancy, chartColors[0]],
-                        ["Đạt kế hoạch", unit.total.attainment, chartColors[1]],
-                      ] as const).map(([label, value, color]) => (
-                        <div className="parking-util-series" key={label}>
-                          {value === null ? (
-                            <small>
-                              {label === "Đạt kế hoạch" &&
-                              unit.total.plannedHours === null
+                      {Math.round(tick * 100)}%
+                    </span>
+                  ))}
+                </div>
+                <span />
+              </div>
+              <div className="parking-utilization">
+                {chartUnits.map((unit) => {
+                  const occ = unit.total.occupancy
+                  const att = unit.total.attainment
+                  const target = unit.target
+                  const metPlan = att !== null && att >= 1
+                  return (
+                    <div
+                      className={`parking-bullet-row${unit.id === "total" ? " is-total" : ""}`}
+                      key={unit.id}
+                    >
+                      <strong title={unit.label}>{unit.label}</strong>
+                      {occ === null ? (
+                        <div className="parking-bullet-empty">Chưa khai báo</div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="parking-bullet-track"
+                          title={[
+                            unit.label,
+                            `Lấp đầy ${pct(occ)}`,
+                            att !== null
+                              ? `Đạt ${pct(att)} kế hoạch`
+                              : unit.total.plannedHours === null
                                 ? "Chưa khai báo kế hoạch"
-                                : "—"}
-                            </small>
-                          ) : (
-                            <>
-                              <button type="button" className="parking-util-bar"
-                                style={{ background: color, width: `${(value / usageScale) * 100}%` }}
-                                title={`${unit.label} · ${label} · Xem bảng số liệu`}
-                                aria-label={`${unit.label} · ${label} · Xem bảng số liệu`}
-                                onClick={() => open({ kind: "use", ids: unit.ids })} />
-                              {countLink(value, label === "Lấp đầy" ? "parked" : "planned", label,
-                                { sites: unit.ids }, pct(value))}
-                            </>
+                                : "",
+                            "Bấm để xem bảng số liệu",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                          aria-label={`${unit.label} · Lấp đầy ${pct(occ)} · Xem bảng số liệu`}
+                          onClick={() => open({ kind: "use", ids: unit.ids })}
+                        >
+                          <span
+                            className="parking-bullet-fill"
+                            style={{
+                              width: `${Math.min(100, (occ / bulletScale) * 100)}%`,
+                            }}
+                          />
+                          {target !== null && (
+                            <span
+                              className="parking-bullet-target"
+                              style={{
+                                left: `${Math.min(100, (target / bulletScale) * 100)}%`,
+                              }}
+                            />
                           )}
-                        </div>
-                      ))}
+                        </button>
+                      )}
+                      <div className="parking-bullet-values">
+                        <span className="parking-bullet-occ">
+                          {occ === null
+                            ? "—"
+                            : countLink(
+                                occ,
+                                "parked",
+                                "Lấp đầy",
+                                { sites: unit.ids },
+                                pct(occ),
+                              )}
+                        </span>
+                        <span className="parking-bullet-sep" aria-hidden="true">
+                          ·
+                        </span>
+                        <span
+                          className={`parking-bullet-plan${metPlan ? " is-met" : ""}`}
+                        >
+                          {att !== null ? (
+                            countLink(
+                              att,
+                              "planned",
+                              "Đạt kế hoạch",
+                              { sites: unit.ids },
+                              `Đạt ${pct(att)} KH`,
+                            )
+                          ) : unit.total.plannedHours === null ? (
+                            <small>Chưa có KH</small>
+                          ) : (
+                            "—"
+                          )}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
               <Legend
                 entries={[
-                  ["Lấp đầy", chartColors[0]],
-                  ["Đạt kế hoạch", chartColors[1]],
+                  ["Lấp đầy thực tế", chartColors[0]],
+                  ["Mốc kế hoạch", "#df8722"],
+                  ["Công suất tối đa (100%)", "#e6ecf4"],
                 ]}
               />
+              <div className="parking-daytype-strip">
+                <div className="parking-daytype-head">
+                  <span>
+                    <CalendarDays size={13} />
+                    <strong>Lấp đầy theo loại ngày</strong>
+                    {total.occupancy !== null && (
+                      <em className="parking-daytype-avg">
+                        Cả kỳ {pct(total.occupancy)}
+                      </em>
+                    )}
+                  </span>
+                  <TextLink onClick={() => open({ kind: "day-type" })}>
+                    Bảng loại ngày
+                  </TextLink>
+                </div>
+                <div className="parking-daytype-grid">
+                  {dayTypes.map((label, index) => {
+                    const row = data.dayGroups.find(
+                      (group) => group.label === label,
+                    )
+                    const action = lookupAction(
+                      (row?.occupancy ?? 0) > 0,
+                      "parked",
+                      label,
+                      { dayKind: label },
+                    )
+                    const delta =
+                      row?.occupancy != null && total.occupancy != null
+                        ? (row.occupancy - total.occupancy) * 100
+                        : null
+                    const content = (
+                      <>
+                        <div className="parking-daytype-top">
+                          <span>
+                            <i style={{ background: chartColors[index] }} />
+                            {label}
+                          </span>
+                          <small>
+                            {row ? `${row.days.length} ngày` : "0 ngày"}
+                          </small>
+                        </div>
+                        <div className="parking-daytype-main">
+                          <strong>{pct(row?.occupancy ?? null)}</strong>
+                          {delta !== null && Math.abs(delta) >= 0.05 && (
+                            <span
+                              className={`parking-daytype-delta${delta > 0 ? " up" : " down"}`}
+                            >
+                              {delta > 0 ? "+" : ""}
+                              {numberText(delta, 1)}%
+                            </span>
+                          )}
+                        </div>
+                        <div className="parking-daytype-sub">
+                          {row
+                            ? `${numberText(row.incoming / row.days.length)} xe vào/ngày`
+                            : "Không có trong kỳ"}
+                        </div>
+                      </>
+                    )
+                    return action ? (
+                      <button
+                        type="button"
+                        key={label}
+                        className="parking-daytype-item is-clickable"
+                        onClick={action}
+                        title={`${label} · Lấp đầy ${pct(row?.occupancy ?? null)} · Tra cứu lượt xe`}
+                      >
+                        {content}
+                      </button>
+                    ) : (
+                      <div key={label} className="parking-daytype-item is-empty">
+                        {content}
+                      </div>
+                    )
+                  })}
+                </div>
+                {!hasHolidayDays && holidayOutsidePeriod && (
+                  <div className="parking-holiday-period">
+                    <span>
+                      Ngày lễ gần kỳ này nhất ·{" "}
+                      {date(holidayOutsidePeriod.effective)}
+                    </span>
+                    <Button
+                      variant="link"
+                      onClick={() => {
+                        const start = shiftDay(
+                          holidayOutsidePeriod.effective,
+                          -3,
+                        )
+                        const end = shiftDay(holidayOutsidePeriod.effective, 3)
+                        update({
+                          start: start < goLive ? goLive : start,
+                          end: end > cutoff ? cutoff : end,
+                        })
+                      }}
+                    >
+                      Xem kỳ có ngày lễ
+                      <ArrowUpRight size={13} />
+                    </Button>
+                  </div>
+                )}
+              </div>
             </Chart>
             <Chart
-              title="Lấp đầy theo loại ngày"
-              description="So sánh các ngày trong kỳ"
-              icon={<CalendarDays size={18} />}
-              note={hasHolidayDays ? "Ngày lễ tết lấy theo Sự kiện và ngày lễ → Ngày lễ."
-                : "Kỳ đang xem không có ngày lễ theo Sự kiện và ngày lễ → Ngày lễ."}
-              details={() => open({ kind: "day-type" })}
+              title="Lượt xe theo thời gian đỗ"
+              description={`${guest ? `${guest} · ` : ""}${fmt(duration.nightly.length)} lượt qua đêm · ${fmt(duration.unusual.length)} xe tồn bất thường`}
+              icon={<Clock3 size={18} />}
+              note="Chỉ tính lượt đã ra trong kỳ. Chọn lát biểu đồ hoặc dòng nhóm để tra cứu lượt xe."
+              details={() => open({ kind: "duration" })}
             >
-              <Plot
-                percentScale
-                format={(value) => `${value}%`}
-                points={dayTypes.map((label, index) => {
-                  const row = data.dayGroups.find((group) => group.label === label)
-                  return {
-                    id: label,
-                    label,
-                    incoming:
-                      row?.occupancy == null ? undefined : row.occupancy * 100,
-                    emptyLabel: !row ? "—" : undefined,
-                    color: chartColors[index],
-                    limit:
-                      total.occupancy === null ? null : total.occupancy * 100,
-                    value: pct(row?.occupancy ?? null),
-                    sub: row ? `${row.days.length} ngày · ${numberText(row.incoming / row.days.length)} xe vào/ngày` : "0 ngày trong kỳ",
-                    action: lookupAction((row?.occupancy ?? 0) > 0, "parked", label, { dayKind: label }),
-                  }
-                })}
-              />
-              <Legend
-                entries={[[`Lấp đầy cả kỳ ${pct(total.occupancy)}`, "#d94a55"]]}
-              />
-              {!hasHolidayDays && holidayOutsidePeriod && <div className="parking-holiday-period">
-                <span>Ngày lễ gần kỳ này nhất · {date(holidayOutsidePeriod.effective)}</span>
-                <Button variant="link" onClick={() => {
-                  const start = shiftDay(holidayOutsidePeriod.effective, -3)
-                  const end = shiftDay(holidayOutsidePeriod.effective, 3)
-                  update({ start: start < goLive ? goLive : start, end: end > cutoff ? cutoff : end })
-                }}>Xem kỳ có ngày lễ<ArrowUpRight size={13} /></Button>
-              </div>}
+              {duration.departed.length ? (
+                <div className="parking-donut-wrap">
+                  <div className="parking-donut-chart">
+                    <svg
+                      viewBox="0 0 180 180"
+                      className="parking-donut-svg"
+                      role="img"
+                      aria-label={`Phân bố ${fmt(duration.departed.length)} lượt xe theo thời gian đỗ`}
+                    >
+                      <circle
+                        cx="90"
+                        cy="90"
+                        r={donutRadius}
+                        fill="none"
+                        stroke="#eef2f7"
+                        strokeWidth="26"
+                      />
+                      {donutSlices.map((slice) => {
+                        if (slice.count === 0) return null
+                        const isActive = activeSlice === slice.label
+                        const isDimmed = activeSlice !== "" && !isActive
+                        const gap = slice.length > 3 ? 1.5 : 0
+                        const dash = `${Math.max(0, slice.length - gap)} ${donutCircumference}`
+                        const drillAction = () =>
+                          navigateDrill({
+                            metric: "duration",
+                            label: slice.label,
+                            start,
+                            end,
+                            group: guest,
+                            bucket: slice.bucket,
+                          })
+                        return (
+                          <circle
+                            key={slice.label}
+                            cx="90"
+                            cy="90"
+                            r={donutRadius}
+                            fill="none"
+                            stroke={slice.color}
+                            strokeWidth={isActive ? 30 : 26}
+                            strokeDasharray={dash}
+                            strokeDashoffset={-slice.offset}
+                            transform="rotate(-90 90 90)"
+                            className={`parking-donut-slice${isDimmed ? " is-dimmed" : ""}`}
+                            onMouseEnter={() => setActiveSlice(slice.label)}
+                            onMouseLeave={() => setActiveSlice("")}
+                            onClick={drillAction}
+                          >
+                            <title>{`${slice.label} · ${fmt(slice.count)} lượt (${pct(slice.share)})`}</title>
+                          </circle>
+                        )
+                      })}
+                    </svg>
+                    <div className="parking-donut-center">
+                      <strong>{fmt(duration.departed.length)}</strong>
+                      <span>lượt đã ra</span>
+                      <em>TB {numberText(duration.average, 2)} giờ</em>
+                    </div>
+                  </div>
+                  <div className="parking-donut-legend">
+                    {donutSlices.map((slice) => {
+                      const isActive = activeSlice === slice.label
+                      const isDimmed = activeSlice !== "" && !isActive
+                      const drillAction =
+                        slice.count > 0
+                          ? () =>
+                              navigateDrill({
+                                metric: "duration",
+                                label: slice.label,
+                                start,
+                                end,
+                                group: guest,
+                                bucket: slice.bucket,
+                              })
+                          : undefined
+                      const inner = (
+                        <>
+                          <span className="parking-donut-label">
+                            <i style={{ background: slice.color }} />
+                            <span>{slice.label}</span>
+                          </span>
+                          <span className="parking-donut-stats">
+                            <strong>{fmt(slice.count)}</strong>
+                            <small>{pct(slice.share)}</small>
+                          </span>
+                        </>
+                      )
+                      return drillAction ? (
+                        <button
+                          type="button"
+                          key={slice.label}
+                          className={`parking-donut-row${isActive ? " is-active" : ""}${isDimmed ? " is-dimmed" : ""}`}
+                          onMouseEnter={() => setActiveSlice(slice.label)}
+                          onMouseLeave={() => setActiveSlice("")}
+                          onClick={drillAction}
+                          aria-label={`${slice.label} · ${fmt(slice.count)} lượt · ${pct(slice.share)}`}
+                        >
+                          {inner}
+                        </button>
+                      ) : (
+                        <div
+                          key={slice.label}
+                          className="parking-donut-row is-zero"
+                        >
+                          {inner}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="parking-empty">
+                  <NoMatches clear={() => update({ guest: null })} />
+                </div>
+              )}
             </Chart>
           </>
         )}
@@ -1564,10 +1844,7 @@ export default function ParkingDashboard({
             ]}
           />
         </Chart>
-        <div
-          ref={chartRef}
-          className={security ? "parking-chart-full" : "parking-chart-anchor"}
-        >
+        <div ref={chartRef} className="parking-chart-full">
           <Chart
             title={byShift ? "Lưu lượng theo ca" : "Lưu lượng theo giờ"}
             description={`${detailSite?.label ?? "—"} · ${date(detailDay)}`}
@@ -1582,15 +1859,13 @@ export default function ParkingDashboard({
             {flow.length ? (
               <>
                 <Plot
-                  minWidth={byShift ? undefined : 460}
-                  points={flow.map((row, index) => ({
+                  minWidth={byShift ? undefined : 680}
+                  points={flow.map((row) => ({
                     id: row.id,
                     detail: row.label,
                     label: byShift
                       ? row.label.split(" · ")[0]
-                      : index % 2 === 0
-                        ? `${row.label.slice(0, 2)}h`
-                        : "",
+                      : `${row.label.slice(0, 2)}h`,
                     incoming: row.incomplete ? undefined : row.incoming,
                     outgoing: row.incomplete ? undefined : row.outgoing,
                     line: row.incomplete ? undefined : row.closing,
@@ -1631,41 +1906,6 @@ export default function ParkingDashboard({
             )}
           </Chart>
         </div>
-        {!security && (
-          <Chart
-            title="Lượt xe theo thời gian đỗ"
-            description={`${guest ? `${guest} · ` : ""}TB ${numberText(duration.average, 2)} giờ · ${fmt(duration.nightly.length)} lượt qua đêm · ${fmt(duration.unusual.length)} xe tồn bất thường`}
-            icon={<Clock3 size={18} />}
-            note="Chỉ tính lượt đã ra trong kỳ."
-            details={() => open({ kind: "duration" })}
-          >
-            {duration.departed.length ? (
-              <Plot
-                points={duration.groups.map(({ label, trips }, index) => ({
-                  id: label,
-                  label,
-                  incoming: trips.length,
-                  color: chartColors[index],
-                  value: fmt(trips.length),
-                  sub: pct(ratio(trips.length, duration.departed.length)),
-                  action: () =>
-                    navigateDrill({
-                      metric: "duration",
-                      label,
-                      start,
-                      end,
-                      group: guest,
-                      bucket: index + 1,
-                    }),
-                }))}
-              />
-            ) : (
-              <div className="parking-empty">
-                <NoMatches clear={() => update({ guest: null })} />
-              </div>
-            )}
-          </Chart>
-        )}
       </div>
       {popup && (
         <Overlay
@@ -1701,11 +1941,31 @@ export default function ParkingDashboard({
             )}
             {popup.kind === "duration" && guest && <span>{guest}</span>}
           </div>
-          {popup.kind === "use" && <div className="parking-inline mb-3">
-            <span className="field-label">Nhóm trên biểu đồ</span>
-            <Segments options={["Công ty PnL", "Bãi"]} value={utilizationMode}
-              change={(value) => update({ unit: value })} />
-          </div>}
+          {(popup.kind === "use" || popup.kind === "day-type") && (
+            <div className="parking-inline mb-3">
+              <Segments
+                options={["Theo đơn vị", "Theo loại ngày"]}
+                value={
+                  popup.kind === "day-type" ? "Theo loại ngày" : "Theo đơn vị"
+                }
+                change={(value) =>
+                  open({
+                    kind: value === "Theo loại ngày" ? "day-type" : "use",
+                  })
+                }
+              />
+              {popup.kind === "use" && (
+                <>
+                  <span className="field-label">Nhóm trên biểu đồ</span>
+                  <Segments
+                    options={["Công ty PnL", "Bãi"]}
+                    value={utilizationMode}
+                    change={(value) => update({ unit: value })}
+                  />
+                </>
+              )}
+            </div>
+          )}
           {popup.kind === "use" &&
             total.occupancy === null &&
             data.bySite.some((site) => site.total.maxHours === null) && (

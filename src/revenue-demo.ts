@@ -3,10 +3,10 @@ import { allowedSites, dayAt, dayStart, daysIn, goLive, shiftDay, siteById, vnNo
 import type { ParkingSettings, Trip } from "./parking-model"
 import { readSettings } from "./parking-data"
 import { buildLedger, defaultSapConfigs, deltaFor, monthEnd, revenueCutoff, revenueShifts, revenueVoucherWorkspace } from "./revenue-model"
-import type { Charge, Closing, LedgerRow, RevenueState } from "./revenue-model"
+import type { Charge, Closing, ExcessRecord, LedgerRow, RevenueState } from "./revenue-model"
 import type { VoucherApplication, VoucherSource, VoucherUnit } from "./revenue-vouchers"
 
-export const revenueDemoVersion = 4
+export const revenueDemoVersion = 6
 const actor = "BQL · Dữ liệu minh họa"
 const merge = <T,>(existing: T[], added: T[], key: (row: T) => string) => {
   const ids = new Set(existing.map(key))
@@ -77,7 +77,80 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
         status, amount: 15000, purpose: source.purpose, recipient: { ...source.recipient }, sourceName: source.name, benefit: source.benefit, reason: status === "REJECTED" ? "Không đáp ứng điều kiện hóa đơn" : undefined })
     }
     charges.push({ ...makeCharge(`DEMO-MT-${estate.id}`, `${estate.id}:0`, anchor, 100000, 100000, "MT"), trip: undefined, description: "Biên bản mất thẻ minh họa · thu phí cấp lại" })
+    for (let i = 0; i < 7; i++) {
+      const day = shiftDay(anchor, i - 6)
+      for (const slot of [0, 1]) {
+        const fee = slot === 0 ? 20000 : 30000
+        const at = dayStart(day) + 510 + slot * 240
+        const id = `DEMO-DC-${estate.id}-${day}-${slot + 1}`
+        charges.push({
+          id, site: `${estate.id}:${slot}`, vehicle: "Ô tô", at, source: "DC", count: 1, price: fee, discounts: [],
+          payments: [{ id: `DEMO-VSP-${id}`, at, method: "Ví", amount: fee, status: "Thành công" }],
+          description: "Đặt chỗ trước qua ứng dụng · thanh toán VSmartPay",
+        })
+      }
+    }
   }
+  const liveSlot = (offset: number) => {
+    const candidate = Math.floor(now) - 12 - offset * 18
+    return candidate > dayStart(anchor) + 420 ? candidate : dayStart(anchor) + 660 + offset * 15
+  }
+  estates.forEach((estate, estateIndex) => {
+    for (const slot of [0, 1]) {
+      const fee = slot === 0 ? 20000 : 30000
+      const at = liveSlot(estateIndex * 2 + slot)
+      const id = `DEMO-DC-LIVE-${estate.id}-${slot + 1}`
+      charges.push({
+        id, site: `${estate.id}:${slot}`, vehicle: "Ô tô", at, source: "DC", count: 1, price: fee, discounts: [],
+        payments: [{ id: `DEMO-VSP-${id}`, at, method: "Ví", amount: fee, status: "Thành công" }],
+        description: "Đặt chỗ trước (ca đang chạy) · thanh toán VSmartPay",
+      })
+    }
+  })
+  const excessRecords: ExcessRecord[] = estates.flatMap((estate, estateIndex) => [
+    {
+      id: `DEMO-BBTT-${estate.id}-1`,
+      at: dayStart(anchor) + 615 + estateIndex * 10,
+      site: `${estate.id}:0`,
+      vehicle: "Xe máy",
+      serviceName: "Vãng lai xe máy",
+      plate: `29${"BCE"[estateIndex]}1-452.${10 + estateIndex}`,
+      feeAmount: 10000,
+      cashReceived: 20000,
+      excessAmount: 10000,
+      origin: "SOS App",
+      actor: "BPAN · SOS App làn ra",
+      note: "Khách thanh toán tiền mặt 20.000đ cho phí 10.000đ tại bàn thẻ, bảo vệ lập biên bản tiền thừa trên SOS App.",
+    },
+    {
+      id: `DEMO-BBTT-${estate.id}-2`,
+      at: dayStart(anchor) + 930 + estateIndex * 10,
+      site: `${estate.id}:1`,
+      vehicle: "Ô tô",
+      serviceName: "Vãng lai ô tô",
+      plate: `30${"GHK"[estateIndex]}-819.${20 + estateIndex}`,
+      feeAmount: 15000,
+      cashReceived: 20000,
+      excessAmount: 5000,
+      origin: "CMS",
+      actor: "BPAN · Nhập biên bản CMS",
+      note: "Khách không dùng điện thoại quét QR, trả tiền mặt 20.000đ, bảo vệ lập biên bản tiền thừa và nhập lên CMS.",
+    },
+    {
+      id: `DEMO-BBTT-LIVE-${estate.id}`,
+      at: liveSlot(estateIndex + 1),
+      site: `${estate.id}:0`,
+      vehicle: "Xe máy",
+      serviceName: "Vãng lai xe máy",
+      plate: `29${"MNP"[estateIndex]}1-608.${30 + estateIndex}`,
+      feeAmount: 10000,
+      cashReceived: 20000,
+      excessAmount: 10000,
+      origin: "SOS App",
+      actor: "BPAN · SOS App ca đang chạy",
+      note: "Tiền thừa tiền mặt tại làn bàn thẻ trong ca đang chạy, đồng bộ tự động từ SOS App.",
+    },
+  ])
   charges.push({ ...makeCharge("DEMO-VA-UNKNOWN", "A:0", anchor, 35000, 0, "VA"), voucher: { code: "DEMO-VA-CHO-DOI-SOAT", unit: "", amount: 35000, negative: true }, description: "Vé âm đang chờ xác định đơn vị nhận · minh họa" })
   // A recent issuance cohort is visible under the default calendar-date filter too.
   // Keep the earlier cohort intact: it explains uses on the first days of the revenue week.
@@ -119,6 +192,7 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
   let next: RevenueState = { ...state, configs: upgradedConfigs, demoVersion: revenueDemoVersion, demoAnchor: anchor,
     voucherWorkspace: { ...workspace, units: merge(workspace.units, units, (row) => row.id), sources: merge(workspace.sources, sources, (row) => row.id), codes: merge(workspace.codes, codes, (row) => row.code), applications: merge(workspace.applications, applications, (row) => row.id) },
     demoCharges: merge(state.demoCharges ?? [], charges, (row) => row.id), papers: merge(state.papers, papers, (row) => row.id), receipts: merge(state.receipts, receipts, (row) => row.id), payments: merge(state.payments, payments, (row) => row.id),
+    excessRecords: merge(state.excessRecords ?? [], excessRecords, (row) => row.id),
     policies: merge(state.policies, [{ ...state.policies[0], code: "DEMO-CS-OLD", name: "Ưu đãi sự kiện đã kết thúc", from: shiftDay(anchor, -50), until: shiftDay(anchor, -8), active: false, note: "Chính sách minh họa đã ngừng" }], (row) => row.code) }
   const ledger = buildLedger([], settings, next), closes: Record<string, Closing> = { ...next.closes }
   const close = (site: string, day: string) => {

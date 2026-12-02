@@ -45,6 +45,9 @@ const {
   profileRfidVehicle,
   controlDescription,
   controlMethods,
+  deleteSubscriber,
+  subscriberHistory,
+  subscriptionPlateMode,
 } = require("/tmp/vparking-model-tests/subscription-model.js")
 test("cross-screen links preserve complete service and entity identifiers containing colons", () => {
   assert.deepEqual(parseManagementRelation("service:DV-A:0-0"), { kind: "service", id: "DV-A:0-0" })
@@ -1171,4 +1174,65 @@ test("service picker labels describe each control mode in plain language and fil
   assert.deepEqual(controlMethods("Biển số và Thẻ UHF"),["Biển số","RFID"])
   assert.deepEqual(controlMethods("(Biển số và Thẻ) hoặc (Biển số và Khuôn mặt)"),["Thẻ","Biển số","Khuôn mặt"])
   assert.deepEqual(controlMethods("Mở tay"),["Mở tay"])
+})
+
+test("subscription audit metadata, change history diffs, same-state guard and delete rules work consistently", () => {
+  let { state, input, customerId } = setup()
+  const owner = directoryOf(state).customers.find((c) => c.id === customerId)
+  state = saveManagedCustomer(state, { ...owner, id: "", name: "Thành viên A", phone: "0912340001" })
+  const memberA = directoryOf(state).customers[0]
+
+  // Create with card and member
+  const card = stockCard(state)
+  let next = saveSubscriberRegistration(state, {
+    ...input,
+    members: [memberA.id],
+    cardId: card.id,
+    cardParkId: "A:0",
+  })
+  const id = next.subscriptions[0].id
+  const createdProfile = directoryOf(next).profiles.find((p) => p.id === id)
+  assert.ok(createdProfile.createdAt && createdProfile.createdBy && createdProfile.updatedAt && createdProfile.updatedBy)
+  assert.equal(subscriptionPlateMode(createdProfile), "Có biển số")
+
+  // History contains both card issue and creation entries
+  const initialHistory = subscriberHistory(next, id)
+  assert.ok(initialHistory.some((entry) => entry.action === "Tạo mới"))
+  assert.ok(initialHistory.some((entry) => entry.action === "Cấp thẻ" && entry.changes.some((d) => d.after.includes(card.id))))
+
+  // Update per-lot active (add second lot paused) and edit note
+  const serviceId = input.lots[0].serviceId
+  next = saveSubscriberRegistration(next, {
+    ...subscriberInput(next, id),
+    lots: [
+      { parkId: "A:0", serviceId, active: true },
+      { parkId: "A:1", serviceId, active: false },
+    ],
+    note: "Ghi chú mới",
+  })
+  const afterEditHistory = subscriberHistory(next, id)
+  assert.equal(afterEditHistory[0].action, "Cập nhật")
+  assert.ok(afterEditHistory[0].changes.some((d) => d.field === "Bãi xe & Dịch vụ" && d.after.includes("Tạm ngừng")))
+  assert.ok(afterEditHistory[0].changes.some((d) => d.field === "Mô tả" && d.after === "Ghi chú mới"))
+
+  // Cannot transition to the same status
+  assert.throws(() => changeSubscriberState(next, id, "Đang hoạt động", "Không đổi"), /khác trạng thái hiện tại/)
+
+  // Pause -> Reactivate records history
+  next = changeSubscriberState(next, id, "Tạm ngừng", "Đi công tác")
+  assert.equal(subscriberHistory(next, id)[0].action, "Tạm ngừng")
+  assert.equal(subscriberHistory(next, id)[0].reason, "Đi công tác")
+  next = changeSubscriberState(next, id, "Đang hoạt động", "Quay lại")
+  assert.equal(subscriberHistory(next, id)[0].action, "Kích hoạt lại")
+
+  // Delete is blocked while a physical card is in circulation
+  assert.throws(() => deleteSubscriber(next, id, "Xóa thử"), new RegExp(card.id))
+
+  // Returning the physical card allows deletion and frees the vehicle for re-registration
+  next = applyOperation(next, { kind: "return", cardId: card.id, checked: true, result: "pass", reason: "Thu hồi" })
+  const deleted = deleteSubscriber(next, id, "Tạo nhầm hồ sơ")
+  assert.equal(deleted.subscriptions.some((s) => s.id === id), false)
+  assert.equal(directoryOf(deleted).profiles.some((p) => p.id === id), false)
+  assert.ok(subscriberHistory(deleted, id).some((entry) => entry.action === "Xóa thuê bao" && entry.reason === "Tạo nhầm hồ sơ"))
+  assert.doesNotThrow(() => saveSubscriber(deleted, input))
 })

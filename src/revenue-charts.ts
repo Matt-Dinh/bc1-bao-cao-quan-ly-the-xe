@@ -25,7 +25,7 @@ export function discountChartGroups(rows: LedgerRow[], state: RevenueState) {
     .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key))
 }
 
-export function topDiscountGroups(groups: DiscountChartGroup[], limit = 5): DiscountChartGroup[] {
+export function topDiscountGroups(groups: DiscountChartGroup[], limit = 4): DiscountChartGroup[] {
   if (groups.length <= limit + 1) return groups
   const rest = groups.slice(limit)
   return [...groups.slice(0, limit), { key: "other", label: `Khác (${rest.length} nhóm)`,

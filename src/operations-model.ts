@@ -17,9 +17,9 @@ export const operationMenus = [
   {
     id: "imports",
     group: "Quản lý thẻ",
-    title: "Nhập kho thẻ",
+    title: "Nhập & giao thẻ",
     description:
-      "Tiếp nhận lô thẻ, kiểm tra dữ liệu và nhập vào kho của bãi nhận.",
+      "Nhập kho thẻ theo từng kho bãi và giao thẻ vãng lai (toàn bộ hoặc một phần lô) cho bàn thẻ.",
   },
   {
     id: "subscriptions",
@@ -30,13 +30,6 @@ export const operationMenus = [
   { id: "customers", group: "Khách hàng", title: "Khách hàng", description: "Quản lý hồ sơ khách hàng dùng chung cho các thuê bao." },
   { id: "vehicles", group: "Quản lý xe", title: "Danh sách xe", description: "Quản lý phương tiện và các thuê bao đang sử dụng xe." },
   { id: "services", group: "Dịch vụ", title: "Danh sách dịch vụ", description: "Quản lý dịch vụ theo bãi xe, loại phương tiện và chế độ kiểm soát." },
-  {
-    id: "handoffs",
-    group: "Quản lý thẻ",
-    title: "Giao thẻ vãng lai",
-    description:
-      "Giao thẻ từ kho cho bàn thẻ của bãi và theo dõi từng phiếu giao.",
-  },
   {
     id: "lookup",
     group: "Quản lý thẻ",
@@ -78,6 +71,9 @@ export function warehouseBalances(cards: Card[]) {
 }
 export interface Lot {
   method?: "manual" | "excel"
+  batchGroup?: string
+  opening?: boolean
+  type?: string
   id: string
   park: string
   estate: string
@@ -87,12 +83,42 @@ export interface Lot {
 }
 export interface Handoff {
   id: string
+  lotId?: string
   estate: string
   park: string
   recipient: string
   date: string
   ids: string[]
   note: string
+}
+export function lotSummary(state: OperationState, lot: Lot) {
+  const idSet = new Set(lot.ids)
+  const cards = state.cards.filter((c) => idSet.has(c.id))
+  const type = lot.type || cards[0]?.type || "—"
+  const isTransient = type === "Vãng lai"
+  const inStockCount = cards.filter((c) => c.status === "Trong kho").length
+  const circulatingCount = cards.filter(
+    (c) => c.status === "Đang hoạt động" || c.status === "Khóa",
+  ).length
+  const lostCount = cards.filter((c) => c.status === "Mất / hỏng").length
+  const transientCards = isTransient
+    ? cards.filter((c) => c.type === "Vãng lai")
+    : []
+  const readyTransientCards = transientCards.filter((c) => c.status === "Trong kho")
+  const handoffs = state.handoffs.filter(
+    (h) => h.lotId === lot.id || h.ids.some((id) => idSet.has(id)),
+  )
+  return {
+    cards,
+    type,
+    isTransient,
+    inStockCount,
+    circulatingCount,
+    lostCount,
+    transientCards,
+    readyTransientCards,
+    handoffs,
+  }
 }
 export interface Incident {
   id: string
@@ -137,10 +163,20 @@ export function seedOperations(): OperationState {
   const base = snapshot(maxDate).map((card) => card.status === "Trong kho" ? { ...card, subscription: "" } : card)
   const lots: Lot[] = []
   const added: Card[] = []
+  const lotTypeCode: Record<string, string> = {
+    VIP: "VIP",
+    "Thuê bao tháng": "TB",
+    "Vãng lai": "VL",
+  }
   estates.forEach((e, ei) =>
     e.parks.forEach((park, pi) => {
-      const id = `LO-${e.code}-2910-${pi + 1}`
-      const ids = cardTypes.map((type, ti) => {
+      const idsByType: Record<string, string[]> = {
+        VIP: [],
+        "Thuê bao tháng": [],
+        "Vãng lai": [],
+      }
+      cardTypes.forEach((type, ti) => {
+        const lotId = `LO-${e.code}-2910-${pi + 1}-${lotTypeCode[type]}`
         const code = `${e.id}-NEW-${pi + 1}${ti + 1}01`
         added.push({
           ...base[0],
@@ -161,13 +197,14 @@ export function seedOperations(): OperationState {
           lastTrip: "",
           unused: 0,
           alerts: [],
-          batch: id,
+          batch: lotId,
           status: "Trong kho",
           times: 1,
         })
-        return code
+        idsByType[type].push(code)
       })
       // Subscription stock for motorbikes and bicycles: one Mifare and one Proximity monthly card per park.
+      const monthlyLotId = `LO-${e.code}-2910-${pi + 1}-TB`
       for (const [vi, vehicle] of (["Xe máy", "Xe đạp"] as const).entries())
         for (const [ki, technologyIndex] of [0, 1].entries()) {
           const code = `${e.id}-NEW-${pi + 1}${vehicle === "Xe máy" ? "M" : "D"}${ki + 1}`
@@ -178,18 +215,52 @@ export function seedOperations(): OperationState {
             estate: e.id, park, type: "Thuê bao tháng", vehicle,
             owner: "—", phone: "—", plate: "—", group: "—", apartment: "—",
             subscription: "", issued: "", expiry: "", lastTrip: "", unused: 0, alerts: [],
-            batch: id, status: "Trong kho", times: 1,
+            batch: monthlyLotId, status: "Trong kho", times: 1,
           })
-          ids.push(code)
+          idsByType["Thuê bao tháng"].push(code)
         }
-      lots.push({
-        id,
-        estate: e.id,
-        park,
-        supplier: "Công ty CP Công nghệ Việt",
-        date: today,
-        ids,
-      })
+      for (const type of cardTypes) {
+        const ids = idsByType[type]
+        if (ids.length) {
+          lots.push({
+            id: `LO-${e.code}-2910-${pi + 1}-${lotTypeCode[type]}`,
+            type,
+            estate: e.id,
+            park,
+            supplier: "Công ty CP Công nghệ Việt",
+            date: today,
+            ids,
+          })
+        }
+      }
+    }),
+  )
+  // Opening-inventory lots split by single card type per park.
+  estates.forEach((e) =>
+    e.parks.forEach((park, pi) => {
+      for (const type of cardTypes) {
+        const openingIds = base
+          .filter(
+            (c) =>
+              c.estate === e.id &&
+              c.park === park &&
+              c.status === "Trong kho" &&
+              c.type === type,
+          )
+          .map((c) => c.id)
+        if (openingIds.length) {
+          lots.push({
+            id: `LO-${e.code}-DK-${pi + 1}-${lotTypeCode[type]}`,
+            type,
+            estate: e.id,
+            park,
+            supplier: "Số dư kiểm kê đầu kỳ",
+            date: "2026-09-01",
+            ids: openingIds,
+            opening: true,
+          })
+        }
+      }
     }),
   )
   const result: OperationState = {
@@ -258,12 +329,16 @@ export function seedOperations(): OperationState {
   }
   return synchronizeCustomerGroups({ ...result, directory: seedSubscriptionDirectory(result.cards, result.subscriptions) })
 }
-interface ImportAction {
+export interface ImportAction {
   kind: "import"
   lot: Lot
   type: string
   vehicle: string
   details?: { id: string; frontCode?: string; rearCode?: string; technology?: string }[]
+}
+export interface ImportBatchAction {
+  kind: "importBatch"
+  items: ImportAction[]
 }
 interface ActivateAction {
   kind: "activate"
@@ -294,13 +369,21 @@ interface IncidentAction {
   kind: "incident"
   incident: Incident
 }
-export type OperationAction = ImportAction | ActivateAction | HandoffAction | LockAction | ReturnAction | IncidentAction
+export type OperationAction = ImportAction | ImportBatchAction | ActivateAction | HandoffAction | LockAction | ReturnAction | IncidentAction
 
 // In-memory prototype reducer: every action validates first, then changes the whole record atomically.
 export function applyOperation(
   state: OperationState,
   action: OperationAction,
 ): OperationState {
+  if (action.kind === "importBatch") {
+    if (!action.items.length)
+      throw new Error("Cần ít nhất một lô nhập hợp lệ.")
+    return action.items.reduce(
+      (current, item) => applyOperation(current, item),
+      state,
+    )
+  }
   let next: OperationState = {
     ...state,
     cards: [...state.cards],
@@ -416,7 +499,7 @@ export function applyOperation(
       })),
       ...next.cards,
     ]
-    next.lots.unshift(lot)
+    next.lots.unshift({ ...lot, type: lot.type || action.type })
     lot.ids.forEach((cardId) =>
       next.activity.unshift({
         cardId,
@@ -522,7 +605,7 @@ export function applyOperation(
         c,
         { status: "Đang hoạt động", issued: today },
         "Giao thẻ vãng lai",
-        `${h.id} · ${h.recipient}`,
+        h.lotId ? `${h.id} · ${h.lotId} · ${h.recipient}` : `${h.id} · ${h.recipient}`,
       ),
     )
     next.handoffs.unshift(h)
