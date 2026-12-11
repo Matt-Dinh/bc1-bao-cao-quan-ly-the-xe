@@ -178,7 +178,7 @@ class ChartBoundary extends Component<{ children: ReactNode }, {
     )
   }
 }
-const chartColors = ["#587fc9", "#df9d48", "#358e7e", "#8779bd", "#d3647e"]
+const chartColors = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-5)", "var(--chart-4)"]
 function Legend({ entries }: { entries: [string, string][] }) {
   return (
     <div className="parking-legend">
@@ -258,8 +258,8 @@ function Plot({
               viewBox={`0 0 100 ${viewHeight}`}
               preserveAspectRatio="none"
             >
-              {line("limit", "#d94a55", true)}
-              {line("line", "#df9d48", false)}
+              {line("limit", "var(--destructive)", true)}
+              {line("line", "var(--attention)", false)}
               {points.map((point, index) =>
                 point.line === undefined ? null : (
                   <line
@@ -268,7 +268,7 @@ function Plot({
                     x2={((index + 0.5) / points.length) * 100 + 0.01}
                     y1={viewHeight * (1 - point.line / scale)}
                     y2={viewHeight * (1 - point.line / scale)}
-                    stroke={point.warning ? "#d94a55" : "#df9d48"}
+                    stroke={point.warning ? "var(--destructive)" : "var(--attention)"}
                     strokeWidth="5"
                     strokeLinecap="round"
                     vectorEffect="non-scaling-stroke"
@@ -359,7 +359,7 @@ interface Props {
   update: UpdateParams
   exportFile: ExportParking
   drill: (drill: TripDrill) => void
-  showCapacity: () => void
+  showCapacity: (tab?: "capacities" | "plans" | "schedules") => void
   resetFilters: () => void
 }
 export default function ParkingDashboard({
@@ -1355,7 +1355,7 @@ export default function ParkingDashboard({
       target ?? 0,
     ]),
   )
-  const durationColors = ["#7da8e3", "#3e9c8c", "#4b73bd", "#df9d48", "#c95b73"]
+  const durationColors = ["var(--chart-1)", "var(--chart-3)", "var(--chart-5)", "var(--chart-2)", "var(--chart-4)"]
   const donutRadius = 64
   const donutCircumference = 2 * Math.PI * donutRadius
   const donutSlices = (() => {
@@ -1588,8 +1588,8 @@ export default function ParkingDashboard({
               <Legend
                 entries={[
                   ["Lấp đầy thực tế", chartColors[0]],
-                  ["Mốc kế hoạch", "#df8722"],
-                  ["Công suất tối đa (100%)", "#e6ecf4"],
+                  ["Mốc kế hoạch", "var(--attention)"],
+                  ["Công suất tối đa (100%)", "var(--muted)"],
                 ]}
               />
               <div className="parking-daytype-strip">
@@ -1716,7 +1716,7 @@ export default function ParkingDashboard({
                         cy="90"
                         r={donutRadius}
                         fill="none"
-                        stroke="#eef2f7"
+                        stroke="var(--muted)"
                         strokeWidth="26"
                       />
                       {donutSlices.map((slice) => {
@@ -1838,9 +1838,9 @@ export default function ParkingDashboard({
               ["Xe vào", chartColors[0]],
               ["Xe ra", chartColors[2]],
               ["Tồn cao nhất", chartColors[1]],
-              ["Chỗ quy hoạch", "#d94a55"],
-              ["Cuối tuần", "#e8ebf0"],
-              ["Lễ tết", "#ffebd2"],
+              ["Chỗ quy hoạch", "var(--destructive)"],
+              ["Cuối tuần", "var(--muted)"],
+              ["Lễ tết", "var(--attention-muted)"],
             ]}
           />
         </Chart>
@@ -1890,7 +1890,7 @@ export default function ParkingDashboard({
                     ["Xe vào", chartColors[0]],
                     ["Xe ra", chartColors[2]],
                     ["Số xe trong bãi", chartColors[1]],
-                    ["Chỗ quy hoạch", "#d94a55"],
+                    ["Chỗ quy hoạch", "var(--destructive)"],
                   ]}
                 />
               </>
@@ -1898,8 +1898,10 @@ export default function ParkingDashboard({
               <div className="parking-empty">
                 {byShift ? "Chưa khai báo ca trực" : "Chưa có dữ liệu"}
                 {!security && (
-                  <TextLink onClick={showCapacity}>
-                    Sức chứa và kế hoạch bãi xe
+                  <TextLink
+                    onClick={() => showCapacity(byShift ? "schedules" : "capacities")}
+                  >
+                    Cấu hình bãi xe
                   </TextLink>
                 )}
               </div>
@@ -1975,7 +1977,7 @@ export default function ParkingDashboard({
                   <TextLink
                     onClick={() => {
                       setPopup(null)
-                      showCapacity()
+                      showCapacity("capacities")
                     }}
                   >
                     Xem khai báo bãi xe

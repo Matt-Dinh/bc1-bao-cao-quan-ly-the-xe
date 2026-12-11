@@ -1,18 +1,45 @@
 import { useEffect, useState } from "react"
 import type { ReactNode } from "react"
 import QRCode from "react-qr-code"
-import { ArrowRight, CalendarDays, Copy, ListFilter, QrCode, Search, SlidersHorizontal } from "lucide-react"
-import { estates, fmt } from "./data"
-import { Badge, Button, Field, Form, Input, Overlay, Select } from "./ui"
+import { ArrowRight, CalendarDays, Copy, QrCode, SlidersHorizontal } from "lucide-react"
+import { date, estates, fmt } from "./data"
+import { Badge, Button, Field, Input, Select } from "./ui"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
 import ColumnSettingsDrawer, { readColumnSelection } from "./ColumnSettingsDrawer"
-import { allowedSites, displayTime } from "./parking-model"
+import { allowedSites, displayTime, vnToday } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
 import { ParkingPagination, ParkingTable, pageNumber, pageSize } from "./parking-ui"
 import type { ExportRow, UpdateParams } from "./parking-ui"
 import { formatCell } from "./revenue-tables"
 import { benefitText, codeLabel, readVoucherScope, usageText, voucherFilterKeys, voucherKinds } from "./voucher-baseline"
 import type { Benefit, BillVoucher, IssuedVoucher, VoucherBaseline, VoucherScope } from "./voucher-baseline"
+import {
+  VPActiveFilters,
+  VPChipMultiSelect,
+  VPChipSingleSelect,
+  VPFilterSheet,
+  VPQuickRangeTabs,
+  VPSearchInput,
+  VPToolbar,
+  matchStandardPreset,
+  standardPeriodPresets,
+} from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
+
+const codeStatusLabels: Record<string, string> = {
+  NEW: "Còn hiệu lực",
+  CANCELLED: "Đã hủy",
+  EXPIRED: "Hết hạn",
+}
+const activeStatusLabels: Record<string, string> = {
+  active: "Hoạt động",
+  inactive: "Không hoạt động",
+}
+const applicationLabels: Record<string, string> = {
+  APPLIED: "Đang sử dụng",
+  USED: "Đã sử dụng",
+  REJECTED: "Bị từ chối",
+}
 
 export function VoucherDateRange({ label, from, to, change, required = false }: { label: string; from: string; to: string; change: (from: string, to: string) => void; required?: boolean }) {
   return <Field label={label} required={required}><div className="date-range"><CalendarDays size={15} />
@@ -20,8 +47,23 @@ export function VoucherDateRange({ label, from, to, change, required = false }: 
     <span className="date-arrow"><ArrowRight size={14} /></span><Input type="date" aria-label={`${label} · Đến ngày`} value={to} onChange={(e) => change(from, e.target.value)} />
   </div></Field>
 }
-export function VoucherFilters({ state, page, access, params, update }: { state: VoucherBaseline; page: string; access: ParkingAccess; params: URLSearchParams; update: UpdateParams }) {
+export function VoucherFilters({
+  state,
+  page,
+  access,
+  params,
+  update,
+  defaultOpen = false,
+}: {
+  state: VoucherBaseline
+  page: string
+  access: ParkingAccess
+  params: URLSearchParams
+  update: UpdateParams
+  defaultOpen?: boolean
+}) {
   const initial = readVoucherScope(params, page), signature = JSON.stringify(initial)
+  const [open, setOpen] = useState(defaultOpen)
   const [form, setForm] = useState<VoucherScope>(initial)
   useEffect(() => setForm(JSON.parse(signature)), [signature])
   const change = (patch: Partial<VoucherScope>) => setForm((old) => ({ ...old, ...patch }))
@@ -31,38 +73,271 @@ export function VoucherFilters({ state, page, access, params, update }: { state:
   const scopedSites = effectiveEstate ? sites.filter((site) => site.estate === effectiveEstate) : sites
   const options = (map: Record<string, string>) => Object.entries(map).map(([value, label]) => ({ value, label }))
   const merchantOptions = state.merchants.filter((row) => row.sites.some((site) => scopedSites.some((allowed) => allowed.id === site)) && (!form.site || row.sites.includes(form.site))).map((row) => ({ value: row.id, label: row.name }))
-  const multi = (label: string, key: keyof VoucherScope, choices: { value: string; label: string }[]) => <CardLookupMultiFilter label={label} allLabel={`Tất cả ${label.toLocaleLowerCase("vi")}`} value={form[key].split("|").filter(Boolean)} options={choices}
-    note={key === "merchants" ? "Chọn tối đa 20 gian hàng." : undefined} onChange={(values) => change({ [key]: values.slice(0, key === "merchants" ? 20 : undefined).join("|") })} />
   const error = form.from && form.to && form.from > form.to || form.validFrom && form.validTo && form.validFrom > form.validTo
     ? "Ngày kết thúc phải từ ngày bắt đầu trở đi" : report && (!form.from || !form.to) ? "Vui lòng chọn đủ từ ngày và đến ngày" : ""
-  const apply = () => !error && update({ vbEstate: form.estate || null, vbSite: form.site || null, vbMerchant: form.merchants || null, vbType: form.kind || null, vbStatus: form.status || null,
-    vbApplication: form.application || null, vbReference: form.reference || null, vbFrom: form.from || null, vbTo: form.to || null, vbValidFrom: form.validFrom || null, vbValidTo: form.validTo || null,
-    q: form.query || null, sessionId: form.session || null, page: null })
-  const field = (label: string, key: keyof VoucherScope, choices: { value: string; label: string }[]) => <Field label={label}><Select value={form[key]} options={[{ value: "", label: `Tất cả ${label.toLocaleLowerCase("vi")}` }, ...choices]} onChange={(e) => change({ [key]: e.target.value })} /></Field>
-  return <Form className="panel filter-panel lookup-filter-panel voucher-baseline-filters" aria-label="Bộ lọc Voucher" onSubmit={(e) => { e.preventDefault(); apply() }}>
-    <div className="filter-heading"><span><ListFilter size={16} /><strong>{report ? "Điều kiện báo cáo" : "Bộ lọc tra cứu"}</strong>{signature !== JSON.stringify(form) && <span className="filter-pending">Chưa áp dụng</span>}</span>
-      <Button variant="ghost" onClick={() => { setForm(readVoucherScope(new URLSearchParams(), page)); update({ ...Object.fromEntries(voucherFilterKeys.map((key) => [key, null])), page: null }) }}>Xóa bộ lọc</Button></div>
-    {!report && <div className="filter-grid lookup-filter-primary"><Field label="Tìm kiếm"><Input type="search" maxLength={64} value={form.query}
-      placeholder={merchants ? "Tìm mã hoặc tên gian hàng..." : history ? "Tìm mã voucher, biển số..." : "Tìm bill ID, tên voucher..."} onChange={(e) => change({ query: e.target.value })} /></Field></div>}
-    <div className="filter-grid lookup-filter-row">
-      <Field label="Công ty PnL"><Select value={effectiveEstate} disabled={Boolean(access.estate)}
-        options={access.estate ? companies.map((row) => ({ value: row.id, label: row.name })) : [{ value: "", label: "Tất cả công ty PnL" }, ...companies.map((row) => ({ value: row.id, label: row.name }))]}
-        onChange={(e) => change({ estate: e.target.value, site: "", merchants: "" })} /></Field>
-      <Field label="Bãi xe"><Select value={form.site} options={[{ value: "", label: "Tất cả bãi xe" }, ...scopedSites.map((row) => ({ value: row.id, label: row.label }))]} onChange={(e) => change({ site: e.target.value, merchants: "" })} /></Field>
-      {!merchants && multi(report ? "Gian hàng" : "Gian hàng / Đơn vị", "merchants", merchantOptions)}
-      {!merchants && (history || report ? multi("Loại voucher", "kind", options(voucherKinds)) : field("Loại voucher", "kind", options(voucherKinds)))}
-      {!report && (history ? multi("Trạng thái mã", "status", options({ NEW: "Còn hiệu lực", CANCELLED: "Đã hủy", EXPIRED: "Hết hạn" })) : field("Trạng thái", "status", options({ active: "Hoạt động", inactive: "Không hoạt động" })))}
-      {history && multi("Trạng thái sử dụng", "application", options({ APPLIED: "Đang sử dụng", USED: "Đã sử dụng", REJECTED: "Bị từ chối" }))}
-      {!merchants && !report && <Field label="Bill ID"><Input maxLength={100} placeholder="Nhập Bill ID" value={form.reference} onChange={(e) => change({ reference: e.target.value })} /></Field>}
+  const apply = (next = form) => {
+    const nextErr = next.from && next.to && next.from > next.to || next.validFrom && next.validTo && next.validFrom > next.validTo
+      ? "Ngày kết thúc phải từ ngày bắt đầu trở đi" : report && (!next.from || !next.to) ? "Vui lòng chọn đủ từ ngày và đến ngày" : ""
+    if (nextErr) return
+    update({
+      vbEstate: next.estate || null,
+      vbSite: next.site || null,
+      vbMerchant: next.merchants || null,
+      vbType: next.kind || null,
+      vbStatus: next.status || null,
+      vbApplication: next.application || null,
+      vbReference: next.reference || null,
+      vbFrom: next.from || null,
+      vbTo: next.to || null,
+      vbValidFrom: next.validFrom || null,
+      vbValidTo: next.validTo || null,
+      q: next.query || null,
+      sessionId: next.session || null,
+      page: null,
+    })
+  }
+  const clearAll = () => {
+    const empty = readVoucherScope(new URLSearchParams(), page)
+    setForm(empty)
+    update({ ...Object.fromEntries(voucherFilterKeys.map((key) => [key, null])), page: null })
+  }
+  const maxDay = vnToday()
+  const presets = standardPeriodPresets(maxDay)
+
+  const chips: VPActiveFilterChip[] = [
+    ...(!access.estate && initial.estate
+      ? [{ key: "vbEstate", label: `Công ty PnL: ${companies.find((c) => c.id === initial.estate)?.name || initial.estate}` }]
+      : []),
+    ...(initial.site
+      ? [{ key: "vbSite", label: `Bãi xe: ${sites.find((s) => s.id === initial.site)?.label || initial.site}` }]
+      : []),
+    ...(!merchants && initial.merchants
+      ? [{
+          key: "vbMerchant",
+          label: report ? "Gian hàng" : "Gian hàng / Đơn vị",
+          values: initial.merchants.split("|").filter(Boolean).map((id) => state.merchants.find((m) => m.id === id)?.name || id),
+        }]
+      : []),
+    ...(!merchants && initial.kind
+      ? [{
+          key: "vbType",
+          label: "Loại voucher",
+          values: initial.kind.split("|").filter(Boolean).map((k) => voucherKinds[k as keyof typeof voucherKinds] || k),
+        }]
+      : []),
+    ...(!report && initial.status
+      ? [{
+          key: "vbStatus",
+          label: history ? "Trạng thái mã" : "Trạng thái",
+          values: initial.status.split("|").filter(Boolean).map((s) => (history ? codeStatusLabels[s] : activeStatusLabels[s]) || s),
+        }]
+      : []),
+    ...(history && initial.application
+      ? [{
+          key: "vbApplication",
+          label: "Trạng thái sử dụng",
+          values: initial.application.split("|").filter(Boolean).map((a) => applicationLabels[a] || a),
+        }]
+      : []),
+    ...(!merchants && !report && initial.reference
+      ? [{ key: "vbReference", label: `Bill ID: ${initial.reference}` }]
+      : []),
+    ...(!merchants && !report && (initial.from || initial.to)
+      ? [{ key: "vbDate", label: `Ngày phát hành: ${initial.from ? date(initial.from) : "…"} – ${initial.to ? date(initial.to) : "…"}` }]
+      : []),
+    ...(!merchants && !report && (initial.validFrom || initial.validTo)
+      ? [{ key: "vbValid", label: `Thời gian hiệu lực: ${initial.validFrom ? date(initial.validFrom) : "…"} – ${initial.validTo ? date(initial.validTo) : "…"}` }]
+      : []),
+    ...(initial.session
+      ? [{ key: "sessionId", label: `ID lượt gửi: ${initial.session}`, editable: false }]
+      : []),
+  ]
+
+  return (
+    <div className="voucher-baseline-filters" aria-label="Bộ lọc Voucher">
+      <VPToolbar
+        left={
+          report ? (
+            <>
+              <VPQuickRangeTabs
+                options={presets}
+                value={matchStandardPreset({ start: initial.from, end: initial.to }, maxDay)}
+                onChange={(key) => {
+                  const found = presets.find((p) => p.key === key)
+                  if (found) update({ vbFrom: found.start, vbTo: found.end, page: null })
+                }}
+              />
+              {initial.from && initial.to ? (
+                <span className="vp-period-text">
+                  {date(initial.from)} – {date(initial.to)}
+                </span>
+              ) : null}
+            </>
+          ) : (
+            <VPSearchInput
+              value={initial.query}
+              maxLength={64}
+              ariaLabel="Tìm kiếm voucher"
+              placeholder={
+                merchants
+                  ? "Tìm mã hoặc tên gian hàng..."
+                  : history
+                    ? "Tìm mã voucher, biển số..."
+                    : "Tìm bill ID, tên voucher..."
+              }
+              onSearch={(q) => update({ q: q || null, page: null })}
+            />
+          )
+        }
+        right={
+          <VPFilterSheet
+            open={open}
+            onOpenChange={(next) => {
+              if (next) setForm(initial)
+              setOpen(next)
+            }}
+            activeCount={chips.length}
+            disabled={!!error}
+            onReset={() => setForm({ ...readVoucherScope(new URLSearchParams(), page), query: initial.query })}
+            onApply={() => apply({ ...form, query: report ? "" : initial.query })}
+          >
+            {report ? (
+              <div className="vp-sheet-period-block">
+                <VoucherDateRange
+                  label="Khoảng ngày"
+                  from={form.from}
+                  to={form.to}
+                  required
+                  change={(from, to) => change({ from, to })}
+                />
+                <VPQuickRangeTabs
+                  options={presets}
+                  value={matchStandardPreset({ start: form.from, end: form.to }, maxDay)}
+                  onChange={(key) => {
+                    const found = presets.find((p) => p.key === key)
+                    if (found) change({ from: found.start, to: found.end })
+                  }}
+                />
+              </div>
+            ) : null}
+            <Field label="Công ty PnL">
+              <Select
+                value={effectiveEstate}
+                disabled={Boolean(access.estate)}
+                options={
+                  access.estate
+                    ? companies.map((row) => ({ value: row.id, label: row.name }))
+                    : [{ value: "", label: "Tất cả công ty PnL" }, ...companies.map((row) => ({ value: row.id, label: row.name }))]
+                }
+                onChange={(e) => change({ estate: e.target.value, site: "", merchants: "" })}
+              />
+            </Field>
+            <Field label="Bãi xe">
+              <Select
+                value={form.site}
+                options={[{ value: "", label: "Tất cả bãi xe" }, ...scopedSites.map((row) => ({ value: row.id, label: row.label }))]}
+                onChange={(e) => change({ site: e.target.value, merchants: "" })}
+              />
+            </Field>
+            {!merchants ? (
+              <CardLookupMultiFilter
+                label={report ? "Gian hàng" : "Gian hàng / Đơn vị"}
+                allLabel={`Tất cả ${(report ? "Gian hàng" : "Gian hàng / Đơn vị").toLocaleLowerCase("vi")}`}
+                value={form.merchants.split("|").filter(Boolean)}
+                options={merchantOptions}
+                note="Chọn tối đa 20 gian hàng."
+                onChange={(values) => change({ merchants: values.slice(0, 20).join("|") })}
+              />
+            ) : null}
+            {!merchants ? (
+              history || report ? (
+                <VPChipMultiSelect
+                  label="Loại voucher"
+                  value={form.kind.split("|").filter(Boolean)}
+                  options={options(voucherKinds)}
+                  onChange={(values) => change({ kind: values.join("|") })}
+                />
+              ) : (
+                <VPChipSingleSelect
+                  label="Loại voucher"
+                  value={form.kind}
+                  options={options(voucherKinds)}
+                  onChange={(kind) => change({ kind })}
+                />
+              )
+            ) : null}
+            {!report ? (
+              history ? (
+                <VPChipMultiSelect
+                  label="Trạng thái mã"
+                  value={form.status.split("|").filter(Boolean)}
+                  options={options(codeStatusLabels)}
+                  onChange={(values) => change({ status: values.join("|") })}
+                />
+              ) : (
+                <VPChipSingleSelect
+                  label="Trạng thái"
+                  value={form.status}
+                  options={options(activeStatusLabels)}
+                  onChange={(status) => change({ status })}
+                />
+              )
+            ) : null}
+            {history ? (
+              <VPChipMultiSelect
+                label="Trạng thái sử dụng"
+                value={form.application.split("|").filter(Boolean)}
+                options={options(applicationLabels)}
+                onChange={(values) => change({ application: values.join("|") })}
+              />
+            ) : null}
+            {!merchants && !report ? (
+              <>
+                <Field label="Bill ID">
+                  <Input
+                    maxLength={100}
+                    placeholder="Nhập Bill ID"
+                    value={form.reference}
+                    onChange={(e) => change({ reference: e.target.value })}
+                  />
+                </Field>
+                <VoucherDateRange
+                  label="Ngày phát hành"
+                  from={form.from}
+                  to={form.to}
+                  change={(from, to) => change({ from, to })}
+                />
+                <VoucherDateRange
+                  label="Thời gian hiệu lực"
+                  from={form.validFrom}
+                  to={form.validTo}
+                  change={(validFrom, validTo) => change({ validFrom, validTo })}
+                />
+              </>
+            ) : null}
+            {error ? <p className="field-message" role="alert">{error}</p> : null}
+          </VPFilterSheet>
+        }
+      />
+      <VPActiveFilters
+        keyword={report ? undefined : initial.query}
+        chips={chips}
+        onEditFilters={() => {
+          setForm(initial)
+          setOpen(true)
+        }}
+        onRemove={(key) => {
+          if (key === "keyword") update({ q: null, page: null })
+          else if (key === "vbEstate") update({ vbEstate: null, vbSite: null, vbMerchant: null, page: null })
+          else if (key === "vbSite") update({ vbSite: null, vbMerchant: null, page: null })
+          else if (key === "vbDate") update({ vbFrom: null, vbTo: null, page: null })
+          else if (key === "vbValid") update({ vbValidFrom: null, vbValidTo: null, page: null })
+          else update({ [key]: null, page: null })
+        }}
+        onClearAll={clearAll}
+      />
     </div>
-    {!merchants && <div className="filter-grid voucher-baseline-periods">
-      <VoucherDateRange label={report ? "Khoảng ngày" : "Ngày phát hành"} from={form.from} to={form.to} required={report} change={(from, to) => change({ from, to })} />
-      {!report && <VoucherDateRange label="Thời gian hiệu lực" from={form.validFrom} to={form.validTo} change={(validFrom, validTo) => change({ validFrom, validTo })} />}
-    </div>}
-    {form.session && <div className="parking-chips"><Button variant="ghost" onClick={() => update({ sessionId: null, page: null })}>ID lượt gửi: {form.session} ×</Button></div>}
-    {error && <p className="field-message" role="alert">{error}</p>}
-    <div className="lookup-filter-footer"><Button variant="primary" type="submit" disabled={!!error}><Search size={14} />Áp dụng</Button></div>
-  </Form>
+  )
 }
 
 export function VoucherTable<T>({ rows, data, rowKey, renderCell, params, update, tableKey, required, columns, controls = true, empty = "Không tìm thấy dữ liệu phù hợp" }: {

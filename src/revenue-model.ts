@@ -260,6 +260,17 @@ export function chargeForTrip(trip: Trip): Charge | null {
       trip,
     }
   }
+  if (trip.demoBilling) {
+    const { voucherCode } = trip.demoBilling
+    return {
+      id: trip.id, site: trip.site, vehicle: trip.vehicle, at: trip.exited,
+      source: trip.group === "Thuê bao" ? "SUB" : trip.group === "VIP" ? "FREE" : "VL",
+      count: 1, price: trip.due ?? 0,
+      discounts: voucherCode ? [{ code: voucherCode, amount: trip.voucher }] : [],
+      payments: trip.paid ? [demoTransaction(`GD-${trip.id}`, trip.paid, trip.exited, "QR")] : [],
+      trip,
+    }
+  }
   const index = Number(trip.id.replace(/\D/g, "").slice(-6)) || 0
   const noCharge = trip.group === "Thuê bao" && index % 7 !== 0
   const price = noCharge ? 0 : (trip.due ?? 0) || 30000

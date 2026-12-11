@@ -17,7 +17,9 @@ function load(name) {
   loaded.set(filename, compiled)
   compiled.filename = filename
   compiled.require = (id) =>
-    id.startsWith("./")
+    id.endsWith(".css")
+      ? {}
+      : id.startsWith("./")
       ? load(id.slice(2))
       : id === "react/jsx-runtime"
         ? jsx
@@ -179,7 +181,7 @@ test("ZFI014 workbook serializes cleanly to styled SAP XLSX with 3.TEMP DO, 2.da
   assert.equal(grid[7][22], grid[6][19])
 })
 
-test("Doanh thu tổng hợp renders both export buttons without manual Chốt kỳ or Chưa chốt/Đã chốt tabs", () => {
+test("Doanh thu tổng hợp renders single flat accounting table with 2 direct export buttons and zero tabs", () => {
   const state = revenue.initialRevenueState()
   const settings = readSettings()
   const trips = seedTrips("2026-11-19")
@@ -206,12 +208,22 @@ test("Doanh thu tổng hợp renders both export buttons without manual Chốt k
   assert.ok(html.includes("Tải báo cáo doanh thu"))
   assert.ok(html.includes("Xuất dữ liệu SAP"))
   assert.ok(html.includes("QR (₫)"))
+  assert.ok(html.includes("Tổng dịch vụ"))
+  assert.ok(html.includes("Mất vé"))
+  assert.ok(html.includes("Đặt chỗ trước"))
+  assert.ok(!html.includes("parking-tabs"), "Doanh thu tổng hợp must not render top-level tabs")
+  assert.ok(!html.includes("revenue-summary-view-bar"), "Doanh thu tổng hợp must not render nested sub-tabs")
+  assert.ok(!html.includes("Ghi nhận tiền thừa"))
+  assert.ok(!html.includes("Biên bản tiền thừa"))
+  assert.ok(!html.includes("Chi tiết theo ca / ngày"))
+  assert.ok(!html.includes("Khoản thu ngoài lượt"))
+  assert.ok(!html.includes("Phiếu thu cấp thẻ"))
+  assert.ok(!html.includes("Điều chỉnh sau chốt"))
   assert.ok(!html.includes("Chuyển khoản"))
   assert.ok(!html.includes(">Chốt kỳ<"))
   assert.ok(!html.includes(">Chưa chốt<"))
   assert.ok(!html.includes(">Đã chốt<"))
   assert.ok(!html.includes(">Chốt ca<"))
-  assert.ok(html.includes("Tự động chốt theo ngày doanh thu"))
 })
 
 test("Tra cứu lượt xe merges trip revenue reconciliation while routing non-trip revenue to Doanh thu tổng hợp", () => {
@@ -299,36 +311,39 @@ test("Tra cứu lượt xe merges trip revenue reconciliation while routing non-
     assert.ok(unifiedHtml.includes(text), text)
   }
 
-  const { TripAdvancedFilterButton, TripLookupFields, readTripLookupParams } = load("ParkingTrips")
+  const { TripLookupContextBanner, TripSheetFields, buildTripLookupMeta, readTripLookupParams } = load("ParkingTrips")
   const { ParkingFiltersBar } = load("parking-ui")
   const filters = { estate: "", site: "", vehicle: "Ô tô", start: "2026-11-18", end: "2026-11-18" }
-  const renderBar = (rawParams) =>
-    renderToStaticMarkup(
+  const renderBar = (rawParams) => {
+    const tripParams = readTripLookupParams(new URLSearchParams(rawParams))
+    const meta = buildTripLookupMeta({ params: tripParams, data: report, revenueState: state })
+    return renderToStaticMarkup(
       React.createElement(ParkingFiltersBar, {
         filters,
         cutoff: filters.end,
         access: parking.demoAccess,
         error: "",
         change() {},
+        defaultOpen: true,
         lookup: {
-          params: readTripLookupParams(new URLSearchParams(rawParams)),
+          params: tripParams,
           error() { return "" },
-          fields: (p, u, a) => React.createElement(TripLookupFields, { params: p, update: u, applyNow: a, data: report, revenueState: state }),
-          beforeApply: (p, _u, a) => React.createElement(TripAdvancedFilterButton, {
-            params: p, applyNow: a, data: report, revenueState: state,
-          }),
+          sheetFields: (p, u) => React.createElement(TripSheetFields, { params: p, update: u, data: report, revenueState: state }),
+          activeChips: meta.chips,
+          contextBanner: (p, a) => React.createElement(TripLookupContextBanner, { params: p, applyChip: a, data: report, revenueState: state }),
         },
       }),
     )
+  }
 
   const revBar = renderBar({ revView: "1", source: "VL", amount: "QR (₫)", reason: "Thu thiếu", unitType: "Gian hàng", closeStatus: "shift" })
-  for (const text of ["Khoảng ngày doanh thu", "Bộ lọc nâng cao (6)", "Mốc ngày: Ngày doanh thu", "Nguồn thu: Tại làn", "Chỉ tiêu đối chiếu: Tiền thu · QR", "Lý do thất thu: Thu thiếu", "Loại đơn vị: Gian hàng", "Trạng thái chốt: Đã chốt ca"]) {
+  for (const text of ["Khoảng ngày doanh thu", "Bộ lọc (6)", "Mốc ngày: Ngày doanh thu", "Nguồn thu: Tại làn", "Chỉ tiêu đối chiếu: Tiền thu · QR", "Lý do thất thu: Thu thiếu", "Loại đơn vị: Gian hàng", "Trạng thái chốt: Đã chốt ca"]) {
     assert.ok(revBar.includes(text), text)
   }
   assert.ok(!revBar.includes("Lọc doanh thu"))
 
   const behaviorBar = renderBar({ bContext: "Khách vãng lai · Giờ vào 18:00", bEvent: "any", bDuration: "eligible", bHour: "18", bValidPlate: "1" })
-  for (const text of ["Khoảng ngày tra cứu", "Bộ lọc nâng cao (2)", "Sự kiện: Có sự kiện", "Lưu trú: Có lưu trú", "Giờ vào 18:00", "Chỉ lượt có biển số hợp lệ"]) {
+  for (const text of ["Khoảng ngày tra cứu", "Bộ lọc (2)", "Sự kiện: Có sự kiện", "Lưu trú: Có lưu trú", "Giờ vào 18:00", "Chỉ lượt có biển số hợp lệ"]) {
     assert.ok(behaviorBar.includes(text), text)
   }
 })
@@ -506,31 +521,40 @@ test("Summary time filter supports date-time ranges >31 days, running shift wind
 
   const accountingHtml = renderClose({ fromTime: morning.from, toTime: morning.to })
   for (const text of [
-    "Phiếu kế toán (theo gói dịch vụ)",
     "Hình thức thanh toán &amp; công nợ",
     "Tổng hợp &amp; đối soát",
     "Tổng dịch vụ",
     "Mất vé",
     "Đặt chỗ trước",
     "Tiền thừa (₫)",
-    "Ca đang chạy",
+    "VSmartPay (₫)",
+    "Hôm nay",
+    "Ngày gần nhất",
+    "7 ngày trước",
+    "Tháng này",
     "Đang gồm ca đang chạy",
-    "Ghi nhận tiền thừa",
   ]) {
     assert.ok(accountingHtml.includes(text), text)
   }
-  for (const forbidden of ["Vpoint", "Payoo", "Thẻ thanh toán", "Tiền thừa lũy kế", "Tiền thừa sử dụng", "Chuyển khoản"]) {
-    assert.ok(!accountingHtml.includes(forbidden), `must not render legacy term: ${forbidden}`)
+  for (const forbidden of [
+    "parking-tabs",
+    "revenue-summary-view-bar",
+    "Ghi nhận tiền thừa",
+    "Biên bản tiền thừa",
+    "Chi tiết theo ca / ngày",
+    "Phiếu kế toán (theo gói dịch vụ)",
+    "Vpoint",
+    "Payoo",
+    "Thẻ thanh toán",
+    "Tiền thừa lũy kế",
+    "Tiền thừa sử dụng",
+    "Chuyển khoản",
+    ">Ví (₫)<",
+  ]) {
+    assert.ok(!accountingHtml.includes(forbidden), `must not render removed or legacy UI: ${forbidden}`)
   }
 
-  const shiftsHtml = renderClose({ summaryView: "shifts", fromTime: morning.from, toTime: morning.to })
-  assert.ok(shiftsHtml.includes("Trạng thái ca"))
-  assert.ok(shiftsHtml.includes("Mất thẻ (₫)"))
-  assert.ok(shiftsHtml.includes("VSmartPay (₫)"))
-  assert.ok(!shiftsHtml.includes(">Ví (₫)<"))
-  assert.ok(accountingHtml.includes("VSmartPay (₫)"))
-
-  // Verify live DC reservation pays through VSmartPay (Ví) and summaryShiftRow reports Mất thẻ + VSmartPay
+  // Verify live DC reservation pays through VSmartPay (Ví) and summaryShiftRow reports Mất thẻ + VSmartPay (for Excel export)
   const liveResLine = liveForm.find((line) => line.lineType === "RESERVATION")
   assert.equal(liveResLine.wallet, liveResLine.revenue, "Đặt chỗ trước demo pays via VSmartPay (Ví)")
 
@@ -541,9 +565,6 @@ test("Summary time filter supports date-time ranges >31 days, running shift wind
   assert.ok(Number(shiftExport["Mất thẻ (₫)"]) >= mtRow.revenue, "summaryShiftRow includes Mất thẻ (₫) revenue")
   assert.ok(Object.prototype.hasOwnProperty.call(shiftExport, "VSmartPay (₫)"))
   assert.ok(!Object.prototype.hasOwnProperty.call(shiftExport, "Ví (₫)"))
-
-  const excessHtml = renderClose({ summaryView: "excess", fromTime: morning.from, toTime: morning.to })
-  assert.ok(excessHtml.includes("SOS App") && excessHtml.includes("Mã biên bản"))
 
   // Summary workbook includes 0-PhieuKeToan, 6-BienBanTienThua, and reconciles 1-TongHopTTTM VAT subtotals
   const defaultWin = accounting.defaultSummaryWindow(cutoff)
@@ -704,24 +725,79 @@ test("ZFI014 71-TTTM VCR export matches official template colors, merges, T-2 fa
   assert.equal(data2Free[6][19], 0)
   assert.equal(tempDoFree[5][37], "421004", "First posted doc in 3.TEMP DO becomes 421004 with Ref 1")
   assert.equal(tempDoFree[5][6], 1)
+})
 
-  // Render check of RevenueZfi014Dialog
-  const { RevenueZfi014Dialog } = load("RevenueZfi014Dialog")
-  const dialogHtml = renderToStaticMarkup(
-    React.createElement(RevenueZfi014Dialog, {
+test("Revenue screen for revenue-close renders zero tabs and exports ZFI014 in 1 click for filtered scope", () => {
+  const state = revenue.initialRevenueState()
+  const settings = readSettings()
+  const trips = seedTrips("2026-11-19")
+  const ledger = revenue.buildLedger(trips, settings, state)
+  const RevenueScreenView = load("Revenue").default
+  const screenHtml = renderToStaticMarkup(
+    React.createElement(RevenueScreenView, {
+      screen: "revenue-close",
+      params: new URLSearchParams({ estate: "A", closeTab: "non-trip", summaryView: "shifts", entryPanel: "history" }),
+      access: parking.demoAccess,
+      model: { trips, settings, exportFile() {} },
       state,
-      ledger,
-      closedLedger: [],
-      estates: ["A", "B", "C"],
-      closedDays: ["2026-11-18"],
-      cutoff: "2026-11-18",
-      onClose() {},
-      onExport() {},
+      save() { return true },
+      update() {},
+      navigate() {},
+      operations: load("operations-model").seedOperations(),
+      home() {},
+      notify() {},
+      onDirty() {},
+      openParking() {},
     }),
   )
-  assert.ok(dialogHtml.includes("Xuất dữ liệu SAP · ZFI014"))
-  assert.ok(dialogHtml.includes("Đủ 71 TTTM VCR (1141 + 1142)"))
-  assert.ok(dialogHtml.includes("Công ty 1141"))
-  assert.ok(dialogHtml.includes("Công ty 1142"))
-  assert.ok(dialogHtml.includes("3.TEMP DO"))
+  assert.ok(screenHtml.includes("Doanh thu tổng hợp"))
+  assert.ok(!screenHtml.includes("parking-tabs"), "revenue-close page has zero top-level tabs")
+  assert.ok(!screenHtml.includes("revenue-summary-view-bar"), "revenue-close page has zero nested sub-tabs")
+  assert.ok(!screenHtml.includes("Khoản thu ngoài lượt"))
+  assert.ok(!screenHtml.includes("Phiếu thu cấp thẻ"))
+  assert.ok(!screenHtml.includes("Điều chỉnh sau chốt"))
+  assert.ok(!screenHtml.includes("Biên bản tiền thừa"))
+
+  // Verify 1-click SAP export directly invokes exportFile without opening a dialog
+  const capturedButtons = []
+  const origCreate = React.createElement
+  const origJsx = jsx.jsx
+  const origJsxs = jsx.jsxs
+  const inspectBtn = (type, props) => {
+    if (type && props?.onClick && props?.variant === "primary") capturedButtons.push(props)
+  }
+  const exported = []
+  try {
+    jsx.jsx = (type, props, key) => { inspectBtn(type, props); return origJsx(type, props, key) }
+    jsx.jsxs = (type, props, key) => { inspectBtn(type, props); return origJsxs(type, props, key) }
+    renderToStaticMarkup(
+      React.createElement(RevenueClose, {
+        state,
+        ledger,
+        parking: settings,
+        trips,
+        access: parking.demoAccess,
+        filter: { estate: "A", site: "", vehicle: "", start: "2026-11-18", end: "2026-11-18" },
+        cutoff: "2026-11-18",
+        actor: "Kế toán",
+        params: new URLSearchParams({ estate: "A" }),
+        update() {},
+        navigate() {},
+        exportFile(name, make) { exported.push({ name, wb: make() }) },
+        save() { return true },
+        notify() {},
+        operations: load("operations-model").seedOperations(),
+      }),
+    )
+  } finally {
+    React.createElement = origCreate
+    jsx.jsx = origJsx
+    jsx.jsxs = origJsxs
+  }
+  const sapBtn = capturedButtons.find((btn) => renderToStaticMarkup(React.createElement("span", null, btn.children)).includes("Xuất dữ liệu SAP"))
+  assert.ok(sapBtn, "Xuất dữ liệu SAP button exists")
+  sapBtn.onClick()
+  assert.equal(exported.length, 1, "Xuất dữ liệu SAP triggers direct 1-click export")
+  assert.equal(exported[0].name, "ZFI014_18112026")
+  assert.equal(exported[0].wb["3.TEMP DO"].rows.length, 5 + 3, "Exports only filtered estate A (1 doc = 3 lines + 5 header rows)")
 })

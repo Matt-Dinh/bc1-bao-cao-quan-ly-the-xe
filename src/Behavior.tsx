@@ -21,7 +21,16 @@ import { EventDetail, EventsReport, PlateList } from "./BehaviorDetails"
 import BehaviorConfiguration from "./BehaviorConfiguration"
 import BehaviorDashboard from "./BehaviorDashboard"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
-import LookupFilterPanel, { lookupMatchHint } from "./LookupFilterPanel"
+import {
+  VPActiveFilters,
+  VPChipMultiSelect,
+  VPFilterSheet,
+  VPQuickRangeTabs,
+  VPToolbar,
+  matchStandardPreset,
+  standardPeriodPresets,
+} from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
 import ReportPeriodFields from "./ReportPeriodFields"
 import type useParking from "./useParking"
 import "./behavior.css"
@@ -79,6 +88,7 @@ function BehaviorReport({ access, params, model, tripUpdates, update, openTrips,
   const appliedKey = JSON.stringify(getFilters(params, yesterday))
   const applied = useMemo(() => JSON.parse(appliedKey) as BehaviorFilters, [appliedKey])
   const [draft, setDraft] = useState(applied)
+  const [filterOpen, setFilterOpen] = useState(false)
   const [filterNotice, setFilterNotice] = useState("")
   useEffect(() => { setDraft(applied); setFilterNotice("") }, [applied])
   const ran = params.get("behaviorRun") !== "0"
@@ -194,40 +204,134 @@ function BehaviorReport({ access, params, model, tripUpdates, update, openTrips,
       </Button>}
     </div>
     {denied && !canReadBehavior(access) ? <Denied /> : <>
-      <LookupFilterPanel label="Bộ lọc Báo cáo phân tích hành vi" className="behavior-lookup-panel"
-        pending={JSON.stringify(draft) !== appliedKey} disabled={!!periodError} busy={busy && JSON.stringify(draft) === appliedKey}
-        onApply={run} onClear={() => {
-          const cleared = { ...applied, estates: [], sites: [], vehicles: [], guests: ["Vãng lai"] }
-          setDraft(cleared)
-          setFilterNotice("")
-          run(cleared)
-        }}>
-        <div className="filter-grid lookup-filter-row">
-          <CardLookupMultiFilter label="Công ty PnL" allLabel="Tất cả công ty PnL" value={draft.estates}
-            options={[...new Set(sites.map(({ estate }) => estate))].map((value) => ({ value, label: estateName(value) }))}
-            onChange={(estates) => {
-              const selected = draft.sites.filter((id) => !estates.length || estates.includes(siteById(id)?.estate ?? ""))
-              setFilterNotice(selected.length !== draft.sites.length
-                ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn. Vui lòng kiểm tra lại bãi xe trước khi áp dụng." : "")
-              set({ estates, sites: selected })
-            }} />
-          <CardLookupMultiFilter label="Bãi xe" allLabel="Tất cả bãi xe" value={draft.sites}
-            options={optionsSites.map(({ id, label }) => ({ value: id, label }))} onChange={(values) => set({ sites: values })}
-            note="Tên công ty PnL đi kèm giúp phân biệt các bãi xe trùng tên." />
-          <CardLookupMultiFilter label="Phương tiện" allLabel="Tất cả phương tiện" value={draft.vehicles}
-            options={fieldOptions(parkingVehicles)} onChange={(values) => set({ vehicles: values })} />
-          <CardLookupMultiFilter label="Loại khách" allLabel="Tất cả loại khách" value={draft.guests}
-            options={fieldOptions(parkingGroups)} onChange={(values) => set({ guests: values })} />
-        </div>
-        <p className="lookup-multi-hint">{lookupMatchHint}</p>
-        {filterNotice && <p className="lookup-multi-notice" role="status">{filterNotice}</p>}
-        <div className="lookup-time-section">
-          <div className="lookup-time-fields">
-            <ReportPeriodFields period={draft} max={yesterday} error={periodError} onChange={set} />
-          </div>
-          <p className="lookup-time-hint"><Info size={13} /><span>Lượt được tính theo giờ xe vào bãi trong kỳ đã chọn.</span></p>
-        </div>
-      </LookupFilterPanel>
+      {(() => {
+        const presets = standardPeriodPresets(yesterday)
+        const behaviorChips: VPActiveFilterChip[] = [
+          ...(applied.estates.length
+            ? [{ key: "estate", label: "Công ty PnL", values: applied.estates.map(estateName) }]
+            : []),
+          ...(applied.sites.length
+            ? [{ key: "site", label: "Bãi xe", values: applied.sites.map((id) => siteById(id)?.label ?? id) }]
+            : []),
+          ...(applied.vehicles.length
+            ? [{ key: "vehicle", label: "Phương tiện", values: applied.vehicles }]
+            : []),
+          ...(applied.guests.length && !(applied.guests.length === 1 && applied.guests[0] === "Vãng lai")
+            ? [{ key: "group", label: "Loại khách", values: applied.guests }]
+            : []),
+        ]
+        return (
+          <>
+            <VPToolbar
+              left={
+                <>
+                  <VPQuickRangeTabs
+                    options={presets}
+                    value={matchStandardPreset(applied, yesterday)}
+                    onChange={(presetKey) => {
+                      const found = presets.find((p) => p.key === presetKey)
+                      if (found) run({ ...applied, start: found.start, end: found.end })
+                    }}
+                  />
+                  <span className="vp-period-text">
+                    {date(applied.start)} – {date(applied.end)}
+                  </span>
+                </>
+              }
+              right={
+                <VPFilterSheet
+                  open={filterOpen}
+                  onOpenChange={(next) => {
+                    if (next) {
+                      setDraft(applied)
+                      setFilterNotice("")
+                    }
+                    setFilterOpen(next)
+                  }}
+                  activeCount={behaviorChips.length}
+                  disabled={!!periodError}
+                  busy={busy && JSON.stringify(draft) === appliedKey}
+                  onReset={() => {
+                    const defaultPeriod = behaviorPeriod(yesterday)
+                    setDraft({
+                      start: defaultPeriod.start,
+                      end: defaultPeriod.end,
+                      estates: [],
+                      sites: [],
+                      vehicles: [],
+                      guests: ["Vãng lai"],
+                      type: "",
+                    })
+                    setFilterNotice("")
+                  }}
+                  onApply={() => run(draft)}
+                >
+                  <div>
+                    <ReportPeriodFields period={draft} max={yesterday} error={periodError} onChange={set} />
+                    <p className="lookup-time-hint">
+                      <Info size={13} />
+                      <span>Lượt được tính theo giờ xe vào bãi trong kỳ đã chọn.</span>
+                    </p>
+                  </div>
+                  <CardLookupMultiFilter
+                    label="Công ty PnL"
+                    allLabel="Tất cả công ty PnL"
+                    value={draft.estates}
+                    options={[...new Set(sites.map(({ estate }) => estate))].map((value) => ({ value, label: estateName(value) }))}
+                    onChange={(estates) => {
+                      const selected = draft.sites.filter((id) => !estates.length || estates.includes(siteById(id)?.estate ?? ""))
+                      setFilterNotice(selected.length !== draft.sites.length
+                        ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn." : "")
+                      set({ estates, sites: selected })
+                    }}
+                  />
+                  <CardLookupMultiFilter
+                    label="Bãi xe"
+                    allLabel="Tất cả bãi xe"
+                    value={draft.sites}
+                    options={optionsSites.map(({ id, label }) => ({ value: id, label }))}
+                    onChange={(values) => set({ sites: values })}
+                    note="Tên công ty PnL đi kèm giúp phân biệt các bãi xe trùng tên."
+                  />
+                  {filterNotice ? <p className="lookup-multi-notice" role="status">{filterNotice}</p> : null}
+                  <VPChipMultiSelect
+                    label="Phương tiện"
+                    value={draft.vehicles}
+                    options={parkingVehicles}
+                    onChange={(values) => set({ vehicles: values })}
+                  />
+                  <VPChipMultiSelect
+                    label="Loại khách"
+                    value={draft.guests}
+                    options={parkingGroups}
+                    onChange={(values) => set({ guests: values })}
+                  />
+                </VPFilterSheet>
+              }
+            />
+            <VPActiveFilters
+              chips={behaviorChips}
+              onEditFilters={() => {
+                setDraft(applied)
+                setFilterNotice("")
+                setFilterOpen(true)
+              }}
+              onRemove={(chipKey) => {
+                if (chipKey === "estate") run({ ...applied, estates: [], sites: [] })
+                else if (chipKey === "site") run({ ...applied, sites: [] })
+                else if (chipKey === "vehicle") run({ ...applied, vehicles: [] })
+                else if (chipKey === "group") run({ ...applied, guests: ["Vãng lai"] })
+              }}
+              onClearAll={() => {
+                const cleared = { ...applied, estates: [], sites: [], vehicles: [], guests: ["Vãng lai"] }
+                setDraft(cleared)
+                setFilterNotice("")
+                run(cleared)
+              }}
+            />
+          </>
+        )
+      })()}
       {denied ? <Denied /> : <>
         {cutoff < yesterday && <p className="parking-banner warning"><Info size={16} />
           Đang dùng số liệu đến {date(cutoff)}. Số liệu ngày {date(yesterday)} đang được tổng hợp.
@@ -280,13 +384,17 @@ function BehaviorReport({ access, params, model, tripUpdates, update, openTrips,
       {section === "time" && <TimeReport data={data} total={total} drill={drill}
         view={params.get("timeView")} average={params.get("timeAverage") === "1"} change={update} />}
       {section === "events" && <>
-        <LookupFilterPanel label="Bộ lọc chi tiết sự kiện" className="behavior-lookup-panel"
-          pending={tripLookupValue(eventTypesDraft) !== tripLookupValue(eventTypesApplied)}
-          onApply={() => update({ eventType: tripLookupValue(eventTypesDraft) })}
-          onClear={() => { setEventTypesDraft([]); update({ eventType: null }) }}>
-          <div className="filter-grid lookup-filter-row"><CardLookupMultiFilter label="Loại sự kiện" value={eventTypesDraft}
-            allLabel="Tất cả loại sự kiện" options={fieldOptions(eventTypes)} onChange={setEventTypesDraft} /></div>
-        </LookupFilterPanel>
+        <div className="mb-4">
+          <VPChipMultiSelect
+            label="Loại sự kiện"
+            value={eventTypesDraft}
+            options={eventTypes}
+            onChange={(values) => {
+              setEventTypesDraft(values)
+              update({ eventType: tripLookupValue(values) })
+            }}
+          />
+        </div>
         <EventsReport summaries={visibleEvents} total={total} drill={drill} open={(id) => update({ eventDetail: id })} />
       </>}
       {section === "returning" && <ReturningReport data={data} total={total} drill={drill} open={openPlates} />}

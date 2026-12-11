@@ -21,6 +21,7 @@ const infraScreens = new Set([
 ])
 const parkingScreens = new Set([
   "parking-report", "parking-trips", "parking-alerts", "parking-capacity", "parking-settings",
+  "infra-parking-lots",
 ])
 const revenueScreens = new Set([
   "revenue-report", "revenue-lookup", "revenue-close", "revenue-debt", "revenue-paper",
@@ -45,6 +46,17 @@ export const modeHome = (mode: HandoffMode) =>
 /** A shared URL wins over a saved preference; old deep links retain their filters. */
 export function initialHandoffLocation(search: string, saved?: string | null, revenueAvailable = true) {
   let params = migrateBehaviorLocation(new URLSearchParams(search))
+  if (params.get("module") === "parking-capacity") {
+    params.set("module", "infra-parking-lots")
+    const legacySite = params.get("configSite")
+    const legacyTab = params.get("configTab")
+    if (legacySite) params.set("lotId", legacySite)
+    if (legacyTab === "capacities" || legacyTab === "plans" || legacyTab === "schedules") {
+      params.set("lotSection", legacyTab)
+    }
+    params.delete("configSite")
+    params.delete("configTab")
+  }
   const requested = params.get("mode")
   const route = params.get("module") || params.get("screen") || "stock"
   const explicitRoute = params.has("module") || params.has("screen")

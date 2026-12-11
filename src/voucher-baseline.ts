@@ -1,5 +1,4 @@
 // Voucher fields and rules follow the reference CMS's services/voucher and features/Voucher.
-// This review dataset is separate from the revenue integration; it never rewrites financial records.
 import { normalize } from "./data"
 import { allowedSites, dayAt, dayStart, isDay, shiftDay, siteById, vnNow } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
@@ -163,7 +162,9 @@ export function initialVoucherBaseline(now = vnNow()): VoucherBaseline {
 }
 export function readVoucherBaseline(): VoucherBaseline {
   try { const saved = JSON.parse(localStorage.getItem(voucherStorageKey) || "null"); if (saved?.version === 1 && [saved.merchants, saved.templates, saved.sources, saved.codes, saved.uses].every(Array.isArray)) return saved } catch { /* Initialize a separate review dataset. */ }
-  return initialVoucherBaseline()
+  const seed = initialVoucherBaseline()
+  try { localStorage.setItem(voucherStorageKey, JSON.stringify(seed)) } catch { /* The demo also works in memory. */ }
+  return seed
 }
 export type VoucherScope = { estate: string; site: string; merchants: string; kind: string; status: string; application: string; reference: string; from: string; to: string; validFrom: string; validTo: string; query: string; session: string }
 export const voucherFilterKeys = ["vbEstate", "vbSite", "vbMerchant", "vbType", "vbStatus", "vbApplication", "vbReference", "vbFrom", "vbTo", "vbValidFrom", "vbValidTo", "q", "sessionId"]

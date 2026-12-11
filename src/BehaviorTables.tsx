@@ -242,7 +242,7 @@ export function TimeReport({ data, drill, view, average, change, total }: {
       ...weekdays.map((label, i): TableColumn<typeof hourly[number]> => ({
         label: `${label} · ${weekly[i].length} ngày`, numeric: true, cell: ({ hour, incoming }) => {
           const n = incoming[i], d = weekly[i].length, strength = average ? n / Math.max(1, d) : n
-          return <span className="behavior-heat" style={{ backgroundColor: `rgba(48, 108, 177, ${strength / heatMax * .26})` }}>
+          return <span className="behavior-heat" style={{ backgroundColor: `color-mix(in srgb, var(--chart-1) ${Math.round(strength / heatMax * 28)}%, transparent)` }}>
             {average ? d ? decimal(n / d) : "—" : <Count n={n} label={`${label} · ${hourLabel(hour)}`} drill={drill}
               patch={{ bHour: String(hour), bDays: weekly[i].map(({ day }) => day).join(",") }} />}
           </span>

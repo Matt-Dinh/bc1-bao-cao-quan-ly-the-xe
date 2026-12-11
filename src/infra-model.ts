@@ -105,8 +105,57 @@ export const INFRA_FIELD_LIMITS = {
   coordinate: 20,
   order: 999,
   locationKeyword: 64,
+  sapField: 100,
   mapMaxBytes: 5 * 1024 * 1024,
 } as const
+
+export const PARKING_LOT_SAP_FIELDS = [
+  {
+    key: "sapProfitCenter",
+    label: "Profit Center",
+    labelEn: "Profit Center",
+    placeholder: "VD: 421020",
+  },
+  {
+    key: "sapContractNumber",
+    label: "Số hợp đồng",
+    labelEn: "Contract Number",
+    placeholder: "VD: 0000300000092",
+  },
+  {
+    key: "sapBusinessPlace",
+    label: "Chi nhánh",
+    labelEn: "Business Place",
+    placeholder: "VD: B000",
+  },
+  {
+    key: "sapReference",
+    label: "Số hóa đơn",
+    labelEn: "Reference",
+    placeholder: "VD: INV-2026-001",
+  },
+  {
+    key: "sapPostingKey",
+    label: "Posting Key",
+    labelEn: "Posting Key",
+    placeholder: "VD: 01",
+  },
+  {
+    key: "sapAccount",
+    label: "Tài khoản / Mã đối tượng",
+    labelEn: "Account",
+    placeholder: "VD: 300001749",
+  },
+  {
+    key: "sapAlternativeReconAccount",
+    label: "Tài khoản thay thế",
+    labelEn: "Alternative Reconciliatn A/C",
+    placeholder: "VD: 1310900000",
+  },
+] as const
+
+export type ParkingLotSapFieldKey =
+  (typeof PARKING_LOT_SAP_FIELDS)[number]["key"]
 
 // ── Domain Records ──
 
@@ -169,6 +218,13 @@ export interface ParkingLotRecord {
   latitude?: number
   longitude?: number
   description: string
+  sapProfitCenter?: string
+  sapContractNumber?: string
+  sapBusinessPlace?: string
+  sapReference?: string
+  sapPostingKey?: string
+  sapAccount?: string
+  sapAlternativeReconAccount?: string
   createdAt: string
   updatedAt: string
   createdBy: string
@@ -1391,6 +1447,13 @@ export interface ParkingLotInput {
   latitude: string
   longitude: string
   description: string
+  sapProfitCenter?: string
+  sapContractNumber?: string
+  sapBusinessPlace?: string
+  sapReference?: string
+  sapPostingKey?: string
+  sapAccount?: string
+  sapAlternativeReconAccount?: string
 }
 
 export type ParkingLotValidationErrors = Partial<
@@ -1401,7 +1464,8 @@ export type ParkingLotValidationErrors = Partial<
     | "totalOtherSlots"
     | "latitude"
     | "longitude"
-    | "description",
+    | "description"
+    | ParkingLotSapFieldKey,
     string
   >
 >
@@ -1481,6 +1545,13 @@ export function validateParkingLotInput(
     errors.description = `Tối đa ${INFRA_FIELD_LIMITS.description} ký tự`
   }
 
+  for (const field of PARKING_LOT_SAP_FIELDS) {
+    const raw = (input[field.key] ?? "").trim()
+    if (raw.length > INFRA_FIELD_LIMITS.sapField) {
+      errors[field.key] = `Tối đa ${INFRA_FIELD_LIMITS.sapField} ký tự`
+    }
+  }
+
   return errors
 }
 
@@ -1509,6 +1580,20 @@ export function saveParkingLot(
   const areaId = input.areaId || undefined
   const blockCode = areaId && input.blockCode ? input.blockCode : undefined
   const floorId = blockCode && input.floorId ? input.floorId : undefined
+  const sapValues = (
+    fallback?: ParkingLotRecord,
+  ): Pick<ParkingLotRecord, ParkingLotSapFieldKey> => {
+    const out = {} as Pick<ParkingLotRecord, ParkingLotSapFieldKey>
+    for (const field of PARKING_LOT_SAP_FIELDS) {
+      if (input[field.key] === undefined && fallback) {
+        out[field.key] = fallback[field.key]
+      } else {
+        const trimmed = (input[field.key] ?? "").trim()
+        out[field.key] = trimmed || undefined
+      }
+    }
+    return out
+  }
 
   const existing = input.id
     ? state.parkingLots.find((lot) => lot.id === input.id)
@@ -1530,6 +1615,7 @@ export function saveParkingLot(
       latitude: lat,
       longitude: lng,
       description: input.description.trim(),
+      ...sapValues(existing),
       updatedAt: now,
       updatedBy: actor,
     }
@@ -1580,6 +1666,9 @@ export function saveParkingLot(
       updated.latitude != null ? `${updated.latitude}, ${updated.longitude}` : "—",
     )
     diff("Mô tả", existing.description || "—", updated.description || "—")
+    for (const field of PARKING_LOT_SAP_FIELDS) {
+      diff(field.label, existing[field.key] || "—", updated[field.key] || "—")
+    }
 
     const audit: InfraAuditEntry = {
       id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1650,11 +1739,18 @@ export function saveParkingLot(
     latitude: lat,
     longitude: lng,
     description: input.description.trim(),
+    ...sapValues(),
     createdAt: now,
     updatedAt: now,
     createdBy: actor,
     updatedBy: actor,
   }
+  const createdSapChanges: InfraAuditDiff[] = PARKING_LOT_SAP_FIELDS.flatMap(
+    (field) =>
+      createdRecord[field.key]
+        ? [{ field: field.label, before: "—", after: createdRecord[field.key]! }]
+        : [],
+  )
   const audit: InfraAuditEntry = {
     id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     entityType: "parking-lot",
@@ -1667,6 +1763,7 @@ export function saveParkingLot(
       { field: "Mã bãi xe", before: "—", after: createdRecord.code },
       { field: "Tên bãi xe", before: "—", after: createdRecord.name },
       { field: "Công ty PnL", before: "—", after: estateNameOf(createdRecord.estateId) },
+      ...createdSapChanges,
     ],
   }
   return {

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
-import { ArrowDown, ArrowUp, ArrowUpDown, Ban, Copy, PauseCircle, Pencil, PlayCircle, Search, SlidersHorizontal, Trash2 } from "lucide-react"
+import { ArrowDown, ArrowUp, ArrowUpDown, Ban, Copy, Eye, PauseCircle, Pencil, PlayCircle, Search, SlidersHorizontal, Trash2 } from "lucide-react"
 import { Badge, Button } from "./ui"
 import ColumnSettingsDrawer, { readColumnSelection } from "./ColumnSettingsDrawer"
 import { date, estates, today } from "./data"
@@ -8,7 +8,7 @@ import type { Card } from "./data"
 import type { OperationState } from "./operations-model"
 import { lookupCardStatus } from "./report-model"
 import {
-  customerSubscriptionGroup, managementParks, profileUsesCard, managementUnits, subscriberCards, subscriberEnergies, subscriberRequiresCard,
+  customerSubscriptionGroup, managementParks, profileUsesCard, subscriberCards, subscriberEnergies, subscriberRequiresCard,
   subscriptionCardState, subscriptionGroupWarnings, subscriptionIdentificationMissing, subscriptionPlateControlConflict,
 } from "./subscription-model"
 import type { ManagementScreen, SubscriptionDirectory, SubscriptionState } from "./subscription-model"
@@ -28,9 +28,25 @@ const columns: Record<ManagementScreen, Record<string, string>> = {
     createdBy: "Người tạo", updatedBy: "Người cập nhật",
   },
   customers: {
-    id: "Mã khách hàng", name: "Tên khách hàng", phone: "Số điện thoại", group: "Nhóm thuê bao", estate: "Công ty PnL",
-    unit: "Đơn vị", block: "Tòa", apartment: "Căn hộ", status: "Trạng thái", linked: "Số thuê bao",
-    face: "Khuôn mặt", source: "Nguồn", email: "Email", identity: "CCCD", address: "Địa chỉ", note: "Ghi chú", ...auditColumns,
+    id: "Mã khách hàng",
+    name: "Tên khách hàng",
+    phone: "Số điện thoại",
+    group: "Nhóm thuê bao",
+    contract: "Số hợp đồng",
+    contractEnd: "Hợp đồng đến",
+    identity: "CCCD",
+    address: "Địa chỉ",
+    block: "Tòa",
+    apartment: "Căn hộ",
+    estate: "Công ty PnL",
+    face: "Số khuôn mặt",
+    status: "Trạng thái",
+    source: "Nguồn",
+    linked: "Số thuê bao",
+    email: "Email",
+    note: "Mô tả",
+    createdAt: "Ngày tạo",
+    updatedAt: "Cập nhật cuối",
   },
   vehicles: {
     plate: "Biển số xe", rfid: "Mã thẻ RFID", estate: "Công ty PnL", brand: "Hãng xe", vehicle: "Loại phương tiện",
@@ -49,7 +65,7 @@ const defaults: Record<ManagementScreen, string[]> = {
     "parks", "services", "status", "source", "vehicleDescription",
     "createdAt", "updatedAt", "note", "type", "warnings",
   ],
-  customers: ["id", "name", "phone", "group", "estate", "block", "apartment", "status", "linked"],
+  customers: ["id", "name", "phone", "group", "estate", "block", "apartment", "face", "status", "source", "linked"],
   vehicles: [
     "plate", "rfid", "estate", "brand", "vehicle", "color", "voucher",
     "createdAt", "updatedAt", "note", "linked",
@@ -64,6 +80,7 @@ const values = (items: ReactNode[]) => items.length ? <div className="sm-cell-va
 
 export default function ManagementListTable({
   screen, state, directory, ids, heading, showIndexColumn, startIndex = 0, sortableColumns, sortKey, sortDir, onSort,
+  canEdit = true,
   onDetail, onEdit, onIssue, onState, onDelete, onCopyService, onRelated, onCard,
 }: {
   screen: ManagementScreen
@@ -77,6 +94,7 @@ export default function ManagementListTable({
   sortKey?: string
   sortDir?: "asc" | "desc"
   onSort?: (key: string) => void
+  canEdit?: boolean
   onDetail: (id: string) => void
   onEdit: (id: string) => void
   onIssue: (id: string) => void
@@ -86,16 +104,23 @@ export default function ManagementListTable({
   onRelated: (kind: "customer" | "vehicle" | "service", id: string) => void
   onCard: (card: Card, subscriberId: string) => void
 }) {
-  const requiredColumn = screen === "vehicles" ? "plate" : "id"
-  const storageKey = `vparking:management-columns:${screen === "vehicles" ? "v3" : screen === "customers" || screen === "subscriptions" ? "v2" : "v1"}:${screen}:Admin Local`
+  const requiredColumns = screen === "vehicles" ? ["plate"] : screen === "customers" ? ["id", "name"] : ["id"]
+  const storageKey = `vparking:management-columns:${screen === "vehicles" || screen === "customers" ? "v3" : screen === "subscriptions" ? "v2" : "v1"}:${screen}:Admin Local`
   const [shown, setShown] = useState(() => {
     let saved = readColumnSelection(storageKey)
     if (!saved && screen === "customers") {
-      const legacy = readColumnSelection("vparking:management-columns:v1:customers:Admin Local")
-      if (legacy) { saved = [...legacy]; if (!saved.includes("group")) saved.splice(Math.max(1, saved.indexOf("phone") + 1), 0, "group") }
+      const legacy =
+        readColumnSelection("vparking:management-columns:v2:customers:Admin Local") ??
+        readColumnSelection("vparking:management-columns:v1:customers:Admin Local")
+      if (legacy) {
+        saved = legacy.filter((key) => key !== "unit" && key !== "createdBy" && key !== "updatedBy")
+        if (!saved.includes("group")) saved.splice(Math.max(1, saved.indexOf("phone") + 1), 0, "group")
+      }
     }
     const valid = saved?.filter(key => Object.keys(columns[screen]).includes(key))
-    return valid ? [...new Set([...(valid.includes(requiredColumn) ? [] : [requiredColumn]), ...valid])] : defaults[screen]
+    if (!valid) return defaults[screen]
+    const missingRequired = requiredColumns.filter(col => !valid.includes(col))
+    return [...new Set([...missingRequired, ...valid])]
   })
   const [showColumns, setShowColumns] = useState(false)
   const customers = useMemo(() => new Map(directory.customers.map(row => [row.id, row])), [directory])
@@ -161,10 +186,20 @@ export default function ManagementListTable({
     if (screen === "customers") {
       const customer = customers.get(id)!
       const data: Record<string, ReactNode> = {
-        name: link(id, customer.name), phone: customer.phone, group: customerSubscriptionGroup(customer), estate: estateName(customer.estate),
-        unit: managementUnits.find(unit => unit.id === customer.unitId)?.name, block: customer.block, apartment: customer.apartment,
-        linked: linked("customer", id), face: customer.faces?.length ? `${customer.faces.length}/5 ảnh` : "Chưa có ảnh",
-        source: customer.source, email: customer.email, identity: customer.identity, address: customer.address,
+        name: link(id, customer.name),
+        phone: customer.phone,
+        group: customerSubscriptionGroup(customer),
+        contract: customer.group === "Gian hàng" ? customer.contract || "—" : "—",
+        contractEnd: customer.group === "Gian hàng" && customer.contractEnd ? date(customer.contractEnd) : "—",
+        estate: estateName(customer.estate),
+        block: customer.block,
+        apartment: customer.apartment,
+        linked: linked("customer", id),
+        face: String(customer.faces?.length ?? 0),
+        source: customer.source,
+        email: customer.email,
+        identity: customer.identity,
+        address: customer.address,
       }
       return {...common,...data}
     }
@@ -216,7 +251,12 @@ export default function ManagementListTable({
       </div>
     }
     const label = screen === "customers" ? "khách hàng" : screen === "vehicles" ? "xe" : "dịch vụ"
-    return <div className="sm-actions"><Button variant="ghost" aria-label={`Sửa ${label} ${id}`} onClick={() => onEdit(id)}><Pencil size={14}/></Button>
+    return <div className="sm-actions">
+      {canEdit ? (
+        <Button variant="ghost" aria-label={`Sửa ${label} ${id}`} onClick={() => onEdit(id)}><Pencil size={14}/></Button>
+      ) : (
+        <Button variant="ghost" aria-label={`Xem ${label} ${id}`} onClick={() => onDetail(id)}><Eye size={14}/></Button>
+      )}
       {screen === "vehicles" && onDelete && <Button variant="ghost" className="sm-action-danger" title="Xóa xe" aria-label={`Xóa xe ${id}`} onClick={() => onDelete(id)}><Trash2 size={14}/></Button>}
       {screen === "services" && <Button variant="ghost" aria-label={`Sao chép dịch vụ ${id}`} onClick={() => onCopyService(id)}><Copy size={14}/></Button>}
     </div>
@@ -230,7 +270,7 @@ export default function ManagementListTable({
         {shown.map(key => {
           const sortable = !!onSort && !!sortableColumns?.includes(key)
           const activeSort = sortable && sortKey === key
-          return <th key={key} scope="col" aria-sort={sortable ? (activeSort ? (sortDir === "desc" ? "descending" : "ascending") : "none") : undefined}>
+          return <th key={key} scope="col" className={screen === "customers" && key === "face" ? "cm-col-right" : undefined} aria-sort={sortable ? (activeSort ? (sortDir === "desc" ? "descending" : "ascending") : "none") : undefined}>
             {sortable ? (
               <button type="button" className={`sm-sort-btn${activeSort ? " active" : ""}`} onClick={() => onSort!(key)}>
                 <span>{columns[screen][key]}</span>
@@ -241,11 +281,11 @@ export default function ManagementListTable({
         })}
         <th scope="col">Thao tác</th>
       </tr></thead>
-      <tbody>{ids.map((id, rowIndex) => {const cells=rowCells(id);return <tr key={id}>{showIndexColumn && <td className="index-column">{startIndex + rowIndex + 1}</td>}{shown.map(key => <td key={key} className={key === "note" || key === "control" || key === "vehicleDescription" ? "sm-cell-wrap" : undefined}>{cells[key] || "—"}</td>)}<td>{actions(id)}</td></tr>})}
+      <tbody>{ids.map((id, rowIndex) => {const cells=rowCells(id);return <tr key={id}>{showIndexColumn && <td className="index-column">{startIndex + rowIndex + 1}</td>}{shown.map(key => <td key={key} className={key === "note" || key === "control" || key === "vehicleDescription" || key === "address" ? "sm-cell-wrap" : screen === "customers" && key === "face" ? "cm-col-right" : undefined}>{cells[key] || "—"}</td>)}<td>{actions(id)}</td></tr>})}
         {!ids.length && <tr><td colSpan={shown.length + (showIndexColumn ? 2 : 1)}><div className="sm-empty"><Search size={24}/><strong>Không có dữ liệu phù hợp</strong><span>Kiểm tra lại bộ lọc hoặc thêm hồ sơ mới.</span></div></td></tr>}
       </tbody>
     </table></div>
-    {showColumns && <ColumnSettingsDrawer columns={columns[screen]} selected={shown} defaults={defaults[screen]} required={requiredColumn}
+    {showColumns && <ColumnSettingsDrawer columns={columns[screen]} selected={shown} defaults={defaults[screen]} required={requiredColumns}
       onClose={() => setShowColumns(false)} onSave={selection => {
         setShown(selection)
         try { localStorage.setItem(storageKey, JSON.stringify(selection)) } catch {}

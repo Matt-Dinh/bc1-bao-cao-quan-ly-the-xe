@@ -10,7 +10,7 @@ import { selectVoucherSources, voucherKinds, voucherStats } from "./voucher-base
 import type { VoucherBaseline, VoucherScope } from "./voucher-baseline"
 import { VoucherTable } from "./VoucherUI"
 
-const palette = ["#397ac5", "#e68446", "#34a283", "#8468be", "#ca729b", "#9ba8b9"]
+const palette = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-5)", "var(--chart-4)", "var(--muted-foreground)"]
 const rate = (used: number, issued: number) => `${(issued ? used / issued * 100 : 0).toLocaleString("vi-VN", { maximumFractionDigits: 2 })}%`
 export default function VoucherReport({ state, scope, access, params, update, exportFile }: { state: VoucherBaseline; scope: VoucherScope; access: ParkingAccess; params: URLSearchParams; update: UpdateParams; exportFile: ExportParking }) {
   const tab = ["overview", "merchant", "type"].includes(params.get("vbReport") || "") ? params.get("vbReport")! : "overview"
@@ -47,7 +47,7 @@ export default function VoucherReport({ state, scope, access, params, update, ex
       <section className="panel parking-chart"><div className="parking-chart-header"><div><Heading>Biến động voucher theo ngày</Heading><p>Mã phát hành và lượt đã sử dụng mỗi ngày</p></div><TrendingUp size={18} /></div>
         <div className="parking-chart-body"><div className="parking-legend"><span><i style={{ background: palette[0] }} />Phát hành</span><span><i style={{ background: palette[2] }} />Đã sử dụng</span></div>
           <div className="voucher-trend-scroll"><svg viewBox="0 0 800 235" className="voucher-trend-chart" role="img" aria-label="Biến động voucher phát hành và đã sử dụng theo ngày">
-            {[0, 1, 2, 3, 4].map((n) => <g key={n}><line x1="40" x2="775" y1={200 - n * 43} y2={200 - n * 43} stroke="#e9edf3" /><text x="30" y={204 - n * 43} textAnchor="end">{Math.round(max * n / 4)}</text></g>)}
+            {[0, 1, 2, 3, 4].map((n) => <g key={n}><line x1="40" x2="775" y1={200 - n * 43} y2={200 - n * 43} stroke="var(--border)" /><text x="30" y={204 - n * 43} textAnchor="end">{Math.round(max * n / 4)}</text></g>)}
             {(["issued", "used"] as const).map((key, series) => <g key={key}><polyline fill="none" stroke={palette[series ? 2 : 0]} strokeWidth="2.5" points={daily.map((row, i) => `${48 + i / Math.max(1, daily.length - 1) * 715},${200 - row[key] / max * 172}`).join(" ")} />
               {daily.map((row, i) => <circle key={row.day} cx={48 + i / Math.max(1, daily.length - 1) * 715} cy={200 - row[key] / max * 172} r="3.5" fill={palette[series ? 2 : 0]}><title>{`${date(row.day)}: phát hành ${row.issued}, đã sử dụng ${row.used}`}</title></circle>)}</g>)}
             {daily.filter((_, i) => daily.length <= 14 || i % Math.ceil(daily.length / 10) === 0).map((row) => <text key={row.day} x={48 + days.indexOf(row.day) / Math.max(1, daily.length - 1) * 715} y="225" textAnchor="middle">{date(row.day).slice(0, 5)}</text>)}
@@ -57,7 +57,7 @@ export default function VoucherReport({ state, scope, access, params, update, ex
     </>}
     {tab === "merchant" && <>
       <section className="panel parking-chart"><div className="parking-chart-header"><div><Heading>Phân bố theo gian hàng</Heading><p>Tỷ trọng mã phát hành của 5 gian hàng nhiều nhất</p></div></div><div className="parking-chart-body voucher-merchant-donut">
-        <svg viewBox="0 0 144 144" role="img" aria-label="Phân bố voucher phát hành theo gian hàng"><circle cx="72" cy="72" r="57" fill="none" stroke="#edf1f6" strokeWidth="17" />
+        <svg viewBox="0 0 144 144" role="img" aria-label="Phân bố voucher phát hành theo gian hàng"><circle cx="72" cy="72" r="57" fill="none" stroke="var(--muted)" strokeWidth="17" />
           {donut.map((row, index) => { const length = stats.issued ? row.value / stats.issued * circumference : 0; const start = offset; offset += length; return <circle key={row.id} cx="72" cy="72" r="57" fill="none" stroke={palette[index]} strokeWidth="17" transform="rotate(-90 72 72)" strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={-start}><title>{`${row.label}: ${fmt(row.value)}`}</title></circle> })}
           <text x="72" y="72" textAnchor="middle" className="voucher-ring-total">{fmt(stats.issued)}</text><text x="72" y="88" textAnchor="middle" className="voucher-ring-caption">voucher phát hành</text></svg>
         <div className="voucher-merchant-legend">{donut.map((row, index) => <div key={row.id}><i style={{ background: palette[index] }} /><span>{row.label}</span><strong>{fmt(row.value)}</strong><small>{rate(row.value, stats.issued)}</small></div>)}{!stats.issued && <p className="parking-empty">Chưa có voucher phát hành</p>}</div>

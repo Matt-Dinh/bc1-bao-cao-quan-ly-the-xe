@@ -945,7 +945,7 @@ export function saveManagedCustomer(
     if (changed && (!contract || !dayValid(contractEnd)))
       fail("Khách hàng gian hàng cần Số hợp đồng và ngày Hợp đồng đến.")
     if (contract.length > 255) fail("Số hợp đồng tối đa 255 ký tự.")
-    if (changed && contractEnd < today) fail("Ngày Hợp đồng đến không được trước hôm nay.")
+    if (changed && contractEnd < today) fail("Ngày Hợp đồng đến không được ở quá khứ (trước hôm nay).")
   }
   const faces = input.faces ?? old?.faces ?? []
   validateFacePhotos(faces)
@@ -1004,7 +1004,7 @@ export function saveManagedCustomer(
         row.apartment === apartment,
     )
   )
-    fail("Số điện thoại đã có khách hàng khác trong căn hộ này. Hãy chọn hồ sơ có sẵn.")
+    fail("Số điện thoại đã tồn tại ở khách hàng khác trong căn hộ này. Hãy chọn hồ sơ có sẵn.")
   const registerId = old ? (input.registerId || "").trim() || undefined : undefined
   const registerIp = registerId ? (input.registerIp || "").trim() || undefined : undefined
   const nowIso = new Date().toISOString()

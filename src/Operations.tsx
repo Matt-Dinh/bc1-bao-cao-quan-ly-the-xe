@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from "react"
 import CardLookupFilterPanel from "./CardLookupFilterPanel"
+import {
+  VPActiveFilters,
+  VPChipSingleSelect,
+  VPFilterSheet,
+  VPSearchInput,
+  VPToolbar,
+} from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
 import CardImportRows from "./CardImportRows"
 import CardEditor from "./CardEditor"
+import CardTripHistory, { useCardTripEvents } from "./CardTripHistory"
+import type { CardTripSource } from "./CardTripHistory"
 import { ParkingTabs } from "./parking-ui"
 import { managementUnits } from "./subscription-model"
 import {
@@ -199,6 +209,7 @@ export default function Operations({
   onDirtyChange,
   onNotify,
   sharedState,
+  cardTripSource,
   onStateChange,
 }: {
   screen: OperationScreen | null
@@ -213,6 +224,7 @@ export default function Operations({
   onDirtyChange: (dirty: boolean) => void
   onNotify: (text: string) => void
   sharedState?: OperationState
+  cardTripSource?: CardTripSource
   onStateChange?: (state: OperationState) => void
 }) {
   const [localState, setLocalState] = useState(seedOperations)
@@ -229,6 +241,13 @@ export default function Operations({
   const [statusFilter, setStatusFilter] = useState("")
   const [typeFilter, setTypeFilter] = useState("")
   const [vehicleFilter, setVehicleFilter] = useState("")
+  const [opFilterOpen, setOpFilterOpen] = useState(false)
+  const [opFilterDraft, setOpFilterDraft] = useState({
+    park: "",
+    status: "",
+    type: "",
+    vehicle: "",
+  })
   const [page, setPage] = useState(1)
   const [showColumnSettings, setShowColumnSettings] = useState(false)
   const [cardColumnPreferences, setCardColumnPreferences] = useState(() => ({
@@ -878,6 +897,8 @@ export default function Operations({
   }
   const detailRow = reportLookup ? cardRows.find((row) => row.key === detailId) : undefined
   const detail = reportLookup ? detailRow?.card : state.cards.find((c) => c.id === detailId)
+  const tripCutoff = reportLookup?.asOf ?? cardTripSource?.cutoff ?? today
+  const detailTrips = useCardTripEvents(detail, tripCutoff, cardTripSource)
   const detailEvent = detailRow?.event
   const detailStatus = detail ? lookupCardStatus(detail, reportLookup?.asOf ?? today) : ""
   const subRows = state.subscriptions.filter(
@@ -1078,93 +1099,152 @@ export default function Operations({
       </Button>}
     </div>
   )
-  const parkFilterControl = (
-    <Select
-      aria-label="Lọc kho bãi"
-      value={parkFilter}
-      onChange={(e) => {
-        setParkFilter(e.target.value)
-        setPage(1)
-      }}
-      options={[
-        { value: "", label: "Tất cả kho bãi" },
-        ...parks.map((p) => ({ value: p.key, label: p.label })),
-      ]}
-    />
-  )
+  const opFilterChips: VPActiveFilterChip[] = [
+    ...(parkFilter
+      ? [
+          {
+            key: "park",
+            label: `Kho bãi: ${parks.find((p) => p.key === parkFilter)?.label || parkFilter}`,
+          },
+        ]
+      : []),
+    ...(isCardList && statusFilter
+      ? [{ key: "status", label: `Trạng thái: ${statusFilter}` }]
+      : []),
+    ...((isCardList || screen === "subscriptions") && typeFilter
+      ? [{ key: "type", label: `Loại thẻ: ${typeFilter}` }]
+      : []),
+    ...(isCardList && vehicleFilter
+      ? [{ key: "vehicle", label: `Phương tiện: ${vehicleFilter}` }]
+      : []),
+  ]
+  const clearOpFilters = () => {
+    setSearch("")
+    setQuery("")
+    setParkFilter("")
+    setStatusFilter("")
+    setTypeFilter("")
+    setVehicleFilter("")
+    setPage(1)
+  }
   const listToolbar = (
-    <div className="op-table-toolbar">
-      <div className="search-box">
-        <Search size={16} />
-        <Input
-          aria-label="Tìm kiếm nghiệp vụ"
-          maxLength={100}
-          placeholder={
-            isCardList
-              ? "Mã thẻ, chủ thẻ, biển số, mã thuê bao…"
-              : "Tìm mã, tên hoặc số biên bản…"
-          }
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        {search && (
-          <Button
-            variant="ghost"
-            aria-label="Xóa tìm kiếm"
-            onClick={() => setSearch("")}
+    <>
+      <VPToolbar
+        left={
+          <VPSearchInput
+            value={search}
+            ariaLabel="Tìm kiếm nghiệp vụ"
+            placeholder={
+              isCardList
+                ? "Mã thẻ, chủ thẻ, biển số, mã thuê bao…"
+                : "Tìm mã, tên hoặc số biên bản…"
+            }
+            onSearch={(next) => {
+              setSearch(next)
+              setQuery(next)
+              setPage(1)
+            }}
+          />
+        }
+        right={
+          <VPFilterSheet
+            open={opFilterOpen}
+            onOpenChange={(next) => {
+              if (next) {
+                setOpFilterDraft({
+                  park: parkFilter,
+                  status: statusFilter,
+                  type: typeFilter,
+                  vehicle: vehicleFilter,
+                })
+              }
+              setOpFilterOpen(next)
+            }}
+            activeCount={opFilterChips.length}
+            onReset={() =>
+              setOpFilterDraft({ park: "", status: "", type: "", vehicle: "" })
+            }
+            onApply={() => {
+              setParkFilter(opFilterDraft.park)
+              setStatusFilter(opFilterDraft.status)
+              setTypeFilter(opFilterDraft.type)
+              setVehicleFilter(opFilterDraft.vehicle)
+              setPage(1)
+            }}
           >
-            <X size={14} />
-          </Button>
-        )}
-      </div>
-      <div className="op-list-filters">
-        {parkFilterControl}
-        {isCardList && (
-          <Select
-            aria-label="Lọc trạng thái thẻ"
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value)
-              setPage(1)
-            }}
-            options={[
-              { value: "", label: "Tất cả trạng thái" },
-              ...cardStatuses,
-            ]}
-          />
-        )}
-        {(isCardList || screen === "subscriptions") && (
-          <Select
-            aria-label="Lọc loại thẻ"
-            value={typeFilter}
-            onChange={(e) => {
-              setTypeFilter(e.target.value)
-              setPage(1)
-            }}
-            options={[
-              { value: "", label: "Tất cả loại thẻ" },
-              ...cardTypes.filter(
-                (t) => screen !== "subscriptions" || t !== "Vãng lai",
-              ),
-            ]}
-          />
-        )}
-        {isCardList && (
-          <Select
-            aria-label="Lọc phương tiện thẻ"
-            value={vehicleFilter}
-            onChange={(e) => {
-              setVehicleFilter(e.target.value)
-              setPage(1)
-            }}
-            options={[
-              { value: "", label: "Tất cả phương tiện" },
-              ...vehicles,
-            ]}
-          />
-        )}
-      </div>
-    </div>
+            <Field label="Kho bãi">
+              <Select
+                aria-label="Lọc kho bãi"
+                value={opFilterDraft.park}
+                onChange={(e) =>
+                  setOpFilterDraft((prev) => ({ ...prev, park: e.target.value }))
+                }
+                options={[
+                  { value: "", label: "Tất cả kho bãi" },
+                  ...parks.map((p) => ({ value: p.key, label: p.label })),
+                ]}
+              />
+            </Field>
+            {isCardList ? (
+              <VPChipSingleSelect
+                label="Trạng thái thẻ"
+                value={opFilterDraft.status}
+                options={cardStatuses}
+                onChange={(status) =>
+                  setOpFilterDraft((prev) => ({ ...prev, status }))
+                }
+              />
+            ) : null}
+            {isCardList || screen === "subscriptions" ? (
+              <VPChipSingleSelect
+                label="Loại thẻ"
+                value={opFilterDraft.type}
+                options={cardTypes.filter(
+                  (t) => screen !== "subscriptions" || t !== "Vãng lai",
+                )}
+                onChange={(type) =>
+                  setOpFilterDraft((prev) => ({ ...prev, type }))
+                }
+              />
+            ) : null}
+            {isCardList ? (
+              <VPChipSingleSelect
+                label="Loại phương tiện"
+                value={opFilterDraft.vehicle}
+                options={vehicles}
+                onChange={(vehicle) =>
+                  setOpFilterDraft((prev) => ({ ...prev, vehicle }))
+                }
+              />
+            ) : null}
+          </VPFilterSheet>
+        }
+      />
+      <VPActiveFilters
+        keyword={query}
+        chips={opFilterChips}
+        onEditFilters={() => {
+          setOpFilterDraft({
+            park: parkFilter,
+            status: statusFilter,
+            type: typeFilter,
+            vehicle: vehicleFilter,
+          })
+          setOpFilterOpen(true)
+        }}
+        onRemove={(key) => {
+          if (key === "keyword") {
+            setSearch("")
+            setQuery("")
+          } else if (key === "park") setParkFilter("")
+          else if (key === "status") setStatusFilter("")
+          else if (key === "type") setTypeFilter("")
+          else if (key === "vehicle") setVehicleFilter("")
+          setPage(1)
+        }}
+        onClearAll={clearOpFilters}
+      />
+    </>
   )
   const footer = (
     <div className="pagination">
@@ -1384,20 +1464,9 @@ export default function Operations({
       </div>
       {!editor ? (
         <>
-          {screen === "lookup" && lookupFilters && (
-            <CardLookupFilterPanel
-              filters={lookupFilters}
-              onApply={(filters) => {
-                setPage(1)
-                setDetailId(null)
-                onLookupFilters(filters)
-              }}
-              onBack={onBackToReport}
-            />
-          )}
           {screen === "inventory" && (
             <>
-              <div className="panel mb-5">{listToolbar}</div>
+              <div className="mb-4">{listToolbar}</div>
               <div className="settings-info">
                 <Warehouse size={17} />
                 <span>
@@ -1481,19 +1550,32 @@ export default function Operations({
                 }}
               />
             )}
-            {screen === "lookup" ? (
-              <div className="op-table-toolbar lookup-table-toolbar">
-                <div className="lookup-result-summary">
-                  <span className="count-text" aria-live="polite">
-                    <strong>{fmt(currentCount)}</strong> {lookupResult?.events ? "lượt phát sinh" : "thẻ"}
-                    {lookupResult?.events && ` · ${fmt(visibleCards.length)} thẻ`}
-                  </span>
-                  {reportLookup && <span className="muted">{reportLookup.period}</span>}
+            {screen === "lookup" && lookupFilters ? (
+              <>
+                <CardLookupFilterPanel
+                  filters={lookupFilters}
+                  onApply={(filters) => {
+                    setPage(1)
+                    setDetailId(null)
+                    onLookupFilters(filters)
+                  }}
+                  onBack={onBackToReport}
+                  rightExtra={
+                    <Button onClick={() => setShowColumnSettings(true)}>
+                      <SlidersHorizontal size={15} /> Tùy chỉnh cột
+                    </Button>
+                  }
+                />
+                <div className="op-table-toolbar lookup-table-toolbar">
+                  <div className="lookup-result-summary">
+                    <span className="count-text" aria-live="polite">
+                      <strong>{fmt(currentCount)}</strong> {lookupResult?.events ? "lượt phát sinh" : "thẻ"}
+                      {lookupResult?.events && ` · ${fmt(visibleCards.length)} thẻ`}
+                    </span>
+                    {reportLookup && <span className="muted">{reportLookup.period}</span>}
+                  </div>
                 </div>
-                <Button onClick={() => setShowColumnSettings(true)}>
-                  <SlidersHorizontal size={15} /> Tùy chỉnh cột
-                </Button>
-              </div>
+              </>
             ) : screen !== "inventory" && listToolbar}
             {screen === "inventory" && (
               <>
@@ -3001,7 +3083,7 @@ export default function Operations({
             </div>
           )}
           <div className="detail-tabs">
-            {["Thông tin thẻ", "Lịch sử thao tác"].map((t) => (
+            {["Thông tin thẻ", "Lịch sử thao tác", ...(cardTripSource ? ["Lượt xe gần nhất"] : [])].map((t) => (
               <Button
                 variant="ghost"
                 className={detailTab === t ? "selected" : ""}
@@ -3009,6 +3091,7 @@ export default function Operations({
                 onClick={() => setDetailTab(t)}
               >
                 {t}
+                {t === "Lượt xe gần nhất" && <span className="tab-counter">{detailTrips.length}</span>}
               </Button>
             ))}
           </div>
@@ -3053,6 +3136,8 @@ export default function Operations({
                 </div>
               ))}
             </div>
+          ) : detailTab === "Lượt xe gần nhất" ? (
+            <CardTripHistory events={detailTrips} cutoff={tripCutoff} open={cardTripSource?.open} />
           ) : (
             <div className="timeline">
               {[

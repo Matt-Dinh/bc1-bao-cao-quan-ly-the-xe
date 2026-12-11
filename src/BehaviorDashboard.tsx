@@ -66,8 +66,8 @@ function ArrivalTrend({ visits, scale, drill }: {
           y={top}
           width={Math.min(step, width - right - Math.max(left, x(i) - step / 2))}
           height={bottom - top}
-          fill={kind === "Ngày lễ" ? "#ffebd2" : "#e8edf4"}
-          fillOpacity={kind === "Ngày lễ" ? ".65" : ".55"}
+          fill={kind === "Ngày lễ" ? "var(--attention-muted)" : "var(--muted)"}
+          fillOpacity={kind === "Ngày lễ" ? ".75" : ".85"}
           aria-hidden="true"
         />
       ))}
@@ -75,15 +75,15 @@ function ArrivalTrend({ visits, scale, drill }: {
         <line x1={left} x2={width - right} y1={y(tick * scale / 4)} y2={y(tick * scale / 4)} className="behavior-grid-line" />
         <text x={left - 8} y={y(tick * scale / 4) + 3} textAnchor="end">{fmt(tick * scale / 4)}</text>
       </g>)}
-      {visits.length > 1 && <polygon points={`${left},${bottom} ${points} ${width - right},${bottom}`} fill="#3f76bc" fillOpacity=".08" />}
-      <polyline points={points} fill="none" stroke="#3f76bc" strokeWidth="2.5" strokeLinejoin="round" />
+      {visits.length > 1 && <polygon points={`${left},${bottom} ${points} ${width - right},${bottom}`} fill="var(--chart-1)" fillOpacity=".1" />}
+      <polyline points={points} fill="none" stroke="var(--chart-1)" strokeWidth="2.5" strokeLinejoin="round" />
       {index >= 0 && <line x1={x(index)} x2={x(index)} y1={top} y2={bottom} className="behavior-trend-crosshair" />}
       {visits.map(({ day, kind, count, event }, i) => {
         const label = `${date(day)} (${kind}) · ${fmt(count)} lượt · ${fmt(event)} thuộc sự kiện`
         const action = () => { if (count) drill(`Lượt đến ngày ${date(day)}`, { start: day, end: day }) }
         return <g key={day}>
           <circle cx={x(i)} cy={y(count)} r={day === active ? 5 : event ? 4 : 2.5}
-            fill={event ? "#3c9198" : "white"} stroke={event ? "#3c9198" : "#3f76bc"} strokeWidth="1.8" pointerEvents="none" />
+            fill={event ? "var(--chart-3)" : "var(--background)"} stroke={event ? "var(--chart-3)" : "var(--chart-1)"} strokeWidth="1.8" pointerEvents="none" />
           {(i % Math.max(1, Math.ceil(visits.length / 8)) === 0 || i === visits.length - 1) &&
             <text x={x(i)} y={height - 5} textAnchor="middle" aria-hidden="true">{shortDate(day)}</text>}
           <rect x={x(i) - (i ? (x(i) - x(i - 1)) / 2 : 8)} y={top} height={bottom - top + 8}
@@ -99,13 +99,13 @@ function ArrivalTrend({ visits, scale, drill }: {
     <div className="parking-legend behavior-dashboard-legend">
       <span><i className="behavior-line-key" />Lượt đến</span>
       <span><i className="behavior-event-key" />Ngày có sự kiện</span>
-      {hasWeekend && <span><i style={{ background: "#dce4ef" }} />Cuối tuần</span>}
-      {hasHoliday && <span><i style={{ background: "#ffebd2" }} />Ngày lễ</span>}
+      {hasWeekend && <span><i style={{ background: "var(--muted)" }} />Cuối tuần</span>}
+      {hasHoliday && <span><i style={{ background: "var(--attention-muted)" }} />Ngày lễ</span>}
     </div>
   </div>
 }
 
-const frequencyColors = ["#dce4ef", "#3f76bc", "#76acb5", "#a693c5"]
+const frequencyColors = ["var(--border)", "var(--chart-1)", "var(--chart-3)", "var(--chart-5)"]
 function ReturningDonut({ frequencies, total, repeat, open }: {
   frequencies: { label: string; count: number }[]; total: number; repeat: number; open: OpenSection
 }) {
@@ -114,7 +114,7 @@ function ReturningDonut({ frequencies, total, repeat, open }: {
   return <div className="behavior-returning-layout">
     <div className="behavior-returning-ring">
       <svg viewBox="0 0 160 160" role="group" aria-label={`Cơ cấu ${fmt(total)} xe theo số lần đến`}>
-        <circle cx="80" cy="80" r="58" fill="none" stroke="#eff1f5" strokeWidth="19" />
+        <circle cx="80" cy="80" r="58" fill="none" stroke="var(--muted)" strokeWidth="19" />
         {frequencies.map(({ label, count }, i) => {
           const arc = count / total * circumference
           const start = offset

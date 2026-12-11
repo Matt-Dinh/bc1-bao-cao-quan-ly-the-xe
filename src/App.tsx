@@ -2,10 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import {
   Activity,
-  ArrowDownLeft,
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   Bell,
   Banknote,
   BookOpen,
@@ -39,7 +37,6 @@ import {
   Menu,
   Package,
   ParkingSquare,
-  PanelLeftClose,
   Pencil,
   RefreshCw,
   Search,
@@ -87,8 +84,22 @@ import {
   today,
   vehicles,
 } from "./data"
-import LookupFilterPanel, { lookupMatchHint } from "./LookupFilterPanel"
+import {
+  VPActiveFilters,
+  VPChipMultiSelect,
+  VPChipSingleSelect,
+  VPFilterSheet,
+  VPQuickRangeTabs,
+  VPSearchInput,
+  VPStatusInline,
+  VPToolbar,
+  matchStandardPreset,
+  standardPeriodPresets,
+} from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
+import CardTripHistory, { useCardTripEvents } from "./CardTripHistory"
+import type { CardTripSource } from "./CardTripHistory"
 import type { Card, Filters, Screen, Threshold } from "./data"
 import Operations from "./Operations"
 import SubscriptionManagement from "./SubscriptionManagement"
@@ -128,7 +139,6 @@ import {
   lookupCards,
   managementReport,
   readCardLookupParams,
-  recentTrips,
   reportLookupFilters,
   setCardLookupParams,
   snapshot,
@@ -136,6 +146,8 @@ import {
 } from "./report-model"
 import type { CardLookupFilters, CirculationGrouping, ReportLookupSelection } from "./report-model"
 import HandoffModeSelector from "./HandoffModeSelector"
+import VPLogo from "./VPLogo"
+import ThemeSwitcher from "./ThemeSwitcher"
 import Behavior from "./Behavior"
 import { behaviorManagementTitle, behaviorOperations, behaviorOperationsTitle, behaviorReport, behaviorTitle, isBehaviorScreen } from "./behavior-routes"
 import type { BehaviorScreen } from "./behavior-routes"
@@ -178,7 +190,11 @@ interface Change {
   actor: string
   at: string
 }
+const localDemo = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)
+const demoAccessKey = "vparking:parking:demo-access"
+const demoAccessStorage = () => localDemo ? window.sessionStorage : window.localStorage
 const initialHandoff = initialHandoffLocation(window.location.search, (() => {
+  if (localDemo) return null
   try { return localStorage.getItem(handoffModeStorageKey) } catch { return null }
 })())
 const startupParams = initialHandoff.params
@@ -252,7 +268,7 @@ function App() {
   const [infraState, setInfraState] = useState(seedInfraState)
   const [parkingAccess, setParkingAccess] = useState<ParkingAccess>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem("vparking:parking:demo-access") ?? "null") as ParkingAccess | null
+      const saved = JSON.parse(demoAccessStorage().getItem(demoAccessKey) ?? "null") as ParkingAccess | null
       if (saved && Object.prototype.hasOwnProperty.call(parkingRoles, saved.role) &&
         (!saved.estate || estates.some((estate) => estate.id === saved.estate))) return saved
     } catch { /* Use the default demo account. */ }
@@ -308,12 +324,23 @@ function App() {
   const [columns, setColumns] = useState(defaultColumns)
   const [columnDraft, setColumnDraft] = useState(defaultColumns)
   const [toast, setToast] = useState("")
-  const parkingModel = useParking(parkingAccess, setToast)
+  const [seededOperations] = useState(() => withDemoScenarios(seedOperations()))
+  const [cardOperations, setCardOperations] = useState(seededOperations)
+  const parkingModel = useParking(parkingAccess, setToast, localDemo ? seededOperations : undefined)
   const revenueModel = useRevenueState(setToast)
   const behaviorTripUpdates = useMemo(() => revenueModel.state.tripUpdates?.map(({ trip }) => trip), [revenueModel.state.tripUpdates])
-  const [cardOperations, setCardOperations] = useState(()=>withDemoScenarios(seedOperations()))
   const sharedCards = useMemo(() => cardsWithReceipts(cardOperations, revenueModel.state.receipts),
     [cardOperations, revenueModel.state.receipts])
+  const cardTripSource: CardTripSource | undefined = localDemo ? {
+    trips: parkingModel.trips,
+    updates: behaviorTripUpdates,
+    cutoff: parkingModel.cutoff,
+    open: modeAllows("parking-trips") && canOpen(parkingAccess, "parking-trips") ? openRelatedTrip : undefined,
+  } : undefined
+  const detailDay = lookupFromReport && lookupFilters ? lookupSnapshotDay(lookupFilters) : applied.end
+  const detailTrips = useCardTripEvents(detail, detailDay, cardTripSource, !localDemo)
+  const detailLot = detail ? sharedCards.lots.find((lot) => lot.id === detail.batch) : undefined
+  const detailIncident = detail ? sharedCards.incidents.find((incident) => incident.cardId === detail.id) : undefined
   const updateCardOperations = (next: typeof cardOperations) => {
     if (next.incidents.length !== sharedCards.incidents.length && Object.keys(revenueModel.state.closes).length) {
       const before = incidentCharges(sharedCards)
@@ -353,6 +380,8 @@ function App() {
   const [settingsHistoryOpen, setSettingsHistoryOpen] = useState(false)
   const [settingsFilter, setSettingsFilter] = useState({ q: "", estates: [] as string[], statuses: [] as string[] })
   const [settingsFilterDraft, setSettingsFilterDraft] = useState({ q: "", estates: [] as string[], statuses: [] as string[] })
+  const [settingsFilterOpen, setSettingsFilterOpen] = useState(false)
+  const [reportFilterOpen, setReportFilterOpen] = useState(false)
   const [discard, setDiscard] = useState(false)
   const [account, setAccount] = useState(false)
   const [sortKey, setSortKey] = useState(() => {
@@ -601,7 +630,7 @@ function App() {
     setParkingDirty(false)
     setAccount(false)
     if (parking) setParkingParams(new URLSearchParams())
-    try { localStorage.setItem("vparking:parking:demo-access", JSON.stringify(access)) } catch {}
+    try { demoAccessStorage().setItem(demoAccessKey, JSON.stringify(access)) } catch {}
   }
   function runReport() {
     if (error) return
@@ -627,6 +656,11 @@ function App() {
   function openDetail(card: Card) {
     setDetail(card)
     setDetailTab("Thông tin thẻ")
+  }
+  function openRelatedTrip(trip: string, day: string) {
+    const reportDay = day > parkingModel.cutoff ? parkingModel.cutoff : day
+    setDetail(null)
+    chooseParking("parking-trips", { trip, start: reportDay, end: reportDay })
   }
   function openReportLookup(selection: ReportLookupSelection) {
     chooseOperation("lookup")
@@ -1007,38 +1041,34 @@ function App() {
               note="Tên công ty PnL đi kèm giúp phân biệt các bãi xe trùng tên."
               onChange={(selectedParks) => update("park", selectedParks.join("|"))}
             />
-            <CardLookupMultiFilter
+            <VPChipMultiSelect
               label="Loại thẻ"
               value={splitFilter(draft.type)}
-              allLabel="Tất cả loại thẻ"
-              options={cardTypes.map((value) => ({ value, label: value }))}
+              options={cardTypes}
               onChange={(values) => update("type", values.join("|"))}
             />
-            <CardLookupMultiFilter
-              label="Phương tiện"
+            <VPChipMultiSelect
+              label="Loại phương tiện"
               value={splitFilter(draft.vehicle)}
-              allLabel="Tất cả phương tiện"
-              options={vehicles.map((value) => ({ value, label: value }))}
+              options={vehicles}
               onChange={(values) => update("vehicle", values.join("|"))}
             />
           </>
         )}
         {extra && (
           <>
-            <Field label="Trạng thái">
-              <Select
-                aria-label="Trạng thái"
-                value={draft.status}
-                onChange={(e) => update("status", e.target.value)}
-                options={[
-                  { value: "", label: "Tất cả (trừ Mất / hỏng)" },
-                  "Trong kho",
-                  "Đang hoạt động",
-                  "Khóa",
-                  "Mất / hỏng",
-                ]}
-              />
-            </Field>
+            <VPChipSingleSelect
+              label="Trạng thái"
+              value={draft.status}
+              options={[
+                "Trong kho",
+                "Đang hoạt động",
+                "Khóa",
+                "Mất / hỏng",
+              ]}
+              note="Bỏ chọn để hiển thị tất cả (trừ Mất / hỏng)."
+              onChange={(value) => update("status", value)}
+            />
             <Field label="Cảnh báo">
               <Select
                 aria-label="Cảnh báo"
@@ -1876,13 +1906,31 @@ function App() {
         (!settingsFilter.estates.length ||
           settingsFilter.estates.includes(c.estate)),
     )
-    const pendingFilter =
-      JSON.stringify(settingsFilterDraft) !== JSON.stringify(settingsFilter)
     const clearSettingsFilters = () => {
       const empty = { q: "", estates: [] as string[], statuses: [] as string[] }
       setSettingsFilterDraft(empty)
       setSettingsFilter(empty)
     }
+    const settingsChips: VPActiveFilterChip[] = [
+      ...(settingsFilter.estates.length
+        ? [
+            {
+              key: "estates",
+              label: "Công ty PnL",
+              values: settingsFilter.estates.map(estateName),
+            },
+          ]
+        : []),
+      ...(settingsFilter.statuses.length
+        ? [
+            {
+              key: "statuses",
+              label: "Trạng thái",
+              values: settingsFilter.statuses,
+            },
+          ]
+        : []),
+    ]
     const canEditCardSettings = ["admin", "manager", "it"].includes(
       parkingAccess.role,
     )
@@ -1895,69 +1943,94 @@ function App() {
             hiệu lực, không làm thay đổi báo cáo của các ngày trước.
           </span>
         </div>
-        <LookupFilterPanel
-          label="Bộ lọc Tham số báo cáo thẻ xe"
-          pending={pendingFilter}
-          onApply={() => setSettingsFilter(settingsFilterDraft)}
-          onClear={clearSettingsFilters}
-        >
-          <div className="filter-grid config-filter-grid">
-            <Field label="Tìm kiếm">
-              <Input
-                type="search"
-                aria-label="Tìm công ty PnL"
-                maxLength={100}
-                placeholder="Tên hoặc mã công ty PnL…"
-                value={settingsFilterDraft.q}
-                onChange={(e) =>
-                  setSettingsFilterDraft((prev) => ({
-                    ...prev,
-                    q: e.target.value,
-                  }))
-                }
-              />
-            </Field>
-            <CardLookupMultiFilter
-              label="Công ty PnL"
-              value={settingsFilterDraft.estates}
-              allLabel="Tất cả công ty PnL"
-              options={scopedEstates.map((e) => ({
-                value: e.id,
-                label: e.name,
-              }))}
-              onChange={(estates) =>
-                setSettingsFilterDraft((prev) => ({ ...prev, estates }))
-              }
-            />
-            <CardLookupMultiFilter
-              label="Trạng thái"
-              value={settingsFilterDraft.statuses}
-              allLabel="Tất cả trạng thái"
-              options={["Đang áp dụng", "Sắp áp dụng"].map((value) => ({
-                value,
-                label: value,
-              }))}
-              onChange={(statuses) =>
-                setSettingsFilterDraft((prev) => ({ ...prev, statuses }))
-              }
-            />
-          </div>
-          <p className="lookup-multi-hint">{lookupMatchHint}</p>
-        </LookupFilterPanel>
         <section className="panel">
-          <div className="op-table-toolbar lookup-table-toolbar">
-            <div className="lookup-result-summary">
-              <span className="count-text" aria-live="polite">
-                <strong>{fmt(visibleEstates.length)}</strong> công ty PnL
-              </span>
-            </div>
-            <Button onClick={() => setSettingsHistoryOpen(true)}>
-              <History size={15} /> Lịch sử thay đổi
-              {scopedChanges.length > 0 && (
-                <span className="tab-counter">{scopedChanges.length}</span>
-              )}
-            </Button>
-          </div>
+          <VPToolbar
+            left={
+              <VPSearchInput
+                value={settingsFilter.q}
+                ariaLabel="Tìm công ty PnL"
+                placeholder="Tên hoặc mã công ty PnL…"
+                onSearch={(q) => {
+                  setSettingsFilter((prev) => ({ ...prev, q }))
+                  setSettingsFilterDraft((prev) => ({ ...prev, q }))
+                }}
+              />
+            }
+            right={
+              <>
+                <Button onClick={() => setSettingsHistoryOpen(true)}>
+                  <History size={15} /> Lịch sử thay đổi
+                  {scopedChanges.length > 0 && (
+                    <span className="tab-counter">{scopedChanges.length}</span>
+                  )}
+                </Button>
+                <VPFilterSheet
+                  open={settingsFilterOpen}
+                  onOpenChange={(next) => {
+                    if (next) setSettingsFilterDraft(settingsFilter)
+                    setSettingsFilterOpen(next)
+                  }}
+                  activeCount={settingsChips.length}
+                  onReset={() =>
+                    setSettingsFilterDraft((prev) => ({
+                      ...prev,
+                      estates: [],
+                      statuses: [],
+                    }))
+                  }
+                  onApply={() =>
+                    setSettingsFilter((prev) => ({
+                      ...prev,
+                      estates: settingsFilterDraft.estates,
+                      statuses: settingsFilterDraft.statuses,
+                    }))
+                  }
+                >
+                  <CardLookupMultiFilter
+                    label="Công ty PnL"
+                    value={settingsFilterDraft.estates}
+                    allLabel="Tất cả công ty PnL"
+                    options={scopedEstates.map((e) => ({
+                      value: e.id,
+                      label: e.name,
+                    }))}
+                    onChange={(estates) =>
+                      setSettingsFilterDraft((prev) => ({ ...prev, estates }))
+                    }
+                  />
+                  <VPChipMultiSelect
+                    label="Trạng thái"
+                    value={settingsFilterDraft.statuses}
+                    options={["Đang áp dụng", "Sắp áp dụng"]}
+                    onChange={(statuses) =>
+                      setSettingsFilterDraft((prev) => ({ ...prev, statuses }))
+                    }
+                  />
+                </VPFilterSheet>
+              </>
+            }
+          />
+          <VPActiveFilters
+            keyword={settingsFilter.q}
+            chips={settingsChips}
+            onEditFilters={() => {
+              setSettingsFilterDraft(settingsFilter)
+              setSettingsFilterOpen(true)
+            }}
+            onRemove={(key) => {
+              if (key === "keyword") {
+                setSettingsFilter((prev) => ({ ...prev, q: "" }))
+                setSettingsFilterDraft((prev) => ({ ...prev, q: "" }))
+              } else if (key === "estates") {
+                setSettingsFilter((prev) => ({ ...prev, estates: [] }))
+                setSettingsFilterDraft((prev) => ({ ...prev, estates: [] }))
+              } else if (key === "statuses") {
+                setSettingsFilter((prev) => ({ ...prev, statuses: [] }))
+                setSettingsFilterDraft((prev) => ({ ...prev, statuses: [] }))
+              }
+            }}
+            onClearAll={clearSettingsFilters}
+          />
           {visibleEstates.length ? (
             <div className="table-scroll">
               <table className="data-table op-table">
@@ -2136,7 +2209,7 @@ function App() {
       "parking-report": FileBarChart2, "parking-alerts": TriangleAlert, "parking-trips": Search,
       "parking-capacity": Warehouse, "parking-settings": Settings2,
     }
-    return parkingMenus.filter((menu) => menu.id !== "parking-alerts" && menu.group === group && modeAllows(menu.id) && canOpen(parkingAccess, menu.id)).map((menu) => {
+    return parkingMenus.filter((menu) => menu.id !== "parking-alerts" && menu.id !== "parking-capacity" && menu.group === group && modeAllows(menu.id) && canOpen(parkingAccess, menu.id)).map((menu) => {
       const Icon = icons[menu.id]
       const active = parking === menu.id
       return <Button variant="ghost" className={`subnav-item ${active ? "active" : ""}`} key={menu.id}
@@ -2172,46 +2245,167 @@ function App() {
       })
   }
   const firstRevenueOperation = revenueMenus.find((menu) => menu.group === "Quản lý doanh thu" && modeAllows(menu.id) && revenueAccess(parkingAccess, menu.id))
-  const firstParkingOperation = parkingMenus.find(menu => menu.group === "Quản lý chỗ đỗ" && menu.id !== "parking-alerts" && modeAllows(menu.id) && canOpen(parkingAccess, menu.id))
+  const firstParkingOperation = parkingMenus.find(menu => menu.group === "Quản lý chỗ đỗ" && menu.id !== "parking-alerts" && menu.id !== "parking-capacity" && modeAllows(menu.id) && canOpen(parkingAccess, menu.id))
   const firstConfiguration = infraMenus.find((menu) => menu.group === "Cấu hình" && modeAllows(menu.id))?.id ??
     (modeAllows("settings") ? "settings" : parkingMenus.find(menu => menu.group === "Cấu hình" && modeAllows(menu.id) && canOpen(parkingAccess, menu.id))?.id ??
     revenueMenus.find(menu => menu.group === "Cấu hình" && modeAllows(menu.id) && revenueAccess(parkingAccess, menu.id))?.id)
 
   return (
     <div className={`app ${collapsed ? "sidebar-collapsed" : ""}`}>
-      {mobile && (
-        <div className="mobile-shade" onClick={() => setMobile(false)} />
-      )}
-      <aside className={`sidebar ${mobile ? "mobile-open" : ""}`}>
-        <div className="brand">
-          <svg
-            className="brand-mark"
-            viewBox="0 0 44 36"
-            fill="none"
-            aria-hidden="true"
+      <header className="topbar">
+        <div className="topbar-left">
+          <Button
+            variant="ghost"
+            className="mobile-menu"
+            aria-label="Mở menu"
+            onClick={() => setMobile(!mobile)}
           >
-            <path d="M2 4h13l8 12L33 4h9L25 28h-8L2 4Z" fill="currentColor" />
-            <path d="M4 14h10l8 13-5 7L4 14Z" fill="currentColor" />
-            <path d="m27 2-5 7-4-7h9Z" fill="currentColor" />
-          </svg>
-          <div className="brand-text">
-            <span>VPARKING</span>
-            <strong>CMS PORTAL</strong>
-          </div>
-          <span className="version-label">2.0</span>
+            <Menu size={20} />
+          </Button>
+          <button
+            type="button"
+            className="brand-link"
+            aria-label="Trang chủ V-Parking CMS"
+            onClick={navigateHome}
+          >
+            <VPLogo />
+          </button>
+          <span className="topbar-divider" />
+          <HandoffModeSelector value={handoffMode} onChange={changeHandoffMode} />
         </div>
-        <div className="workspace-switch">
-          <span className="workspace-icon">
-            <Building2 size={18} />
+        <div className="topbar-right">
+          <span className="today-label">
+            <CalendarDays size={15} />
+            {parking ? date(vnToday()) : "Thứ Năm, 29/10/2026"}
           </span>
-          <div>
-            <span>Không gian làm việc</span>
-            <strong>VCR · Ban vận hành</strong>
+          <ThemeSwitcher />
+          <Button
+            variant="ghost"
+            className="topbar-icon-btn"
+            aria-label="Trợ giúp"
+            title="Hướng dẫn sử dụng"
+            onClick={() => setHelp(true)}
+          >
+            <CircleHelp size={18} />
+          </Button>
+          <div className="popover-anchor">
+            <Button
+              variant="ghost"
+              className="notification-button topbar-icon-btn"
+              aria-label="Thông báo"
+              title="Thông báo"
+              onClick={() => {
+                setNotifications(!notifications)
+                setAccount(false)
+              }}
+            >
+              <Bell size={18} />
+              <span className="notification-dot" />
+            </Button>
+            {notifications && (
+              <div className="popover notifications-popover">
+                <Heading level={3}>Thông báo</Heading>
+                {modeAllows("parking-trips") && parkingModel.notices.map((notice) => <div className="notification-entry" key={notice.id}>
+                  <span className="notification-icon amber"><TriangleAlert size={18} /></span>
+                  <div><strong>Vượt sức chứa · {siteById(notice.site)?.label}</strong>
+                    <span>{notice.vehicle} · {fmt(notice.count)} xe / {fmt(notice.design)} chỗ quy hoạch</span>
+                    <small>{displayTime(notice.at)}</small>
+                    <Button variant="link" onClick={() => {
+                      const filters = defaultParkingFilters(parkingModel.cutoff)
+                      const day = dayAt(notice.at)
+                      chooseParking("parking-trips", {
+                        ...filters,
+                        estate: siteById(notice.site)?.estate ?? "",
+                        site: notice.site,
+                        vehicle: notice.vehicle,
+                        alert: overCapacityTripAlert.value,
+                        ...(day <= filters.end ? { start: day, end: day } : {}),
+                      })
+                      setNotifications(false)
+                    }}>{dayAt(notice.at) <= parkingModel.cutoff ? "Xem lượt xe" : "Xem lượt xe kỳ gần nhất"} <ArrowRight size={12} /></Button>
+                  </div>
+                </div>)}
+                {parkingModel.exports.map((file) => <div className="notification-entry" key={file.id}>
+                  <span className="notification-icon"><FileSpreadsheet size={18} /></span>
+                  <div><strong>File Excel đã sẵn sàng</strong><span title={file.name}>{file.name}</span>
+                    <Button variant="link" onClick={() => parkingModel.downloadExport(file.id)}>Tải file <Download size={12} /></Button>
+                  </div>
+                </div>)}
+                {modeAllows("stock") && <div className="notification-entry">
+                  <span className="notification-icon">
+                    <FileSpreadsheet size={18} />
+                  </span>
+                  <div>
+                    <strong>Dữ liệu báo cáo đã sẵn sàng</strong>
+                    <span>Đã tổng hợp số liệu đến 28/10/2026.</span>
+                    <small>29/10/2026 05:45</small>
+                  </div>
+                </div>}
+                {modeAllows("stock") && <div className="notification-entry">
+                  <span className="notification-icon amber">
+                    <TriangleAlert size={18} />
+                  </span>
+                  <div>
+                    <strong>{warningCount} thẻ cần kiểm tra</strong>
+                    <span>Kiểm tra các cảnh báo trong báo cáo thẻ xe.</span>
+                    <Button
+                      variant="link"
+                      onClick={() => {
+                        navigate("alerts")
+                        setNotifications(false)
+                      }}
+                    >
+                      Xem cảnh báo
+                      <ArrowRight size={12} />
+                    </Button>
+                  </div>
+                </div>}
+              </div>
+            )}
           </div>
-          <ChevronDown size={14} />
+          <span className="topbar-divider" />
+          <div className="popover-anchor">
+            <Button
+              variant="ghost"
+              className="account-button"
+              onClick={() => {
+                setAccount(!account)
+                setNotifications(false)
+              }}
+            >
+              <span className="avatar">AL</span>
+              <span className="account-name">
+                {parkingRoles[parkingAccess.role]}
+              </span>
+              <ChevronDown size={16} />
+            </Button>
+            {account && (
+              <div className="popover account-popover">
+                <strong>{parkingRoles[parkingAccess.role]}</strong>
+                <div className="account-access">
+                  <ShieldCheck size={15} />
+                  Phân quyền báo cáo chỗ đỗ và doanh thu
+                </div>
+                <div className="muted">
+                  Phiên bản thiết kế · Dữ liệu minh họa
+                </div>
+                <Field label="Vai trò minh họa"><Select value={parkingAccess.role}
+                  options={Object.entries(parkingRoles).map(([value, label]) => ({ value, label }))}
+                  onChange={(e) => changeParkingAccess({ role: e.target.value as Role, estate: parkingAccess.estate })} /></Field>
+                <Field label="Phạm vi công ty PnL"><Select value={parkingAccess.estate}
+                  options={[{ value: "", label: "Tất cả công ty PnL" }, ...estates.map((estate) => ({ value: estate.id, label: estate.name }))]}
+                  onChange={(e) => changeParkingAccess({ ...parkingAccess, estate: e.target.value })} /></Field>
+              </div>
+            )}
+          </div>
         </div>
-        <div className="nav-caption">KHÔNG GIAN QUẢN LÝ</div>
-        <nav className="main-nav" aria-label="Điều hướng chính">
+      </header>
+      <div className="app-body">
+        {mobile && (
+          <div className="mobile-shade" onClick={() => setMobile(false)} />
+        )}
+        <aside className={`sidebar ${mobile ? "mobile-open" : ""}`}>
+          <nav className="main-nav" aria-label="Điều hướng chính">
           <Button
             variant="ghost"
             className="nav-item"
@@ -2394,172 +2588,22 @@ function App() {
             {parking === "infra-locations" && <span className="active-dot" />}
           </Button>}
         </nav>
-        <div className="sidebar-bottom">
-          <div className="support-card">
-            <span className="support-icon">
-              <CircleHelp size={19} />
-            </span>
-            <div>
-              <strong>Bạn cần hỗ trợ?</strong>
-              <span>Xem hướng dẫn sử dụng</span>
-            </div>
+          <div className="sidebar-bottom">
             <Button
               variant="ghost"
-              aria-label="Hướng dẫn sử dụng"
-              onClick={() => setHelp(true)}
+              className="collapse-button"
+              aria-label={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}
+              title={collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên"}
+              onClick={() => setCollapsed(!collapsed)}
             >
-              <ArrowUpRight size={16} />
+              <ChevronLeft size={16} className={collapsed ? "rotated" : ""} />
             </Button>
           </div>
-          <Button
-            variant="ghost"
-            className="collapse-button"
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            <PanelLeftClose size={17} />
-            <span>Thu gọn thanh bên</span>
-          </Button>
-        </div>
-      </aside>
-      <div className="main-shell">
-        <header className="topbar">
-          <div className="topbar-left">
-            <Button
-              variant="ghost"
-              className="mobile-menu"
-              aria-label="Mở menu"
-              onClick={() => setMobile(!mobile)}
-            >
-              <Menu size={21} />
-            </Button>
-            <span className="portal-label">Hệ thống quản lý bãi đỗ xe</span>
-            <HandoffModeSelector value={handoffMode} onChange={changeHandoffMode} />
-          </div>
-          <div className="topbar-right">
-            <span className="today-label">
-              <CalendarDays size={15} />
-              {parking ? date(vnToday()) : "Thứ Năm, 29/10/2026"}
-            </span>
-            <Button
-              variant="ghost"
-              aria-label="Trợ giúp"
-              onClick={() => setHelp(true)}
-            >
-              <CircleHelp size={19} />
-            </Button>
-            <div className="popover-anchor">
-              <Button
-                variant="ghost"
-                className="notification-button"
-                aria-label="Thông báo"
-                onClick={() => {
-                  setNotifications(!notifications)
-                  setAccount(false)
-                }}
-              >
-                <Bell size={19} />
-                <span className="notification-dot" />
-              </Button>
-              {notifications && (
-                <div className="popover notifications-popover">
-                  <Heading level={3}>Thông báo</Heading>
-                  {modeAllows("parking-trips") && parkingModel.notices.map((notice) => <div className="notification-entry" key={notice.id}>
-                    <span className="notification-icon amber"><TriangleAlert size={18} /></span>
-                    <div><strong>Vượt sức chứa · {siteById(notice.site)?.label}</strong>
-                      <span>{notice.vehicle} · {fmt(notice.count)} xe / {fmt(notice.design)} chỗ quy hoạch</span>
-                      <small>{displayTime(notice.at)}</small>
-                      <Button variant="link" onClick={() => {
-                        const filters = defaultParkingFilters(parkingModel.cutoff)
-                        const day = dayAt(notice.at)
-                        chooseParking("parking-trips", {
-                          ...filters,
-                          estate: siteById(notice.site)?.estate ?? "",
-                          site: notice.site,
-                          vehicle: notice.vehicle,
-                          alert: overCapacityTripAlert.value,
-                          ...(day <= filters.end ? { start: day, end: day } : {}),
-                        })
-                        setNotifications(false)
-                      }}>{dayAt(notice.at) <= parkingModel.cutoff ? "Xem lượt xe" : "Xem lượt xe kỳ gần nhất"} <ArrowRight size={12} /></Button>
-                    </div>
-                  </div>)}
-                  {parkingModel.exports.map((file) => <div className="notification-entry" key={file.id}>
-                    <span className="notification-icon"><FileSpreadsheet size={18} /></span>
-                    <div><strong>File Excel đã sẵn sàng</strong><span title={file.name}>{file.name}</span>
-                      <Button variant="link" onClick={() => parkingModel.downloadExport(file.id)}>Tải file <Download size={12} /></Button>
-                    </div>
-                  </div>)}
-                  {modeAllows("stock") && <div className="notification-entry">
-                    <span className="notification-icon">
-                      <FileSpreadsheet size={18} />
-                    </span>
-                    <div>
-                      <strong>Dữ liệu báo cáo đã sẵn sàng</strong>
-                      <span>Đã tổng hợp số liệu đến 28/10/2026.</span>
-                      <small>29/10/2026 05:45</small>
-                    </div>
-                  </div>}
-                  {modeAllows("stock") && <div className="notification-entry">
-                    <span className="notification-icon amber">
-                      <TriangleAlert size={18} />
-                    </span>
-                    <div>
-                      <strong>{warningCount} thẻ cần kiểm tra</strong>
-                      <span>Kiểm tra các cảnh báo trong báo cáo thẻ xe.</span>
-                      <Button
-                        variant="link"
-                        onClick={() => {
-                          navigate("alerts")
-                          setNotifications(false)
-                        }}
-                      >
-                        Xem cảnh báo
-                        <ArrowRight size={12} />
-                      </Button>
-                    </div>
-                  </div>}
-                </div>
-              )}
-            </div>
-            <span className="topbar-divider" />
-            <div className="popover-anchor">
-              <Button
-                variant="ghost"
-                className="account-button"
-                onClick={() => {
-                  setAccount(!account)
-                  setNotifications(false)
-                }}
-              >
-                <span className="avatar">AL</span>
-                <span>
-                  {parkingRoles[parkingAccess.role]}<small>{parkingAccess.role === "admin" ? "Quản trị viên" : "Tài khoản minh họa"}</small>
-                </span>
-                <ChevronDown size={13} />
-              </Button>
-              {account && (
-                <div className="popover account-popover">
-                  <strong>{parkingRoles[parkingAccess.role]}</strong>
-                  <div className="account-access">
-                    <ShieldCheck size={15} />
-                    Phân quyền báo cáo chỗ đỗ và doanh thu
-                  </div>
-                  <div className="muted">
-                    Phiên bản thiết kế · Dữ liệu minh họa
-                  </div>
-                  <Field label="Vai trò minh họa"><Select value={parkingAccess.role}
-                    options={Object.entries(parkingRoles).map(([value, label]) => ({ value, label }))}
-                    onChange={(e) => changeParkingAccess({ role: e.target.value as Role, estate: parkingAccess.estate })} /></Field>
-                  <Field label="Phạm vi công ty PnL"><Select value={parkingAccess.estate}
-                    options={[{ value: "", label: "Tất cả công ty PnL" }, ...estates.map((estate) => ({ value: estate.id, label: estate.name }))]}
-                    onChange={(e) => changeParkingAccess({ ...parkingAccess, estate: e.target.value })} /></Field>
-                </div>
-              )}
-            </div>
-          </div>
-        </header>
-        <main>
+        </aside>
+        <div className="main-shell">
+          <main>
           {operation && isManagementScreen(operation) && <SubscriptionManagement screen={operation} state={sharedCards}
+            access={parkingAccess}
             onChange={updateCardOperations} onNavigate={navigateManagement} onCard={openManagedCard}
             notify={setToast} onDirty={setOperationDirty} focusId={operationFocus} onFocused={() => setOperationFocus(null)} />}
           {operation === "lookup" && managementOrigin && <Button className="sm-back-link" variant="ghost" onClick={() => navigateManagement("subscriptions", managementOrigin)}><ArrowLeft size={14} />Quay lại thuê bao</Button>}
@@ -2576,6 +2620,7 @@ function App() {
             onDirtyChange={setOperationDirty}
             onNotify={setToast}
             sharedState={sharedCards}
+            cardTripSource={cardTripSource}
             onStateChange={updateCardOperations}
           />
           {parking && isParkingScreen(parking) && <Parking key={`${parkingAccess.role}/${parkingAccess.estate}`} screen={parking} params={parkingParams}
@@ -2588,7 +2633,7 @@ function App() {
             state={revenueModel.state} save={revenueModel.save} update={updateParking} operations={sharedCards}
             navigate={(patch, screen = parking, preserve = true) => chooseParking(screen, patch, preserve)}
             home={navigateHome} notify={setToast} onDirty={setParkingDirty}
-            openParking={(trip, day) => chooseParking("parking-trips", { trip, start: day, end: day > parkingModel.cutoff ? parkingModel.cutoff : day })} />}
+            openParking={localDemo ? openRelatedTrip : undefined} />}
           {parking && isBehaviorScreen(parking) && <Behavior key={`${parking}/${parkingAccess.role}/${parkingAccess.estate}`} screen={parking}
             access={parkingAccess} params={parkingParams} model={parkingModel} tripUpdates={behaviorTripUpdates}
             update={updateParking} notify={setToast} onDirty={setParkingDirty}
@@ -2598,6 +2643,7 @@ function App() {
           {parking && isInfraScreen(parking) && <Infrastructure key={`${parking}/${parkingAccess.role}/${parkingAccess.estate}`}
             screen={parking} state={infraState} onChange={setInfraState}
             access={parkingAccess} operations={sharedCards}
+            parkingModel={parkingModel} params={parkingParams} update={updateParking}
             onNavigateServices={(serviceId) => navigateManagement("services", serviceId)}
             notify={setToast} onDirty={setParkingDirty} />}
           <div hidden={!!operation || !!parking}>
@@ -2662,140 +2708,191 @@ function App() {
                 </Button>
               )}
             </div>
-            {screen !== "settings" && (
-              <>
-                <div className="data-status">
-                  <div>
-                    <span className="data-status-icon">
-                      <Database size={15} />
-                    </span>
-                    <span>
-                      Dữ liệu có đến{" "}
-                      <strong>
-                        {date(
-                          previewState === "stale" ? "2026-10-27" : maxDate,
-                        )}
-                      </strong>
-                    </span>
-                    <span className="status-separator">·</span>
-                    <span className="data-status-note">
-                      Dữ liệu theo kỳ, tách với thao tác trong phiên
-                    </span>
-                  </div>
-                  <span className="data-ready">
-                    <span />
-                    {previewState === "stale" ? "Chờ tổng hợp" : "Đã cập nhật"}
-                  </span>
-                </div>
-                <section className="panel filter-panel lookup-filter-panel">
-                  <div className="filter-heading">
-                    <span>
-                      <ListFilter size={16} />
-                      <strong>Điều kiện báo cáo</strong>
-                      {JSON.stringify(draft) !== JSON.stringify(applied) && (
-                        <span className="filter-pending">
-                          <Clock3 size={12} />
-                          Chưa áp dụng
-                        </span>
-                      )}
-                    </span>
-                    <Button variant="ghost" onClick={reset}>
-                      <RefreshCw size={13} />
-                      Đặt lại
-                    </Button>
-                  </div>
-                  <div className="filter-grid">{renderFilterFields()}</div>
-                  <p className="lookup-multi-hint">{lookupMatchHint}</p>
-                  <div className="filter-second-row">
-                    {screen === "stock" ? (
-                      <ReportPeriodFields period={draft} min="2026-09-01" max={maxDate} error={error}
-                        onChange={(period) => setDraft((current) => ({ ...current, ...period }))} />
-                    ) : (
-                      <div className="date-field">
-                        <Field label="Ngày chốt" required error={error}>
-                          <Input
-                            type="date"
-                            aria-label="Ngày chốt"
-                            min="2026-09-01"
-                            max={maxDate}
-                            value={draft.end}
-                            onChange={(e) => update("end", e.target.value)}
+            {screen !== "settings" && (() => {
+              const reportPresets = standardPeriodPresets(maxDate)
+              const reportFilterChips: VPActiveFilterChip[] = [
+                ...(applied.estate
+                  ? [
+                      {
+                        key: "estate",
+                        label: "Công ty PnL",
+                        values: splitFilter(applied.estate).map(estateName),
+                      },
+                    ]
+                  : []),
+                ...(applied.park
+                  ? [
+                      {
+                        key: "park",
+                        label: "Bãi xe",
+                        values: splitFilter(applied.park).map(
+                          (item) =>
+                            lookupParkOptions.find((o) => o.value === item)
+                              ?.label ?? item,
+                        ),
+                      },
+                    ]
+                  : []),
+                ...(applied.type
+                  ? [
+                      {
+                        key: "type",
+                        label: "Loại thẻ",
+                        values: splitFilter(applied.type),
+                      },
+                    ]
+                  : []),
+                ...(applied.vehicle
+                  ? [
+                      {
+                        key: "vehicle",
+                        label: "Loại phương tiện",
+                        values: splitFilter(applied.vehicle),
+                      },
+                    ]
+                  : []),
+                ...(applied.status
+                  ? [{ key: "status", label: `Trạng thái: ${applied.status}` }]
+                  : []),
+                ...(applied.alert
+                  ? [
+                      {
+                        key: "alert",
+                        label: `Cảnh báo: ${alertNames[Number(applied.alert) - 1]}`,
+                      },
+                    ]
+                  : []),
+                ...(applied.expiry
+                  ? [
+                      {
+                        key: "expiry",
+                        label: `Hiệu lực đến ${date(applied.expiry)}`,
+                      },
+                    ]
+                  : []),
+              ]
+              return (
+                <>
+                  <VPToolbar
+                    left={
+                      screen === "stock" ? (
+                        <>
+                          <VPQuickRangeTabs
+                            options={reportPresets}
+                            value={matchStandardPreset(applied, maxDate)}
+                            onChange={(key) => {
+                              const preset = reportPresets.find(
+                                (item) => item.key === key,
+                              )
+                              if (!preset) return
+                              const next = {
+                                ...applied,
+                                start: preset.start,
+                                end: preset.end,
+                              }
+                              setPreviewState("ready")
+                              setDraft(next)
+                              setApplied(next)
+                              setReady(true)
+                              setPage(1)
+                            }}
                           />
-                        </Field>
-                      </div>
-                    )}
-                    <div className="run-report">
-                      <Button
-                        variant="primary"
-                        onClick={runReport}
-                        disabled={!!error || loading}
-                      >
-                        {loading ? (
-                          <LoaderCircle size={16} className="spin" />
-                        ) : (
-                          <ChartNoAxesCombined size={16} />
-                        )}
-                        Xem báo cáo
-                      </Button>
-                    </div>
-                  </div>
-                </section>
-              </>
-            )}
-            {screen !== "settings" &&
-              Object.entries(applied).some(
-                ([key, value]) => value && !["start", "end"].includes(key),
-              ) && (
-                <div className="applied-filters">
-                  <span>Đang lọc:</span>
-                  {([
-                    "estate",
-                    "park",
-                    "type",
-                    "vehicle",
-                    "status",
-                    "alert",
-                    "expiry",
-                  ] as const)
-                    .filter((key) => applied[key])
-                    .map((key) => (
-                      <span className="filter-chip" key={key}>
-                        {key === "estate"
-                          ? splitFilter(applied.estate).map(estateName).join(", ")
-                          : key === "park"
-                            ? splitFilter(applied.park)
-                                .map((item) => lookupParkOptions.find((o) => o.value === item)?.label ?? item)
-                                .join(", ")
-                            : key === "type" || key === "vehicle"
-                              ? splitFilter(applied[key]).join(", ")
-                              : key === "alert"
-                                ? alertNames[Number(applied.alert) - 1]
-                                : key === "expiry"
-                                  ? `Hiệu lực đến ${date(applied.expiry)}`
-                                  : applied[key]}
-                        <Button
-                          variant="ghost"
-                          aria-label={`Bỏ lọc ${key}`}
-                          onClick={() => {
-                            const next = {
-                              ...applied,
-                              [key]: "",
-                              ...(key === "estate" ? { park: "" } : {}),
-                            }
-                            setApplied(next)
-                            setDraft(next)
-                            setPage(1)
+                          <span className="vp-period-text">
+                            {date(applied.start)} – {date(applied.end)}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="vp-period-text">
+                          Chốt hết ngày {date(applied.end)}
+                        </span>
+                      )
+                    }
+                    right={
+                      <>
+                        <VPStatusInline
+                          label={
+                            <>
+                              Dữ liệu có đến hết ngày{" "}
+                              <strong>
+                                {date(
+                                  previewState === "stale"
+                                    ? "2026-10-27"
+                                    : maxDate,
+                                )}
+                              </strong>
+                            </>
+                          }
+                          tone={previewState === "stale" ? "amber" : "green"}
+                          statusText={
+                            previewState === "stale"
+                              ? "Chờ tổng hợp"
+                              : "Đã cập nhật"
+                          }
+                        />
+                        <VPFilterSheet
+                          open={reportFilterOpen}
+                          onOpenChange={(next) => {
+                            if (next) setDraft({ ...applied })
+                            setReportFilterOpen(next)
                           }}
+                          activeCount={reportFilterChips.length}
+                          disabled={!!error}
+                          busy={loading}
+                          onReset={() => setDraft({ ...defaults })}
+                          onApply={runReport}
                         >
-                          <X size={12} />
-                        </Button>
-                      </span>
-                    ))}
-                  <Button variant="link" onClick={reset}>
-                    Xóa tất cả
-                  </Button>
-                </div>
-              )}
+                          {screen === "stock" ? (
+                            <ReportPeriodFields
+                              period={draft}
+                              min="2026-09-01"
+                              max={maxDate}
+                              error={error}
+                              onChange={(period) =>
+                                setDraft((current) => ({
+                                  ...current,
+                                  ...period,
+                                }))
+                              }
+                            />
+                          ) : (
+                            <Field label="Ngày chốt" required error={error}>
+                              <Input
+                                type="date"
+                                aria-label="Ngày chốt"
+                                min="2026-09-01"
+                                max={maxDate}
+                                value={draft.end}
+                                onChange={(e) => update("end", e.target.value)}
+                              />
+                            </Field>
+                          )}
+                          {renderFilterFields(false)}
+                          {screen === "cards" && renderFilterFields(true)}
+                        </VPFilterSheet>
+                      </>
+                    }
+                  />
+                  <VPActiveFilters
+                    chips={reportFilterChips}
+                    onEditFilters={() => {
+                      setDraft({ ...applied })
+                      setReportFilterOpen(true)
+                    }}
+                    onRemove={(key) => {
+                      const next = {
+                        ...applied,
+                        [key]: "",
+                        ...(key === "estate" ? { park: "" } : {}),
+                      }
+                      setApplied(next)
+                      setDraft(next)
+                      setPage(1)
+                    }}
+                    onClearAll={reset}
+                  />
+                </>
+              )
+            })()}
             {previewState === "stale" && (
               <div className="state-banner warning">
                 <Clock3 size={17} />
@@ -2917,7 +3014,8 @@ function App() {
               </div>
             )}
           </div>
-        </main>
+          </main>
+        </div>
       </div>
       {toast && (
         <div
@@ -3129,7 +3227,7 @@ function App() {
                   {t}
                   {t === "Lượt xe gần nhất" && (
                     <span className="tab-counter">
-                      {recentTrips(detail).length}
+                      {detailTrips.length}
                     </span>
                   )}
                 </Button>
@@ -3148,8 +3246,8 @@ function App() {
                   ["Loại thẻ", detail.type],
                   ["Phương tiện", detail.vehicle],
                   ["Lô nhập", detail.batch],
-                  ["Nhà cung cấp", "Công ty CP Công nghệ Việt"],
-                  ["Ngày nhập kho", "01/09/2026"],
+                  ["Nhà cung cấp", detailLot?.supplier || "—"],
+                  ["Ngày nhập kho", date(detailLot?.date || detail.createdAt?.slice(0, 10) || "")],
                   ["Công ty PnL", estateName(detail.estate)],
                   ["Bãi phân bổ", detail.park || "—"],
                   ["Khu đô thị (metadata)", parkUrbanArea(detail.estate, detail.park) || "—"],
@@ -3157,13 +3255,11 @@ function App() {
                   ["Hiệu lực đến", date(detail.expiry)],
                   [
                     "Lượt xe gần nhất",
-                    detail.lastTrip
-                      ? `${date(detail.lastTrip)} 17:42`
-                      : "—",
+                    detailTrips[0]?.when || "—",
                   ],
                   [
                     "Biên bản mất / hỏng",
-                    detail.status === "Mất / hỏng" ? "BB-2026-0012" : "—",
+                    detail.status === "Mất / hỏng" ? detailIncident?.id || "—" : "—",
                   ],
                 ].map(([l, v]) => (
                   <div key={l}>
@@ -3223,60 +3319,7 @@ function App() {
               ))}
             </div>
           ) : (
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    {[
-                      "Thời điểm",
-                      "Chiều",
-                      "Bãi xe / Làn",
-                      "Biển camera",
-                      "Kết quả",
-                    ].map((n) => (
-                      <th key={n}>{n}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentTrips(detail).map((trip, i) => (
-                    <tr key={i}>
-                      <td>
-                        {date(trip.day)} {trip.time}
-                      </td>
-                      <td>
-                        <span className="trip-direction">
-                          {i % 2 ? (
-                            <ArrowDownLeft size={14} />
-                          ) : (
-                            <ArrowUpRight size={14} />
-                          )}
-                          {i % 2 ? "Vào" : "Ra"}
-                        </span>
-                      </td>
-                      <td>
-                        {detail.park || "Hầm B1"} · Làn {(i % 2) + 1}
-                      </td>
-                      <td>
-                        {detail.alerts.includes(2)
-                          ? "30A-999.99"
-                          : detail.plate}
-                      </td>
-                      <td>
-                        <Badge tone="green">Cho qua</Badge>
-                      </td>
-                    </tr>
-                  ))}
-                  {!recentTrips(detail).length && (
-                    <tr>
-                      <td colSpan={5} className="muted">
-                        Chưa có dữ liệu lượt xe đến ngày {date(applied.end)}.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+            <CardTripHistory events={detailTrips} cutoff={detailDay} open={cardTripSource?.open} />
           )}
         </Overlay>
       )}

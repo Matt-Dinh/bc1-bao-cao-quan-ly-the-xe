@@ -11,7 +11,14 @@ import { isPositiveMoney, referencePattern } from "./revenue-operations"
 import { PagedData, ReasonDialog } from "./RevenueOperations"
 import type { RevenueOperationProps } from "./RevenueOperations"
 import { DataTable } from "./RevenueDashboard"
-import LookupFilterPanel, { lookupMatchHint } from "./LookupFilterPanel"
+import {
+  VPActiveFilters,
+  VPChipMultiSelect,
+  VPFilterSheet,
+  VPSearchInput,
+  VPToolbar,
+} from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
 
 type Draft =
@@ -148,6 +155,7 @@ export function RevenueConfiguration({
   const [siteSearch, setSiteSearch] = useState("")
   const [toggle, setToggle] = useState<Policy | null>(null)
   const [scopeNotice, setScopeNotice] = useState("")
+  const [filterOpen, setFilterOpen] = useState(false)
 
   const today = vnToday()
   const tomorrow = shiftDay(today, 1)
@@ -477,129 +485,222 @@ export function RevenueConfiguration({
         </span>
       </div>
 
-      {policies ? (
-        <LookupFilterPanel
-          label="Bộ lọc Chính sách miễn / giảm"
-          pending={pendingFilters}
-          onApply={() => applyFilters()}
-          onClear={clearFilters}
-        >
-          <div className="filter-grid lookup-filter-primary">
-            <Field label="Tìm kiếm">
-              <Input
-                type="search"
-                aria-label="Tìm chính sách"
-                maxLength={100}
-                placeholder="Mã chính sách, tên chính sách, bên chịu chi phí…"
-                value={filterDraft.q}
-                onChange={(e) => setFilterDraft((prev) => ({ ...prev, q: e.target.value }))}
-              />
-            </Field>
-            <CardLookupMultiFilter
-              label="Trạng thái"
-              value={filterDraft.statuses}
-              allLabel="Tất cả trạng thái"
-              options={policyStatuses.map((value) => ({ value, label: value }))}
-              onChange={(statuses) => setFilterDraft((prev) => ({ ...prev, statuses }))}
-            />
-          </div>
-          <div className="filter-grid lookup-filter-row">
-            <CardLookupMultiFilter
-              label="Công ty PnL"
-              value={filterDraft.estates}
-              allLabel="Tất cả công ty PnL"
-              options={permitted.map((item) => ({ value: item.id, label: item.name }))}
-              onChange={(estates) => {
-                const keptSites = filterDraft.sites.filter((id) =>
-                  sites.some((site) => site.id === id && (!estates.length || estates.includes(site.estate))),
-                )
-                setScopeNotice(
-                  keptSites.length !== filterDraft.sites.length
-                    ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn. Vui lòng kiểm tra lại trước khi áp dụng."
-                    : "",
-                )
-                setFilterDraft((prev) => ({ ...prev, estates, sites: keptSites }))
-              }}
-            />
-            <CardLookupMultiFilter
-              label="Bãi xe"
-              value={filterDraft.sites}
-              allLabel="Tất cả bãi xe"
-              options={filteredSites.map((site) => ({ value: site.id, label: site.label }))}
-              onChange={(sites) => setFilterDraft((prev) => ({ ...prev, sites }))}
-            />
-            <CardLookupMultiFilter
-              label="Phương tiện"
-              value={filterDraft.vehicles}
-              allLabel="Tất cả phương tiện"
-              options={parkingVehicles.map((value) => ({ value, label: value }))}
-              onChange={(vehicles) => setFilterDraft((prev) => ({ ...prev, vehicles }))}
-            />
-            <CardLookupMultiFilter
-              label="Cách tính"
-              value={filterDraft.kinds}
-              allLabel="Tất cả cách tính"
-              options={policyTypes.map((value) => ({ value, label: value }))}
-              onChange={(kinds) => setFilterDraft((prev) => ({ ...prev, kinds }))}
-            />
-          </div>
-          <p className="lookup-multi-hint">{lookupMatchHint}</p>
-          {scopeNotice && (
-            <p className="lookup-multi-notice" role="status">
-              {scopeNotice}
-            </p>
-          )}
-        </LookupFilterPanel>
-      ) : (
-        <LookupFilterPanel
-          label="Bộ lọc Cấu hình doanh thu"
-          pending={pendingFilters}
-          onApply={() => applyFilters()}
-          onClear={clearFilters}
-        >
-          <div className="filter-grid config-filter-grid">
-            <Field label="Tìm kiếm">
-              <Input
-                type="search"
-                aria-label="Tìm cấu hình doanh thu"
-                maxLength={100}
-                placeholder="Tên công ty PnL, mã TTTM, mã SAP…"
-                value={filterDraft.q}
-                onChange={(e) => setFilterDraft((prev) => ({ ...prev, q: e.target.value }))}
-              />
-            </Field>
-            <CardLookupMultiFilter
-              label="Công ty PnL"
-              value={filterDraft.estates}
-              allLabel="Tất cả công ty PnL"
-              options={permitted.map((item) => ({ value: item.id, label: item.name }))}
-              onChange={(estates) => setFilterDraft((prev) => ({ ...prev, estates }))}
-            />
-            <CardLookupMultiFilter
-              label="Khai báo SAP"
-              value={filterDraft.sap}
-              allLabel="Tất cả trạng thái SAP"
-              options={sapStatuses.map((value) => ({ value, label: value }))}
-              onChange={(sap) => setFilterDraft((prev) => ({ ...prev, sap }))}
-            />
-          </div>
-          <p className="lookup-multi-hint">{lookupMatchHint}</p>
-        </LookupFilterPanel>
-      )}
-
       <section className="panel">
-        <div className="op-table-toolbar lookup-table-toolbar">
-          <div className="lookup-result-summary">
-            <span className="count-text" aria-live="polite">
-              <strong>{fmt(policies ? policyRows.length : configRows.length)}</strong>{" "}
-              {policies ? "chính sách" : "công ty PnL"}
-            </span>
-          </div>
-          <Button onClick={() => setShowHistory(true)}>
-            <History size={15} /> Lịch sử thay đổi
-            {historyRows.length > 0 && <span className="tab-counter">{historyRows.length}</span>}
-          </Button>
-        </div>
+        {(() => {
+          const configChips: VPActiveFilterChip[] = [
+            ...(applied.estates.length
+              ? [
+                  {
+                    key: "estate",
+                    label: "Công ty PnL",
+                    values: applied.estates.map(estateName),
+                  },
+                ]
+              : []),
+            ...(policies && applied.sites.length
+              ? [
+                  {
+                    key: "site",
+                    label: "Bãi xe",
+                    values: applied.sites.map(
+                      (id) => sites.find((s) => s.id === id)?.label || id,
+                    ),
+                  },
+                ]
+              : []),
+            ...(policies && applied.vehicles.length
+              ? [
+                  {
+                    key: "vehicle",
+                    label: "Phương tiện",
+                    values: applied.vehicles,
+                  },
+                ]
+              : []),
+            ...(policies && applied.kinds.length
+              ? [
+                  {
+                    key: "policyKind",
+                    label: "Cách tính",
+                    values: applied.kinds,
+                  },
+                ]
+              : []),
+            ...(policies && applied.statuses.length
+              ? [
+                  {
+                    key: "policyStatus",
+                    label: "Trạng thái",
+                    values: applied.statuses,
+                  },
+                ]
+              : []),
+            ...(!policies && applied.sap.length
+              ? [
+                  {
+                    key: "sapStatus",
+                    label: "Khai báo SAP",
+                    values: applied.sap,
+                  },
+                ]
+              : []),
+          ]
+          return (
+            <>
+              <VPToolbar
+                left={
+                  <VPSearchInput
+                    value={applied.q}
+                    ariaLabel={
+                      policies ? "Tìm chính sách" : "Tìm cấu hình doanh thu"
+                    }
+                    placeholder={
+                      policies
+                        ? "Mã chính sách, tên chính sách, bên chịu chi phí…"
+                        : "Tên công ty PnL, mã TTTM, mã SAP…"
+                    }
+                    onSearch={(q) => update({ q: q || null, page: null })}
+                  />
+                }
+                right={
+                  <>
+                    <Button onClick={() => setShowHistory(true)}>
+                      <History size={15} /> Lịch sử thay đổi
+                      {historyRows.length > 0 && (
+                        <span className="tab-counter">{historyRows.length}</span>
+                      )}
+                    </Button>
+                    <VPFilterSheet
+                      open={filterOpen}
+                      onOpenChange={(next) => {
+                        if (next) {
+                          setFilterDraft(applied)
+                          setScopeNotice("")
+                        }
+                        setFilterOpen(next)
+                      }}
+                      activeCount={configChips.length}
+                      onReset={() => {
+                        setFilterDraft({
+                          q: applied.q,
+                          estates: [],
+                          sites: [],
+                          vehicles: [],
+                          statuses: [],
+                          kinds: [],
+                          sap: [],
+                        })
+                        setScopeNotice("")
+                      }}
+                      onApply={() =>
+                        applyFilters({ ...filterDraft, q: applied.q })
+                      }
+                    >
+                      <CardLookupMultiFilter
+                        label="Công ty PnL"
+                        value={filterDraft.estates}
+                        allLabel="Tất cả công ty PnL"
+                        options={permitted.map((item) => ({
+                          value: item.id,
+                          label: item.name,
+                        }))}
+                        onChange={(estates) => {
+                          const keptSites = filterDraft.sites.filter((id) =>
+                            sites.some(
+                              (site) =>
+                                site.id === id &&
+                                (!estates.length || estates.includes(site.estate)),
+                            ),
+                          )
+                          setScopeNotice(
+                            keptSites.length !== filterDraft.sites.length
+                              ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn."
+                              : "",
+                          )
+                          setFilterDraft((prev) => ({
+                            ...prev,
+                            estates,
+                            sites: keptSites,
+                          }))
+                        }}
+                      />
+                      {policies ? (
+                        <>
+                          <CardLookupMultiFilter
+                            label="Bãi xe"
+                            value={filterDraft.sites}
+                            allLabel="Tất cả bãi xe"
+                            options={filteredSites.map((site) => ({
+                              value: site.id,
+                              label: site.label,
+                            }))}
+                            onChange={(sites) =>
+                              setFilterDraft((prev) => ({ ...prev, sites }))
+                            }
+                          />
+                          {scopeNotice ? (
+                            <p className="lookup-multi-notice" role="status">
+                              {scopeNotice}
+                            </p>
+                          ) : null}
+                          <VPChipMultiSelect
+                            label="Trạng thái"
+                            value={filterDraft.statuses}
+                            options={policyStatuses}
+                            onChange={(statuses) =>
+                              setFilterDraft((prev) => ({ ...prev, statuses }))
+                            }
+                          />
+                          <VPChipMultiSelect
+                            label="Phương tiện"
+                            value={filterDraft.vehicles}
+                            options={parkingVehicles}
+                            onChange={(vehicles) =>
+                              setFilterDraft((prev) => ({ ...prev, vehicles }))
+                            }
+                          />
+                          <VPChipMultiSelect
+                            label="Cách tính"
+                            value={filterDraft.kinds}
+                            options={policyTypes}
+                            onChange={(kinds) =>
+                              setFilterDraft((prev) => ({ ...prev, kinds }))
+                            }
+                          />
+                        </>
+                      ) : (
+                        <VPChipMultiSelect
+                          label="Khai báo SAP"
+                          value={filterDraft.sap}
+                          options={sapStatuses}
+                          onChange={(sap) =>
+                            setFilterDraft((prev) => ({ ...prev, sap }))
+                          }
+                        />
+                      )}
+                    </VPFilterSheet>
+                  </>
+                }
+              />
+              <VPActiveFilters
+                keyword={applied.q}
+                chips={configChips}
+                onEditFilters={() => {
+                  setFilterDraft(applied)
+                  setScopeNotice("")
+                  setFilterOpen(true)
+                }}
+                onRemove={(key) => {
+                  if (key === "keyword") update({ q: null, page: null })
+                  else if (key === "estate")
+                    update({ estate: null, site: null, page: null })
+                  else update({ [key]: null, page: null })
+                }}
+                onClearAll={clearFilters}
+              />
+            </>
+          )
+        })()}
         {policies ? (
           <PagedData
             rows={policyRows}

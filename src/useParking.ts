@@ -18,6 +18,9 @@ import {
 } from "./parking-model"
 import type { ParkingAccess, ParkingSettings } from "./parking-model"
 import type { ExportParking, Workbook } from "./parking-ui"
+import { localCardTrips, localVoucherTrips } from "./local-demo-trips"
+import type { OperationState } from "./operations-model"
+import { readVoucherBaseline } from "./voucher-baseline"
 
 interface ExportNotice {
   id: string
@@ -69,6 +72,7 @@ function buildInWorker(workbook: Workbook) {
 export default function useParking(
   access: ParkingAccess,
   notify: (message: string) => void,
+  localOperations?: OperationState,
 ) {
   const [settings, setSettings] = useState(readSettings)
   const [ledger, setLedger] =
@@ -84,8 +88,15 @@ export default function useParking(
   const actor = parkingRoles[access.role]
   useEffect(() => {
     const refresh = () => {
-      setCutoff(lastReportDay())
-      setLedger(applyTripCorrections(seedTrips(), demoAdjustments))
+      const day = lastReportDay()
+      const trips = seedTrips()
+      if (localOperations) {
+        const vouchers = readVoucherBaseline()
+        trips.push(...localCardTrips(localOperations, day))
+        trips.push(...localVoucherTrips(vouchers.uses, new Map(vouchers.codes.map((code) => [code.id, code.value]))))
+      }
+      setCutoff(day)
+      setLedger(applyTripCorrections(trips, demoAdjustments))
     }
     const timer = window.setTimeout(refresh, 0)
     const interval = window.setInterval(() => {
@@ -96,7 +107,7 @@ export default function useParking(
       window.clearTimeout(timer)
       window.clearInterval(interval)
     }
-  }, [cutoff])
+  }, [cutoff, localOperations])
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === settingsKey) setSettings(readSettings())

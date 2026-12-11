@@ -838,10 +838,12 @@ test("future registrations can allocate a physical card while retaining a future
   assert.throws(()=>saveSubscriberRegistration(state,{...input,to:"2026-10-01",cardId:card.id,cardParkId:"A:0"}),/quá khứ/)
 })
 
-test("customer and vehicle forms preserve legacy required information and audit fields",()=>{
+test("customer and vehicle forms validate Central rules and preserve audit fields",()=>{
   const {state,customerId,vehicleId}=setup(),customer=state.directory.customers.find(c=>c.id===customerId),vehicle=state.directory.vehicles.find(v=>v.id===vehicleId)
-  for(const patch of [{phone:""},{unitId:""},{block:""}]) assert.throws(()=>saveManagedCustomer(state,{...customer,id:"",...patch}),/số điện thoại|Tòa|Đơn vị/)
-  for(const patch of [{phone:""},{unitId:""},{block:""}]) assert.throws(()=>saveManagedCustomer(state,{...customer,...patch}),/bỏ trống/)
+  // Phone is required when an apartment is selected; block & unit are optional when apartment is empty.
+  assert.throws(()=>saveManagedCustomer(state,{...customer,id:"",phone:""}),/số điện thoại/)
+  assert.throws(()=>saveManagedCustomer(state,{...customer,phone:""}),/số điện thoại/)
+  assert.doesNotThrow(()=>saveManagedCustomer(state,{...customer,id:"",name:"Khách văn phòng",group:"Văn phòng",phone:"",block:"",apartment:""}))
   assert.throws(()=>saveManagedVehicle(state,{...vehicle,id:"",brand:""}),/hãng xe/)
   const next=saveManagedCustomer(state,{...customer,identity:"012345678901",note:"Ghi chú"}),saved=next.directory.customers.find(c=>c.id===customerId)
   assert.equal(saved.createdAt,customer.createdAt);assert.equal(saved.updatedBy,"Admin Local")
@@ -1091,11 +1093,14 @@ test("legacy groups migrate onto customers and linked cards without duplicating 
   assert.equal(JSON.stringify(state),before)
 })
 
-test("switching customers replaces draft group, clears old contracts and validates resident apartments",()=>{
+test("switching customers replaces draft group, clears old contracts and validates resident apartments on subscription",()=>{
   let {state,input,customerId}=setup()
   const customer=directoryOf(state).customers.find(row=>row.id===customerId)
   assert.throws(()=>saveManagedCustomer(state,{...customer,group:'VIP'}),/nhóm thuê bao/)
-  assert.throws(()=>saveManagedCustomer(state,{...customer,group:'Cư dân',apartment:''}),/căn hộ/)
+  // Saving a Resident customer without apartment is allowed (matching Central BE), while monthly Resident subscription requires apartment.
+  const residentNoApt=saveManagedCustomer(state,{...customer,id:'',name:'Cư dân chưa gán căn',phone:'0909888777',group:'Cư dân',block:'',apartment:''})
+  const noAptId=directoryOf(residentNoApt).customers[0].id
+  assert.throws(()=>saveSubscriber(residentNoApt,{...input,customerId:noAptId,group:'Cư dân'}),/căn hộ/)
   state=saveManagedCustomer(state,{...customer,id:'',name:'Khách gian hàng',phone:'0987654321',apartment:'S1.1-9999',group:'Gian hàng',contract:'HD-GH-9',contractEnd:'2027-01-31'})
   const other=directoryOf(state).customers[0]
   const draft=updateRegistrationDraft(state,{...input,contract:'HD-CU',contractEnd:'2026-12-31'},{customerId:other.id,group:'Nội bộ'})

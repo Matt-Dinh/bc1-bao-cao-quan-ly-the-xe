@@ -48,30 +48,31 @@ const parking = load("parking-model")
 const { seedTrips, readSettings } = load("parking-data")
 const Dashboard = load("ParkingDashboard").default
 const Billing = load("ParkingSupplementBilling").ParkingSupplementBilling
-const { ParkingTripList, ParkingTripDetail, TripAdvancedFilterButton, TripLookupFields, readTripLookupParams, tripLookupFilterError } = load("ParkingTrips")
+const { ParkingTripList, ParkingTripDetail, TripLookupContextBanner, TripLookupFields, TripSheetFields, buildTripLookupMeta, readTripLookupParams, tripLookupFilterError } = load("ParkingTrips")
 const { tripExport } = load("parking-export")
 const { ParkingFiltersBar } = load("parking-ui")
 
-test("trip lookup uses a clean 6-field primary bar and one streamlined Bộ lọc nâng cao button", () => {
+test("trip lookup uses production VPToolbar, VPActiveFilters chips, and unified VPFilterSheet", () => {
   const filters = { estate: "", site: "", vehicle: "Ô tô", start: "2026-11-18", end: "2026-11-18" }
   const params = new URLSearchParams({ estate: JSON.stringify(['A', 'B']), vehicle: JSON.stringify(['Ô tô', 'Xe máy']),
     group: JSON.stringify(['Vãng lai', 'VIP']), lane: JSON.stringify(['Làn vào 1', 'Làn ra 1']) })
+  const meta = buildTripLookupMeta({ params, data: null })
   const html = renderToStaticMarkup(React.createElement(ParkingFiltersBar, {
-    filters, cutoff: filters.end, access: parking.demoAccess, error: '', change() {},
+    filters, cutoff: filters.end, access: parking.demoAccess, error: '', change() {}, defaultOpen: true,
     lookup: {
       params,
       error() { return '' },
-      fields: (params, update, applyNow) => React.createElement(TripLookupFields, { params, update, applyNow, data: null }),
-      beforeApply: (params, _update, applyNow) => React.createElement(TripAdvancedFilterButton, { params, applyNow, data: null }),
+      sheetFields: (p, u) => React.createElement(TripSheetFields, { params: p, update: u, data: null }),
+      activeChips: meta.chips,
+      contextBanner: (p, a) => React.createElement(TripLookupContextBanner, { params: p, applyChip: a, data: null }),
     },
   }))
-  assert.equal((html.match(/aria-haspopup="dialog"/g) || []).length, 5)
   for (const label of ['Công ty PnL', 'Bãi xe', 'Phương tiện', 'Trạng thái lượt xe', 'Loại khách'])
-    assert.ok(html.includes(`aria-label="${label}" aria-haspopup="dialog"`), label)
+    assert.ok(html.includes(label), label)
   for (const label of ['Ô tô', 'Xe máy', 'Vãng lai', 'VIP'])
-    assert.ok(html.includes(`class="lookup-status-tag">${label}`), label)
+    assert.ok(html.includes(label), label)
   assert.ok(html.includes('Làn xe: Làn vào 1, Làn ra 1'))
-  assert.ok(html.includes('Bộ lọc nâng cao (1)'))
+  assert.ok(html.includes('Bộ lọc (4)'))
   assert.ok(!html.includes('Lọc doanh thu'))
   assert.ok(!html.includes('<select'))
   const read = readTripLookupParams(new URLSearchParams('estate=A&estate=B&group=VIP'))
@@ -248,14 +249,17 @@ test("trip lookup renders chips and badge counts for laneIn/laneOut, openModeIn/
   })
   assert.equal(tripLookupFilterError(params, filters), "")
   const services = [{ id: "DV-TB-1", name: "Ô tô – thẻ + biển số", parkIds: ["A:0"] }]
+  const parsed = readTripLookupParams(params)
+  const meta = buildTripLookupMeta({ params: parsed, data: null, services })
   const html = renderToStaticMarkup(React.createElement(ParkingFiltersBar, {
     filters, cutoff: filters.end, access: parking.demoAccess, error: "", change() {},
     lookup: {
-      params: readTripLookupParams(params),
+      params: parsed,
       services,
       error: tripLookupFilterError,
-      fields: (p, update, applyNow) => React.createElement(TripLookupFields, { params: p, update, applyNow, data: null, services }),
-      beforeApply: (p, _update, applyNow) => React.createElement(TripAdvancedFilterButton, { params: p, applyNow, data: null, services }),
+      sheetFields: (p, u) => React.createElement(TripSheetFields, { params: p, update: u, data: null, services }),
+      activeChips: meta.chips,
+      contextBanner: (p, a) => React.createElement(TripLookupContextBanner, { params: p, applyChip: a, data: null, services }),
     },
   }))
   assert.ok(html.includes("Làn vào: Làn vào 1"))
@@ -264,5 +268,5 @@ test("trip lookup renders chips and badge counts for laneIn/laneOut, openModeIn/
   assert.ok(html.includes("Chế độ mở chiều ra: Tự động"))
   assert.ok(html.includes("Gói dịch vụ: Ô tô – thẻ + biển số"))
   assert.ok(html.includes("Danh sách đen: Có"))
-  assert.ok(html.includes("Bộ lọc nâng cao (6)"))
+  assert.ok(html.includes("Bộ lọc (6)"))
 })

@@ -1,10 +1,20 @@
 import { useEffect, useState } from "react"
 import type { ReactNode } from "react"
-import { ArrowDown, ArrowUp, ArrowUpDown, ChartNoAxesCombined, ChevronLeft, ChevronRight, Download, Info, ListFilter, LoaderCircle, Search } from "lucide-react"
-import { Button, Field, Form, Heading, Input, Select } from "./ui"
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Download, Info, Search } from "lucide-react"
+import { Button, Field, Heading, Input, Select } from "./ui"
 import ReportPeriodFields from "./ReportPeriodFields"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
-import LookupFilterPanel, { lookupMatchHint } from "./LookupFilterPanel"
+import {
+  VPActiveFilters,
+  VPChipSingleSelect,
+  VPFilterSheet,
+  VPQuickRangeTabs,
+  VPSearchInput,
+  VPToolbar,
+  matchStandardPreset,
+  standardPeriodPresets,
+} from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
 import { tripLookupScope, tripLookupScopeKeys, tripLookupValue, tripLookupValues } from "./parking-lookup"
 import { date, estates, fmt } from "./data"
 import { allowedSites, defaultParkingFilters, expandTripVehicleSelection, hasLookupHours, parkingVehicles, periodError, tripLookupMode, tripVehicleTypeOptions } from "./parking-model"
@@ -150,6 +160,7 @@ export function ParkingFiltersBar({
   report = false,
   reportParams,
   loading = false,
+  defaultOpen = false,
 }: {
   filters: ParkingFilters
   cutoff: string
@@ -158,15 +169,21 @@ export function ParkingFiltersBar({
   change: UpdateParams
   lookup?: {
     params: URLSearchParams
-    fields: (params: URLSearchParams, change: UpdateParams, applyNow?: UpdateParams) => ReactNode
+    fields?: (params: URLSearchParams, change: UpdateParams, applyNow?: UpdateParams) => ReactNode
     beforeApply?: (params: URLSearchParams, change: UpdateParams, applyNow: UpdateParams) => ReactNode
+    sheetFields?: (params: URLSearchParams, change: UpdateParams) => ReactNode
+    activeChips?: VPActiveFilterChip[]
+    onRemoveChip?: (key: string, applyNow: UpdateParams) => void
+    contextBanner?: (params: URLSearchParams, applyNow: UpdateParams) => ReactNode
     error: (params: URLSearchParams, filters: ParkingFilters) => string
     services?: readonly { id: string; parkIds: readonly string[] }[]
   }
   report?: boolean
   reportParams?: URLSearchParams
   loading?: boolean
+  defaultOpen?: boolean
 }) {
+  const [filterOpen, setFilterOpen] = useState(defaultOpen)
   const [draft, setDraft] = useState(filters)
   useEffect(() => setDraft(filters), [filters])
   const query = lookup?.params.toString() ?? ""
@@ -184,20 +201,14 @@ export function ParkingFiltersBar({
     setScopeNotice("")
   }, [reportScopeSig])
   const manual = report || !!lookup
-  const visible = manual ? draft : filters
   const datesError = manual ? periodError(draft, cutoff) : error
   const lookupError = lookup && !datesError ? lookup.error(lookupDraft, draft) : ""
-  const pending = manual && (
-    parkingFilterKeys.some((key) => draft[key] !== filters[key]) ||
-    lookupDraft.toString() !== query ||
-    (report && JSON.stringify(reportScopeDraft) !== reportScopeSig)
-  )
   const lookupMode = tripLookupMode(lookupDraft)
   const isRevenueDate = lookupDraft.get("revView") === "1"
+  const appliedRevenueDate = lookup?.params.get("revView") === "1"
   const supportsHours = !isRevenueDate && (!lookupMode || hasLookupHours(lookupMode))
   const update = (patch: Partial<ParkingFilters>) => {
-    if (manual) setDraft((current) => ({ ...current, ...patch }))
-    else change(patch)
+    setDraft((current) => ({ ...current, ...patch }))
   }
   const patchParams = (base: URLSearchParams, patch: Record<string, string | null>) => {
     const next = new URLSearchParams(base)
@@ -221,196 +232,431 @@ export function ParkingFiltersBar({
     change({ ...next, ...Object.fromEntries(keys.map((key) => [key, nextLookup.get(key)])) })
   }
   const applyLookupNow: UpdateParams = (patch) => {
-    const nextLookup = patchParams(lookupDraft, patch)
+    const nextLookup = patchParams(lookup?.params ?? lookupDraft, patch)
     setLookupDraft(nextLookup)
-    apply(draft, nextLookup)
+    apply(filters, nextLookup)
   }
-  const sites = allowedSites(access).filter((site) => !visible.estate || site.estate === visible.estate)
+  const sites = allowedSites(access).filter((site) => !draft.estate || site.estate === draft.estate)
   const lookupScope = tripLookupScope(lookupDraft)
+  const appliedLookupScope = lookup ? tripLookupScope(lookup.params) : { estates: [] as string[], sites: [] as string[], vehicles: [] as string[] }
   const lookupSites = allowedSites(access).filter((site) => !lookupScope.estates.length || lookupScope.estates.includes(site.estate))
   const reportSites = allowedSites(access).filter((site) => !reportScopeDraft.estates.length || reportScopeDraft.estates.includes(site.estate))
   const estateOptions = estates.filter((estate) =>
     allowedSites(access).some((site) => site.estate === estate.id),
   )
-  const fields = (
-      <div className={lookup ? "parking-trip-fields" : undefined}>
-      <div className="filter-grid">
-        {lookup ? <>
-          <CardLookupMultiFilter label="Công ty PnL" value={lookupScope.estates} allLabel="Tất cả công ty PnL"
-            options={estateOptions.map(({ id, name }) => ({ value: id, label: name }))}
-            onChange={(estate) => {
-              const sites = lookupScope.sites.filter((id) => allowedSites(access).some((site) => site.id === id && (!estate.length || estate.includes(site.estate))))
-              const currentServices = tripLookupValues(lookupDraft, "service")
-              const nextServices = lookup.services?.length
-                ? currentServices.filter((id) => {
-                    const svc = lookup.services!.find((row) => row.id === id)
-                    return !svc || svc.parkIds.some((parkId) => allowedSites(access).some((site) =>
-                      site.id === parkId && (!estate.length || estate.includes(site.estate)) && (!sites.length || sites.includes(site.id))))
-                  })
-                : currentServices
-              const notices: string[] = []
-              if (sites.length !== lookupScope.sites.length) notices.push("Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn.")
-              if (nextServices.length !== currentServices.length) notices.push("Đã bỏ các gói dịch vụ không thuộc phạm vi vừa chọn.")
-              setScopeNotice(notices.length ? `${notices.join(" ")} Vui lòng kiểm tra lại trước khi áp dụng.` : "")
-              updateLookup({
-                estate: tripLookupValue(estate),
-                site: tripLookupValue(sites),
-                ...(nextServices.length !== currentServices.length ? { service: tripLookupValue(nextServices) } : {}),
-              })
-            }} />
-          <CardLookupMultiFilter label="Bãi xe" value={lookupScope.sites} allLabel="Tất cả bãi xe"
-            options={lookupSites.map((site) => ({ value: site.id, label: site.label }))}
-            onChange={(values) => {
-              const currentServices = tripLookupValues(lookupDraft, "service")
-              const nextServices = lookup.services?.length
-                ? currentServices.filter((id) => {
-                    const svc = lookup.services!.find((row) => row.id === id)
-                    return !svc || svc.parkIds.some((parkId) => allowedSites(access).some((site) =>
-                      site.id === parkId && (!lookupScope.estates.length || lookupScope.estates.includes(site.estate)) && (!values.length || values.includes(site.id))))
-                  })
-                : currentServices
-              setScopeNotice(nextServices.length !== currentServices.length
-                ? "Đã bỏ các gói dịch vụ không thuộc bãi xe vừa chọn. Vui lòng kiểm tra lại trước khi áp dụng." : "")
-              updateLookup({
-                site: tripLookupValue(values),
-                ...(nextServices.length !== currentServices.length ? { service: tripLookupValue(nextServices) } : {}),
-              })
-            }} />
-          <CardLookupMultiFilter label="Phương tiện" value={expandTripVehicleSelection(lookupScope.vehicles)} allLabel="Tất cả phương tiện"
-            options={tripVehicleTypeOptions}
-            onChange={(values) => updateLookup({ vehicle: tripLookupValue(values) })} />
-        </> : report ? <>
-          <CardLookupMultiFilter label="Công ty PnL" value={reportScopeDraft.estates} allLabel="Tất cả công ty PnL"
-            options={estateOptions.map(({ id, name }) => ({ value: id, label: name }))}
-            onChange={(estates) => {
-              const keptSites = reportScopeDraft.sites.filter((id) =>
-                allowedSites(access).some((site) => site.id === id && (!estates.length || estates.includes(site.estate))),
-              )
-              setScopeNotice(keptSites.length !== reportScopeDraft.sites.length
-                ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn. Vui lòng kiểm tra lại trước khi áp dụng." : "")
-              setReportScopeDraft({ estates, sites: keptSites })
-            }} />
-          <CardLookupMultiFilter label="Bãi xe" value={reportScopeDraft.sites} allLabel="Tất cả bãi xe"
-            options={reportSites.map((site) => ({ value: site.id, label: site.label }))}
-            onChange={(sites) => setReportScopeDraft((current) => ({ ...current, sites }))} />
-          <Field label="Phương tiện" hint="Chọn riêng từng loại xe để tính đúng sức chứa và tỷ lệ lấp đầy.">
-            <Select aria-label="Phương tiện" value={visible.vehicle} options={[...parkingVehicles]}
-              onChange={(e) => update({ vehicle: e.target.value as ParkingFilters["vehicle"] })} />
-          </Field>
-        </> : <>
-        <Field label="Công ty PnL">
-          <Select
-            aria-label="Công ty PnL"
-            value={visible.estate}
-            onChange={(e) => update({ estate: e.target.value, site: "" })}
-            options={[
-              allOption("Tất cả công ty PnL"),
-              ...estateOptions.map((estate) => ({
-                value: estate.id,
-                label: estate.name,
-              })),
-            ]}
-          />
-        </Field>
-        <Field label="Bãi xe">
-          <Select
-            aria-label="Bãi xe"
-            value={visible.site}
-            onChange={(e) => update({ site: e.target.value })}
-            options={[
-              allOption("Tất cả bãi xe"),
-              ...sites.map((site) => ({ value: site.id, label: site.label })),
-            ]}
-          />
-        </Field>
-        <Field label="Phương tiện">
-          <Select aria-label="Phương tiện" value={visible.vehicle} options={[...parkingVehicles]}
-            onChange={(e) => update({ vehicle: e.target.value as ParkingFilters["vehicle"] })} />
-        </Field>
-        </>}
-      </div>
-      {lookup?.fields(lookupDraft, updateLookup, applyLookupNow)}
-      </div>
-  )
-  if (lookup) return <LookupFilterPanel label="Bộ lọc Tra cứu lượt xe" className="parking-filter-panel"
-    pending={pending} disabled={!!(datesError || lookupError)} busy={loading}
-    beforeApply={lookup.beforeApply?.(lookupDraft, updateLookup, applyLookupNow)} onApply={apply} onClear={() => {
+  const estateNameOf = (id: string) => estateOptions.find((e) => e.id === id)?.name || id
+  const siteNameOf = (id: string) => allowedSites(access).find((s) => s.id === id)?.label || id
+  const vehicleOptionLabel = (v: string) => tripVehicleTypeOptions.find((o) => o.value === v)?.label || v
+  const presets = standardPeriodPresets(cutoff)
+
+  if (lookup) {
+    const baseLookupChips: VPActiveFilterChip[] = [
+      ...(appliedLookupScope.estates.length
+        ? [{ key: "estate", label: "Công ty PnL", values: appliedLookupScope.estates.map(estateNameOf) }]
+        : []),
+      ...(appliedLookupScope.sites.length
+        ? [{ key: "site", label: "Bãi xe", values: appliedLookupScope.sites.map(siteNameOf) }]
+        : []),
+      ...(appliedLookupScope.vehicles.length
+        ? [{ key: "vehicle", label: "Phương tiện", values: expandTripVehicleSelection(appliedLookupScope.vehicles).map(vehicleOptionLabel) }]
+        : []),
+    ]
+    const allLookupChips = [...baseLookupChips, ...(lookup.activeChips ?? [])]
+    const clearLookupAll = () => {
       const cleared = { ...defaultParkingFilters(cutoff), start: filters.start, end: filters.end }
       const clearedLookup = new URLSearchParams()
       setDraft(cleared)
       setLookupDraft(clearedLookup)
       setScopeNotice("")
       apply(cleared, clearedLookup)
-    }}>
-    {fields}
-    <p className="lookup-multi-hint">{lookupMatchHint}</p>
-    {scopeNotice && <p className="lookup-multi-notice" role="status">{scopeNotice}</p>}
-    <div className="lookup-time-section">
-      <div className="lookup-time-fields parking-lookup-period">
-        <ReportPeriodFields period={draft} max={cutoff} error={datesError} onChange={update}
-          label={isRevenueDate ? "Khoảng ngày doanh thu" : "Khoảng ngày tra cứu"}>
-          {!isRevenueDate && (
-            <div className="parking-lookup-hours">
-              <Field label="Từ giờ" hint={supportsHours && lookupMode !== "closing" ? "Ngày đầu · trống: 00:00" : "Bỏ đối chiếu để chọn giờ."}>
-                <Input type="time" aria-label="Từ giờ" lang="vi-VN" step={60}
-                  disabled={!supportsHours || lookupMode === "closing"}
-                  value={lookupDraft.get("hourStart") ?? ""}
-                  onChange={(event) => updateLookup({ hourStart: event.target.value || null })} />
-              </Field>
-              <span className="parking-hour-arrow" aria-hidden="true">→</span>
-              <Field label="Đến giờ" hint={supportsHours && lookupMode !== "opening" ? "Ngày cuối · trống: 24:00" : "Bỏ đối chiếu để chọn giờ."}>
-                <Input type="time" aria-label="Đến giờ" lang="vi-VN" step={60}
-                  disabled={!supportsHours || lookupMode === "opening"}
-                  value={lookupDraft.get("hourEnd") ?? ""}
-                  onChange={(event) => updateLookup({ hourEnd: event.target.value || null })} />
-              </Field>
-            </div>
-          )}
-        </ReportPeriodFields>
+    }
+
+    return (
+      <div className="parking-filter-bar" aria-label="Bộ lọc Tra cứu lượt xe">
+        <VPToolbar
+          left={
+            <>
+              <VPSearchInput
+                value={lookup.params.get("q") ?? ""}
+                ariaLabel="Tìm kiếm lượt xe"
+                placeholder="Biển số, mã thẻ, vé, mã KH, mã GD, voucher"
+                onSearch={(q) => applyLookupNow({ q: q || null })}
+              />
+              <span className="vp-period-text">
+                {appliedRevenueDate ? "Ngày doanh thu: " : ""}
+                {date(filters.start)} – {date(filters.end)}
+              </span>
+            </>
+          }
+          right={
+            <VPFilterSheet
+              open={filterOpen}
+              onOpenChange={(next) => {
+                if (next) {
+                  setDraft(filters)
+                  setLookupDraft(new URLSearchParams(query))
+                  setScopeNotice("")
+                }
+                setFilterOpen(next)
+              }}
+              activeCount={allLookupChips.length}
+              disabled={!!(datesError || lookupError)}
+              busy={loading}
+              onReset={() => {
+                setDraft({ ...defaultParkingFilters(cutoff), start: filters.start, end: filters.end })
+                const keptQ = lookup.params.get("q")
+                setLookupDraft(keptQ ? new URLSearchParams({ q: keptQ }) : new URLSearchParams())
+                setScopeNotice("")
+              }}
+              onApply={() => {
+                const keptQ = lookup.params.get("q")
+                const mergedLookup = new URLSearchParams(lookupDraft)
+                if (keptQ) mergedLookup.set("q", keptQ)
+                else mergedLookup.delete("q")
+                apply(draft, mergedLookup)
+              }}
+            >
+              <div>
+                <ReportPeriodFields
+                  period={draft}
+                  max={cutoff}
+                  error={datesError}
+                  onChange={update}
+                  label={isRevenueDate ? "Khoảng ngày doanh thu" : "Khoảng ngày tra cứu"}
+                >
+                  {!isRevenueDate ? (
+                    <div className="parking-lookup-hours">
+                      <Field
+                        label="Từ giờ"
+                        hint={supportsHours && lookupMode !== "closing" ? "Ngày đầu · trống: 00:00" : "Bỏ đối chiếu để chọn giờ."}
+                      >
+                        <Input
+                          type="time"
+                          aria-label="Từ giờ"
+                          lang="vi-VN"
+                          step={60}
+                          disabled={!supportsHours || lookupMode === "closing"}
+                          value={lookupDraft.get("hourStart") ?? ""}
+                          onChange={(event) => updateLookup({ hourStart: event.target.value || null })}
+                        />
+                      </Field>
+                      <span className="parking-hour-arrow" aria-hidden="true">→</span>
+                      <Field
+                        label="Đến giờ"
+                        hint={supportsHours && lookupMode !== "opening" ? "Ngày cuối · trống: 24:00" : "Bỏ đối chiếu để chọn giờ."}
+                      >
+                        <Input
+                          type="time"
+                          aria-label="Đến giờ"
+                          lang="vi-VN"
+                          step={60}
+                          disabled={!supportsHours || lookupMode === "opening"}
+                          value={lookupDraft.get("hourEnd") ?? ""}
+                          onChange={(event) => updateLookup({ hourEnd: event.target.value || null })}
+                        />
+                      </Field>
+                    </div>
+                  ) : null}
+                </ReportPeriodFields>
+                {isRevenueDate ? (
+                  <p className="lookup-time-hint">
+                    <Info size={13} />
+                    <span>Đang lọc theo Ngày doanh thu của từng công ty PnL (mặc định 07:00 – 07:00 hôm sau).</span>
+                  </p>
+                ) : null}
+                {lookupDraft.has("bContext") ? (
+                  <p className="lookup-time-hint">
+                    <Info size={13} />
+                    <span>Lọc theo giờ vào và nhóm dữ liệu của báo cáo Phân tích hành vi.</span>
+                  </p>
+                ) : null}
+              </div>
+              <CardLookupMultiFilter
+                label="Công ty PnL"
+                value={lookupScope.estates}
+                allLabel="Tất cả công ty PnL"
+                options={estateOptions.map(({ id, name }) => ({ value: id, label: name }))}
+                onChange={(estate) => {
+                  const keptSites = lookupScope.sites.filter((id) =>
+                    allowedSites(access).some((site) => site.id === id && (!estate.length || estate.includes(site.estate))),
+                  )
+                  const currentServices = tripLookupValues(lookupDraft, "service")
+                  const nextServices = lookup.services?.length
+                    ? currentServices.filter((id) => {
+                        const svc = lookup.services!.find((row) => row.id === id)
+                        return (
+                          !svc ||
+                          svc.parkIds.some((parkId) =>
+                            allowedSites(access).some(
+                              (site) =>
+                                site.id === parkId &&
+                                (!estate.length || estate.includes(site.estate)) &&
+                                (!keptSites.length || keptSites.includes(site.id)),
+                            ),
+                          )
+                        )
+                      })
+                    : currentServices
+                  const notices: string[] = []
+                  if (keptSites.length !== lookupScope.sites.length)
+                    notices.push("Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn.")
+                  if (nextServices.length !== currentServices.length)
+                    notices.push("Đã bỏ các gói dịch vụ không thuộc phạm vi vừa chọn.")
+                  setScopeNotice(notices.join(" "))
+                  updateLookup({
+                    estate: tripLookupValue(estate),
+                    site: tripLookupValue(keptSites),
+                    ...(nextServices.length !== currentServices.length ? { service: tripLookupValue(nextServices) } : {}),
+                  })
+                }}
+              />
+              <CardLookupMultiFilter
+                label="Bãi xe"
+                value={lookupScope.sites}
+                allLabel="Tất cả bãi xe"
+                options={lookupSites.map((site) => ({ value: site.id, label: site.label }))}
+                onChange={(values) => {
+                  const currentServices = tripLookupValues(lookupDraft, "service")
+                  const nextServices = lookup.services?.length
+                    ? currentServices.filter((id) => {
+                        const svc = lookup.services!.find((row) => row.id === id)
+                        return (
+                          !svc ||
+                          svc.parkIds.some((parkId) =>
+                            allowedSites(access).some(
+                              (site) =>
+                                site.id === parkId &&
+                                (!lookupScope.estates.length || lookupScope.estates.includes(site.estate)) &&
+                                (!values.length || values.includes(site.id)),
+                            ),
+                          )
+                        )
+                      })
+                    : currentServices
+                  setScopeNotice(
+                    nextServices.length !== currentServices.length
+                      ? "Đã bỏ các gói dịch vụ không thuộc bãi xe vừa chọn."
+                      : "",
+                  )
+                  updateLookup({
+                    site: tripLookupValue(values),
+                    ...(nextServices.length !== currentServices.length ? { service: tripLookupValue(nextServices) } : {}),
+                  })
+                }}
+              />
+              {scopeNotice ? <p className="lookup-multi-notice" role="status">{scopeNotice}</p> : null}
+              <CardLookupMultiFilter
+                label="Phương tiện"
+                value={expandTripVehicleSelection(lookupScope.vehicles)}
+                allLabel="Tất cả phương tiện"
+                options={tripVehicleTypeOptions}
+                onChange={(values) => updateLookup({ vehicle: tripLookupValue(values) })}
+              />
+              {lookup.sheetFields
+                ? lookup.sheetFields(lookupDraft, updateLookup)
+                : lookup.fields?.(lookupDraft, updateLookup, applyLookupNow)}
+              {lookupError ? <p className="lookup-filter-error" role="alert">{lookupError}</p> : null}
+            </VPFilterSheet>
+          }
+        />
+        <VPActiveFilters
+          keyword={lookup.params.get("q") ?? undefined}
+          chips={allLookupChips}
+          onEditFilters={() => {
+            setDraft(filters)
+            setLookupDraft(new URLSearchParams(query))
+            setScopeNotice("")
+            setFilterOpen(true)
+          }}
+          onRemove={(key) => {
+            if (key === "keyword") applyLookupNow({ q: null })
+            else if (key === "estate") applyLookupNow({ estate: null, site: null })
+            else if (key === "site") applyLookupNow({ site: null })
+            else if (key === "vehicle") applyLookupNow({ vehicle: null })
+            else if (lookup.onRemoveChip) lookup.onRemoveChip(key, applyLookupNow)
+            else applyLookupNow({ [key]: null })
+          }}
+          onClearAll={clearLookupAll}
+        />
+        {lookup.contextBanner?.(lookup.params, applyLookupNow)}
       </div>
-      {isRevenueDate && <p className="lookup-time-hint"><Info size={13} />
-        <span>Đang lọc theo Ngày doanh thu của từng công ty PnL (mặc định 07:00 – 07:00 hôm sau).</span>
-      </p>}
-      {lookupDraft.has("bContext") && <p className="lookup-time-hint"><Info size={13} />
-        <span>Lọc theo giờ vào và nhóm dữ liệu của báo cáo Phân tích hành vi.</span>
-      </p>}
-    </div>
-    {lookupError && <p className="lookup-filter-error" role="alert">{lookupError}</p>}
-  </LookupFilterPanel>
+    )
+  }
+
+  const reportChips: VPActiveFilterChip[] = report
+    ? [
+        ...(reportScopeInit.estates.length
+          ? [{ key: "estate", label: "Công ty PnL", values: reportScopeInit.estates.map(estateNameOf) }]
+          : []),
+        ...(reportScopeInit.sites.length
+          ? [{ key: "site", label: "Bãi xe", values: reportScopeInit.sites.map(siteNameOf) }]
+          : []),
+        ...(filters.vehicle
+          ? [{ key: "vehicle", label: `Phương tiện: ${filters.vehicle}`, editable: true }]
+          : []),
+      ]
+    : [
+        ...(filters.estate ? [{ key: "estate", label: `Công ty PnL: ${estateNameOf(filters.estate)}` }] : []),
+        ...(filters.site ? [{ key: "site", label: `Bãi xe: ${siteNameOf(filters.site)}` }] : []),
+        ...(filters.vehicle ? [{ key: "vehicle", label: `Phương tiện: ${filters.vehicle}` }] : []),
+      ]
+
+  const activeBadgeCount = report
+    ? reportScopeInit.estates.length + reportScopeInit.sites.length + (filters.vehicle !== parkingVehicles[0] ? 1 : 0)
+    : (filters.estate ? 1 : 0) + (filters.site ? 1 : 0) + (filters.vehicle !== parkingVehicles[0] ? 1 : 0)
+
   return (
-    <Form className={`panel filter-panel parking-filter-panel${report ? " lookup-filter-panel" : ""}`} onSubmit={(event) => {
-      event.preventDefault()
-      if (manual && !datesError && !loading) apply()
-    }}>
-      <div className="filter-heading">
-        <span>
-          <ListFilter size={16} /><strong>{report ? "Điều kiện báo cáo" : "Bộ lọc"}</strong>
-          {pending && <span className="filter-pending">Chưa áp dụng</span>}
-        </span>
-        {report && <Button variant="ghost" onClick={() => {
-          setDraft(defaultParkingFilters(cutoff))
-          setReportScopeDraft({ estates: [], sites: [] })
+    <div className="parking-filter-bar" aria-label={report ? "Điều kiện báo cáo" : "Bộ lọc"}>
+      <VPToolbar
+        left={
+          <>
+            <VPQuickRangeTabs
+              options={presets}
+              value={matchStandardPreset(filters, cutoff)}
+              onChange={(key) => {
+                const found = presets.find((p) => p.key === key)
+                if (!found) return
+                const next = { ...filters, start: found.start, end: found.end }
+                setDraft(next)
+                if (report) {
+                  apply(next, lookupDraft, {
+                    estates: [...reportScopeInit.estates],
+                    sites: [...reportScopeInit.sites],
+                  })
+                } else {
+                  change({ start: found.start, end: found.end })
+                }
+              }}
+            />
+            <span className="vp-period-text">
+              {date(filters.start)} – {date(filters.end)}
+            </span>
+          </>
+        }
+        right={
+          <VPFilterSheet
+            open={filterOpen}
+            onOpenChange={(next) => {
+              if (next) {
+                setDraft(filters)
+                setReportScopeDraft(JSON.parse(reportScopeSig))
+                setScopeNotice("")
+              }
+              setFilterOpen(next)
+            }}
+            activeCount={activeBadgeCount}
+            disabled={!!datesError}
+            busy={loading}
+            onReset={() => {
+              setDraft(defaultParkingFilters(cutoff))
+              setReportScopeDraft({ estates: [], sites: [] })
+              setScopeNotice("")
+            }}
+            onApply={() => {
+              if (report) apply(draft, lookupDraft, reportScopeDraft)
+              else change({ ...draft })
+            }}
+          >
+            <ReportPeriodFields
+              period={draft}
+              max={cutoff}
+              error={datesError}
+              label={report ? "Kỳ báo cáo" : "Khoảng ngày tra cứu"}
+              onChange={update}
+            />
+            {report ? (
+              <>
+                <CardLookupMultiFilter
+                  label="Công ty PnL"
+                  value={reportScopeDraft.estates}
+                  allLabel="Tất cả công ty PnL"
+                  options={estateOptions.map(({ id, name }) => ({ value: id, label: name }))}
+                  onChange={(nextEstates) => {
+                    const keptSites = reportScopeDraft.sites.filter((id) =>
+                      allowedSites(access).some((site) => site.id === id && (!nextEstates.length || nextEstates.includes(site.estate))),
+                    )
+                    setScopeNotice(
+                      keptSites.length !== reportScopeDraft.sites.length
+                        ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn."
+                        : "",
+                    )
+                    setReportScopeDraft({ estates: nextEstates, sites: keptSites })
+                  }}
+                />
+                <CardLookupMultiFilter
+                  label="Bãi xe"
+                  value={reportScopeDraft.sites}
+                  allLabel="Tất cả bãi xe"
+                  options={reportSites.map((site) => ({ value: site.id, label: site.label }))}
+                  onChange={(nextSites) => setReportScopeDraft((current) => ({ ...current, sites: nextSites }))}
+                />
+                {scopeNotice ? <p className="lookup-multi-notice" role="status">{scopeNotice}</p> : null}
+                <VPChipSingleSelect
+                  label="Phương tiện"
+                  allowClear={false}
+                  value={draft.vehicle}
+                  options={parkingVehicles}
+                  note="Chọn riêng từng loại xe để tính đúng sức chứa và tỷ lệ lấp đầy."
+                  onChange={(vehicle) => update({ vehicle: vehicle as ParkingFilters["vehicle"] })}
+                />
+              </>
+            ) : (
+              <>
+                <Field label="Công ty PnL">
+                  <Select
+                    aria-label="Công ty PnL"
+                    value={draft.estate}
+                    onChange={(e) => update({ estate: e.target.value, site: "" })}
+                    options={[
+                      allOption("Tất cả công ty PnL"),
+                      ...estateOptions.map((estate) => ({ value: estate.id, label: estate.name })),
+                    ]}
+                  />
+                </Field>
+                <Field label="Bãi xe">
+                  <Select
+                    aria-label="Bãi xe"
+                    value={draft.site}
+                    onChange={(e) => update({ site: e.target.value })}
+                    options={[
+                      allOption("Tất cả bãi xe"),
+                      ...sites.map((site) => ({ value: site.id, label: site.label })),
+                    ]}
+                  />
+                </Field>
+                <VPChipSingleSelect
+                  label="Phương tiện"
+                  allowClear={false}
+                  value={draft.vehicle}
+                  options={parkingVehicles}
+                  onChange={(vehicle) => update({ vehicle: vehicle as ParkingFilters["vehicle"] })}
+                />
+              </>
+            )}
+          </VPFilterSheet>
+        }
+      />
+      <VPActiveFilters
+        chips={reportChips}
+        onEditFilters={() => {
+          setDraft(filters)
+          setReportScopeDraft(JSON.parse(reportScopeSig))
           setScopeNotice("")
-        }}>Đặt lại</Button>}
-      </div>
-      {fields}
-      {report && <p className="lookup-multi-hint">{lookupMatchHint}</p>}
-      {report && scopeNotice && <p className="lookup-multi-notice" role="status">{scopeNotice}</p>}
-      {manual ? (
-        <div className="filter-second-row">
-          <ReportPeriodFields period={draft} max={cutoff} error={datesError} onChange={update} />
-          <div className="run-report">
-            <Button type="submit" variant="primary" disabled={!!(datesError || lookupError) || loading}>
-              {loading ? <LoaderCircle size={16} className="spin" /> : report ? <ChartNoAxesCombined size={16} /> : <Search size={16} />}
-              {report ? "Xem báo cáo" : "Áp dụng"}
-            </Button>
-          </div>
-        </div>
-      ) : <div className="filter-second-row">
-        <ReportPeriodFields period={filters} max={cutoff} error={datesError} label="Khoảng ngày tra cứu"
-          onChange={(period) => change(period)} />
-      </div>}
-    </Form>
+          setFilterOpen(true)
+        }}
+        onRemove={(key) => {
+          if (key === "estate") change({ estate: null, site: null })
+          else if (key === "site") change({ site: null })
+          else if (key === "vehicle") change({ vehicle: parkingVehicles[0] })
+        }}
+        onClearAll={() => {
+          const resetFilters = defaultParkingFilters(cutoff)
+          setDraft(resetFilters)
+          setReportScopeDraft({ estates: [], sites: [] })
+          change({ ...resetFilters, estate: null, site: null })
+        }}
+      />
+    </div>
   )
 }
 export function Segments({

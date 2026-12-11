@@ -315,12 +315,12 @@ test("changing the voucher estate clears dependent unit, source and detail filte
   multi.default = (props) => { fields.push(props); return React.createElement(original, props) }
   filterSession = {}
   const render = () => { controls = []; return renderToStaticMarkup(React.createElement(load("RevenueFilters").default, { screen: "revenue-voucher", filter, cutoff: "2026-11-19", access,
-    params: new URLSearchParams({ voucherTab: "history", voucherUnit: "A-DV1", voucherSource: "SOURCE-A" }), state: revenue.initialRevenueState(), ledger: [], update(patch) { calls.push(patch) } })) }
+    params: new URLSearchParams({ voucherTab: "history", voucherUnit: "A-DV1", voucherSource: "SOURCE-A" }), state: revenue.initialRevenueState(), ledger: [], update(patch) { calls.push(patch) }, defaultOpen: true })) }
   try {
   render()
   fields.find((field) => field.label === "Công ty PnL").change("B")
   assert.equal(calls.length, 0)
-  assert.ok(render().includes("Chưa áp dụng"))
+  render()
   controls.find((control) => control.tag === "form").onSubmit({ preventDefault() {} })
   assert.equal(calls[0].estate, "B")
   for (const key of ["site", "unit", "voucherUnit", "voucherSource", "voucherDetail"]) assert.equal(calls[0][key], null)

@@ -25,7 +25,13 @@ import {
   Select,
   Textarea,
 } from "./ui"
-import LookupFilterPanel from "./LookupFilterPanel"
+import {
+  VPActiveFilters,
+  VPChipSingleSelect,
+  VPFilterSheet,
+  VPSearchInput,
+  VPToolbar,
+} from "./FilterUI"
 import ColumnSettingsDrawer, { readColumnSelection } from "./ColumnSettingsDrawer"
 import { fmt } from "./data"
 import type { ParkingAccess } from "./parking-model"
@@ -145,6 +151,7 @@ export default function InfraLocations({
 
   const [filters, setFilters] = useState<UnitFilters>(emptyUnitFilters)
   const [draftFilters, setDraftFilters] = useState<UnitFilters>(emptyUnitFilters)
+  const [filterOpen, setFilterOpen] = useState(false)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [exporting, setExporting] = useState(false)
@@ -1035,109 +1042,87 @@ export default function InfraLocations({
 
         {/* Right Units Workspace */}
         <div className="infra-location-right">
-          <LookupFilterPanel
-            label="Bộ lọc căn hộ"
-            pending={JSON.stringify(draftFilters) !== JSON.stringify(filters)}
-            onApply={() => {
-              setFilters(draftFilters)
-              setPage(1)
-            }}
-            onClear={() => {
-              setDraftFilters(emptyUnitFilters)
-              setFilters(emptyUnitFilters)
-              setPage(1)
-            }}
-          >
-            <div className="filter-grid infra-filter-grid-3">
-              <Field label="Tìm kiếm">
-                <Input
-                  type="search"
-                  placeholder="Tìm theo tên căn hộ, tầng, tòa"
-                  maxLength={INFRA_FIELD_LIMITS.locationKeyword}
-                  value={draftFilters.keyword}
-                  onChange={(e) =>
-                    setDraftFilters({
-                      ...draftFilters,
-                      keyword: e.target.value,
-                    })
-                  }
-                />
-              </Field>
-              <Field label="Hạ tầng">
-                <Select
-                  value={draftFilters.blockType}
-                  options={[
-                    { value: "", label: "Tất cả" },
-                    ...LOCATION_BLOCK_TYPES.map((bt) => ({
-                      value: bt,
-                      label: locationBlockTypeLabels[bt],
-                    })),
-                  ]}
-                  onChange={(e) =>
-                    setDraftFilters({
-                      ...draftFilters,
-                      blockType: e.target.value,
-                    })
-                  }
-                />
-              </Field>
-              <Field label="Nguồn">
-                <Select
-                  value={draftFilters.dataSource}
-                  options={[
-                    { value: "", label: "Tất cả" },
-                    ...LOCATION_DATA_SOURCES.map((ds) => ({
-                      value: ds,
-                      label: locationDataSourceLabels[ds],
-                    })),
-                  ]}
-                  onChange={(e) =>
-                    setDraftFilters({
-                      ...draftFilters,
-                      dataSource: e.target.value,
-                    })
-                  }
-                />
-              </Field>
-            </div>
-          </LookupFilterPanel>
-
-          {activeChips.length > 0 && (
-            <div className="applied-filters">
-              <span>Đang lọc:</span>
-              {activeChips.map((chip) => (
-                <span className="filter-chip" key={chip.key}>
-                  {chip.label}
-                  <Button
-                    variant="ghost"
-                    aria-label={`Bỏ lọc ${chip.label}`}
-                    onClick={() => removeChip(chip.key)}
-                  >
-                    <X size={12} />
-                  </Button>
-                </span>
-              ))}
-              <Button variant="link" onClick={clearAllFilters}>
-                Xóa tất cả
-              </Button>
-            </div>
-          )}
-
           <section className="panel">
-            <div className="op-table-toolbar">
-              <div className="lookup-result-summary">
-                <strong>{fmt(filteredUnits.length)}</strong>
-                <span className="muted">
-                  căn hộ{" "}
-                  {activeChips.length > 0
-                    ? "phù hợp bộ lọc"
-                    : "trong danh mục khu vực"}
-                </span>
-              </div>
-              <Button onClick={() => setShowColumns(true)}>
-                <SlidersHorizontal size={14} /> Tùy chỉnh cột
-              </Button>
-            </div>
+            <VPToolbar
+              left={
+                <VPSearchInput
+                  value={filters.keyword}
+                  placeholder="Tìm theo tên căn hộ, tầng, tòa"
+                  ariaLabel="Tìm kiếm căn hộ"
+                  maxLength={INFRA_FIELD_LIMITS.locationKeyword}
+                  onSearch={(keyword) => {
+                    setFilters((prev) => ({ ...prev, keyword }))
+                    setDraftFilters((prev) => ({ ...prev, keyword }))
+                    setPage(1)
+                  }}
+                />
+              }
+              right={
+                <>
+                  <Button onClick={() => setShowColumns(true)}>
+                    <SlidersHorizontal size={14} /> Tùy chỉnh cột
+                  </Button>
+                  <VPFilterSheet
+                    open={filterOpen}
+                    onOpenChange={(next) => {
+                      if (next) setDraftFilters(filters)
+                      setFilterOpen(next)
+                    }}
+                    activeCount={
+                      (filters.blockType ? 1 : 0) + (filters.dataSource ? 1 : 0)
+                    }
+                    onReset={() =>
+                      setDraftFilters({
+                        ...emptyUnitFilters,
+                        keyword: filters.keyword,
+                      })
+                    }
+                    onApply={() => {
+                      setFilters({ ...draftFilters, keyword: filters.keyword })
+                      setPage(1)
+                    }}
+                  >
+                    <VPChipSingleSelect
+                      label="Hạ tầng"
+                      value={draftFilters.blockType}
+                      options={LOCATION_BLOCK_TYPES.map((bt) => ({
+                        value: bt,
+                        label: locationBlockTypeLabels[bt],
+                      }))}
+                      onChange={(blockType) =>
+                        setDraftFilters({ ...draftFilters, blockType })
+                      }
+                    />
+                    <VPChipSingleSelect
+                      label="Nguồn"
+                      value={draftFilters.dataSource}
+                      options={LOCATION_DATA_SOURCES.map((ds) => ({
+                        value: ds,
+                        label: locationDataSourceLabels[ds],
+                      }))}
+                      onChange={(dataSource) =>
+                        setDraftFilters({ ...draftFilters, dataSource })
+                      }
+                    />
+                  </VPFilterSheet>
+                </>
+              }
+            />
+            <VPActiveFilters
+              keyword={filters.keyword}
+              chips={activeChips
+                .filter((c) => c.key !== "keyword")
+                .map((c) => ({
+                  ...c,
+                  editable: c.key === "blockType" || c.key === "dataSource",
+                }))}
+              onEditFilters={() => {
+                setDraftFilters(filters)
+                setFilterOpen(true)
+              }}
+              onRemove={removeChip}
+              onClearAll={clearAllFilters}
+            />
 
             <div className="table-scroll">
               <table className="data-table op-table parking-table">

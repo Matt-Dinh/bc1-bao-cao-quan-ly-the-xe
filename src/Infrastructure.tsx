@@ -5,6 +5,8 @@ import InfraParkingLots from "./InfraParkingLots"
 import type { InfraScreen, InfraState } from "./infra-model"
 import type { OperationState } from "./operations-model"
 import type { ParkingAccess } from "./parking-model"
+import type { UpdateParams } from "./parking-ui"
+import type useParking from "./useParking"
 
 export default function Infrastructure({
   screen,
@@ -12,6 +14,9 @@ export default function Infrastructure({
   onChange,
   access,
   operations,
+  parkingModel,
+  params,
+  update,
   onNavigateServices,
   notify,
   onDirty,
@@ -21,6 +26,9 @@ export default function Infrastructure({
   onChange: (next: InfraState) => void
   access: ParkingAccess
   operations: OperationState
+  parkingModel?: ReturnType<typeof useParking>
+  params?: URLSearchParams
+  update?: UpdateParams
   onNavigateServices: (serviceId?: string) => void
   notify: (message: string) => void
   onDirty: (dirty: boolean) => void
@@ -32,6 +40,9 @@ export default function Infrastructure({
         onChange={onChange}
         access={access}
         operations={operations}
+        parkingModel={parkingModel}
+        params={params}
+        update={update}
         onNavigateServices={onNavigateServices}
         notify={notify}
         onDirty={onDirty}

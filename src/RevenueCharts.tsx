@@ -96,7 +96,7 @@ export function RevenueDailyTrend({
   if (!days.length) return <div className="parking-empty">Chưa có dữ liệu</div>
 
   const activeMethod = focus ? methods.find((item) => item.key === focus) ?? null : null
-  const seriesColor = activeMethod ? activeMethod.color : "#2d6bc4"
+  const seriesColor = activeMethod ? activeMethod.color : "var(--chart-1)"
   const values = days.map((item) => (activeMethod ? item.values[activeMethod.key] ?? 0 : item.total))
   const seriesSum = values.reduce((n, v) => n + v, 0)
   const activeAverage = days.length > 1 ? Math.round(seriesSum / days.length) : 0
@@ -154,22 +154,22 @@ export function RevenueDailyTrend({
           aria-label={`${activeMethod ? activeMethod.label : "Tổng tiền thu và voucher"} theo ngày · Tổng ${money(seriesSum)}`}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={seriesColor} stopOpacity="0.22" />
-              <stop offset="100%" stopColor={seriesColor} stopOpacity="0.01" />
+              <stop offset="0%" style={{ stopColor: seriesColor }} stopOpacity="0.22" />
+              <stop offset="100%" style={{ stopColor: seriesColor }} stopOpacity="0.01" />
             </linearGradient>
           </defs>
 
           {points.map((pt) => pt.item.weekend && <rect key={`wk-${pt.item.day}`}
             x={Math.max(padL, pt.x - bandW / 2)} y={padT}
             width={Math.min(bandW, padL + plotW - Math.max(padL, pt.x - bandW / 2))} height={plotH}
-            rx="3" fill="#fdf2f5" />)}
+            rx="3" fill="var(--brand-muted)" />)}
 
           {ticks.map((tick) => {
             const y = yFor(tick)
             const isZero = tick === 0
             return <g key={tick}>
               <line x1={padL} x2={padL + plotW} y1={y} y2={y}
-                stroke={isZero ? "#d4deec" : "#edf1f6"} strokeWidth="1" strokeDasharray={isZero ? undefined : "3 3"} />
+                stroke={isZero ? "var(--input)" : "var(--border)"} strokeWidth="1" strokeDasharray={isZero ? undefined : "3 3"} />
               <text x={padL - 10} y={y + 3.5} textAnchor="end" className="revenue-axis-label">{axisTick(tick)}</text>
             </g>
           })}
@@ -178,7 +178,7 @@ export function RevenueDailyTrend({
           {points.length > 1 && <path d={linePath} fill="none" stroke={seriesColor} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />}
 
           {avgY !== null && <g className="revenue-avg-line">
-            <line x1={padL} x2={padL + plotW} y1={avgY} y2={avgY} stroke="#475569" strokeWidth="1.25" strokeDasharray="5 4" />
+            <line x1={padL} x2={padL + plotW} y1={avgY} y2={avgY} stroke="var(--muted-foreground)" strokeWidth="1.25" strokeDasharray="5 4" />
             <text x={padL + plotW + 5} y={avgY + 3.5} className="revenue-avg-tag">TB</text>
           </g>}
 
@@ -196,7 +196,7 @@ export function RevenueDailyTrend({
                 {compact(pt.value)}
               </text>}
               <circle cx={pt.x} cy={pt.y} r={isHovered ? 6 : dense ? 3.2 : 4.6}
-                fill="#ffffff" stroke={seriesColor} strokeWidth={isHovered ? 2.8 : 2.2} />
+                fill="var(--background)" stroke={seriesColor} strokeWidth={isHovered ? 2.8 : 2.2} />
               <rect x={hitX} y={padT - 6} width={Math.max(8, hitRight - hitX)} height={plotH + 10}
                 fill="transparent" style={{ cursor: pt.value > 0 ? "pointer" : "default" }}
                 onMouseEnter={() => setHovered(index)}
@@ -291,7 +291,7 @@ export function RevenueDonut({ items, label, action }: { items: Item[]; label: s
   return <div className="revenue-donut-layout">
     <div className="revenue-donut-wrap">
       <svg viewBox="0 0 144 144" className="revenue-donut" role="group" aria-label={`${label}: ${money(total)}`}>
-        <circle cx="72" cy="72" r="58" fill="none" stroke="#edf1f6" strokeWidth="17" />
+        <circle cx="72" cy="72" r="58" fill="none" stroke="var(--muted)" strokeWidth="17" />
         {items.map((item) => {
           const length = total ? item.value / total * circumference : 0
           const start = offset
@@ -349,9 +349,9 @@ export function RevenueUnitRanking({
   const max = Math.max(1, ...items.map((item) => item.revenue))
   return <div className="revenue-unit-panel">
     <div className="revenue-unit-legend">
-      <span><i style={{ backgroundColor: "#397ac5" }} />Đã thu</span>
-      <span><i style={{ backgroundColor: "#e68446" }} />Công nợ</span>
-      <span><i style={{ backgroundColor: "#d94753" }} />Thất thu</span>
+      <span><i style={{ backgroundColor: "var(--chart-1)" }} />Đã thu</span>
+      <span><i style={{ backgroundColor: "var(--attention)" }} />Công nợ</span>
+      <span><i style={{ backgroundColor: "var(--destructive)" }} />Thất thu</span>
     </div>
     <div className="revenue-unit-list">
       {items.map((item) => {
@@ -359,9 +359,9 @@ export function RevenueUnitRanking({
         const rowWidth = item.revenue > 0 ? Math.max(3, (item.revenue / max) * 100) : 0
         const denom = Math.max(1, item.paid + item.debt + item.lost)
         const segs = [
-          { key: "paid" as const, label: "Đã thu", value: item.paid, color: "#397ac5" },
-          { key: "debt" as const, label: "Công nợ", value: item.debt, color: "#e68446" },
-          { key: "lost" as const, label: "Thất thu", value: item.lost, color: "#d94753" },
+          { key: "paid" as const, label: "Đã thu", value: item.paid, color: "var(--chart-1)" },
+          { key: "debt" as const, label: "Công nợ", value: item.debt, color: "var(--attention)" },
+          { key: "lost" as const, label: "Thất thu", value: item.lost, color: "var(--destructive)" },
         ]
         const tooltip = `${item.label} · Doanh thu ${money(item.revenue)} (${share}) · Đã thu ${money(item.paid)} · Công nợ ${money(item.debt)} · Thất thu ${money(item.lost)}`
         return <div className="revenue-unit-row" key={item.id} title={tooltip}>
@@ -474,7 +474,7 @@ export function RevenueDebtDonut({
     <div className="revenue-donut-layout revenue-debt-donut-layout">
       <div className="revenue-donut-wrap">
         <svg viewBox="0 0 144 144" className="revenue-donut" role="group" aria-label={`Công nợ phát sinh: ${money(total)}`}>
-          <circle cx="72" cy="72" r="58" fill="none" stroke="#edf1f6" strokeWidth="17" />
+          <circle cx="72" cy="72" r="58" fill="none" stroke="var(--muted)" strokeWidth="17" />
           {items.map((item) => {
             const length = total ? (item.incurred / total) * circumference : 0
             const start = offset
@@ -514,15 +514,15 @@ export function RevenueDebtDonut({
     <div className="revenue-debt-status-line">
       <button type="button" className="revenue-bridge-chip" disabled={!totalPaid} onClick={() => onSelectTotal("debtPaid")}
         aria-label={`Đã trả · ${money(totalPaid)}`}>
-        <i style={{ backgroundColor: "#397ac5" }} /><span>Đã trả</span><strong>{compact(totalPaid)}</strong>
+        <i style={{ backgroundColor: "var(--chart-1)" }} /><span>Đã trả</span><strong>{compact(totalPaid)}</strong>
       </button>
       <button type="button" className="revenue-bridge-chip" disabled={!totalInTerm} onClick={() => onSelectTotal("inTerm")}
         aria-label={`Trong hạn · ${money(totalInTerm)}`}>
-        <i style={{ backgroundColor: "#e68446" }} /><span>Trong hạn</span><strong>{compact(totalInTerm)}</strong>
+        <i style={{ backgroundColor: "var(--attention)" }} /><span>Trong hạn</span><strong>{compact(totalInTerm)}</strong>
       </button>
       <button type="button" className={`revenue-bridge-chip${totalOverdue > 0 ? " is-danger" : ""}`} disabled={!totalOverdue}
         onClick={() => onSelectTotal("overdue")} aria-label={`Quá hạn · ${money(totalOverdue)}`}>
-        <i style={{ backgroundColor: "#d94753" }} /><span>Quá hạn</span><strong>{compact(totalOverdue)}</strong>
+        <i style={{ backgroundColor: "var(--destructive)" }} /><span>Quá hạn</span><strong>{compact(totalOverdue)}</strong>
       </button>
     </div>
   </div>
@@ -658,9 +658,9 @@ export function RevenueSubDumbbell({ items }: { items: SubDumbbellItem[] }) {
           <strong>{fmt(activeItem.count)} HĐ</strong>
         </div>
         <div className="revenue-tooltip-rows">
-          <div><span><i style={{ backgroundColor: "#586a82" }} />Doanh thu</span><strong>{money(activeItem.gross)}</strong></div>
-          <div><span><i style={{ backgroundColor: activeItem.unpaid === 0 ? "#2ea17d" : "#397ac5" }} />Đã thu ({percentage(activeItem.paid, activeItem.gross)})</span><strong>{money(activeItem.paid)}</strong></div>
-          <div><span><i style={{ backgroundColor: "#e68446" }} />Chưa thu ({percentage(activeItem.unpaid, activeItem.gross)})</span><strong>{money(activeItem.unpaid)}</strong></div>
+          <div><span><i style={{ backgroundColor: "var(--muted-foreground)" }} />Doanh thu</span><strong>{money(activeItem.gross)}</strong></div>
+          <div><span><i style={{ backgroundColor: activeItem.unpaid === 0 ? "var(--positive)" : "var(--chart-1)" }} />Đã thu ({percentage(activeItem.paid, activeItem.gross)})</span><strong>{money(activeItem.paid)}</strong></div>
+          <div><span><i style={{ backgroundColor: "var(--attention)" }} />Chưa thu ({percentage(activeItem.unpaid, activeItem.gross)})</span><strong>{money(activeItem.unpaid)}</strong></div>
         </div>
       </div>}
     </div>

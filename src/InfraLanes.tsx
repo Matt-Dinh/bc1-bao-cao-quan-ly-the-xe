@@ -29,7 +29,13 @@ import {
   Select,
   Textarea,
 } from "./ui"
-import LookupFilterPanel from "./LookupFilterPanel"
+import {
+  VPActiveFilters,
+  VPChipSingleSelect,
+  VPFilterSheet,
+  VPSearchInput,
+  VPToolbar,
+} from "./FilterUI"
 import ColumnSettingsDrawer, { readColumnSelection } from "./ColumnSettingsDrawer"
 import { estates, fmt } from "./data"
 import type { ParkingAccess } from "./parking-model"
@@ -173,6 +179,7 @@ export default function InfraLanes({
   const [view, setView] = useState<ViewMode>({ kind: "list" })
   const [filters, setFilters] = useState<LaneFilters>(emptyFilters)
   const [draftFilters, setDraftFilters] = useState<LaneFilters>(emptyFilters)
+  const [filterOpen, setFilterOpen] = useState(false)
   const [sort, setSort] = useState<{ field: SortField; dir: "asc" | "desc" }>({
     field: "updatedAt",
     dir: "desc",
@@ -917,165 +924,136 @@ export default function InfraLanes({
         )}
       </div>
 
-      <LookupFilterPanel
-        label="Bộ lọc làn xe"
-        pending={JSON.stringify(draftFilters) !== JSON.stringify(filters)}
-        onApply={() => applyFilters()}
-        onClear={clearFilters}
-      >
-        <div className="filter-grid infra-filter-grid-3">
-          <Field label="Tìm kiếm">
-            <Input
-              type="search"
-              placeholder="Tìm kiếm mã, tên làn xe"
-              value={draftFilters.keyword}
-              maxLength={100}
-              onChange={(e) =>
-                setDraftFilters({ ...draftFilters, keyword: e.target.value })
-              }
-            />
-          </Field>
-          <Field label="Công ty PnL">
-            <Select
-              value={draftFilters.estateId}
-              options={[
-                { value: "", label: "Tất cả" },
-                ...permittedEstates.map((e) => ({
-                  value: e.id,
-                  label: e.name,
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({
-                  ...draftFilters,
-                  estateId: e.target.value,
-                  parkingLotId: "",
-                })
-              }
-            />
-          </Field>
-          <Field label="Bãi xe">
-            <Select
-              value={draftFilters.parkingLotId}
-              options={[
-                { value: "", label: "Tất cả" },
-                ...draftFilterLots.map((lot) => ({
-                  value: lot.id,
-                  label: parkingLotLabel(lot),
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({
-                  ...draftFilters,
-                  parkingLotId: e.target.value,
-                })
-              }
-            />
-          </Field>
-        </div>
-        <div className="filter-grid infra-filter-grid-4 lookup-filter-row">
-          <Field label="Chiều kiểm soát">
-            <Select
-              value={draftFilters.direction}
-              options={[
-                { value: "", label: "Tất cả" },
-                ...LANE_DIRECTIONS.map((d) => ({
-                  value: d,
-                  label: laneDirectionLabels[d],
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({ ...draftFilters, direction: e.target.value })
-              }
-            />
-          </Field>
-          <Field label="Loại xe">
-            <Select
-              value={draftFilters.vehicleType}
-              options={[
-                { value: "", label: "Tất cả" },
-                ...LANE_VEHICLE_TYPES.map((vt) => ({
-                  value: vt,
-                  label: laneVehicleTypeLabels[vt],
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({
-                  ...draftFilters,
-                  vehicleType: e.target.value,
-                })
-              }
-            />
-          </Field>
-          <Field label="Chế độ mở">
-            <Select
-              value={draftFilters.openMode}
-              options={[
-                { value: "", label: "Tất cả" },
-                ...LANE_OPEN_MODES.map((m) => ({
-                  value: m,
-                  label: laneOpenModeLabels[m],
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({ ...draftFilters, openMode: e.target.value })
-              }
-            />
-          </Field>
-          <Field label="Trạng thái">
-            <Select
-              value={draftFilters.status}
-              options={[
-                { value: "", label: "Tất cả" },
-                ...LANE_STATUSES.map((s) => ({
-                  value: s,
-                  label: laneStatusLabels[s],
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({ ...draftFilters, status: e.target.value })
-              }
-            />
-          </Field>
-        </div>
-      </LookupFilterPanel>
-
-      {activeFilterChips.length > 0 && (
-        <div className="applied-filters">
-          <span>Đang lọc:</span>
-          {activeFilterChips.map((chip) => (
-            <span className="filter-chip" key={chip.key}>
-              {chip.label}
-              <Button
-                variant="ghost"
-                aria-label={`Bỏ lọc ${chip.label}`}
-                onClick={() => removeFilterChip(chip.key)}
-              >
-                <X size={12} />
-              </Button>
-            </span>
-          ))}
-          <Button variant="link" onClick={clearFilters}>
-            Xóa tất cả
-          </Button>
-        </div>
-      )}
-
       <section className="panel">
-        <div className="op-table-toolbar">
-          <div className="lookup-result-summary">
-            <strong>{fmt(filteredLanes.length)}</strong>
-            <span className="muted">
-              làn xe{" "}
-              {activeFilterChips.length > 0
-                ? "phù hợp bộ lọc"
-                : "trong phạm vi quyền"}
-            </span>
-          </div>
-          <Button onClick={() => setShowColumns(true)}>
-            <SlidersHorizontal size={14} /> Tùy chỉnh cột
-          </Button>
-        </div>
+        <VPToolbar
+          left={
+            <VPSearchInput
+              value={filters.keyword}
+              placeholder="Tìm kiếm mã, tên làn xe"
+              ariaLabel="Tìm kiếm làn xe"
+              onSearch={(keyword) => {
+                setFilters((prev) => ({ ...prev, keyword }))
+                setDraftFilters((prev) => ({ ...prev, keyword }))
+                setPage(1)
+              }}
+            />
+          }
+          right={
+            <>
+              <Button onClick={() => setShowColumns(true)}>
+                <SlidersHorizontal size={14} /> Tùy chỉnh cột
+              </Button>
+              <VPFilterSheet
+                open={filterOpen}
+                onOpenChange={(next) => {
+                  if (next) setDraftFilters(filters)
+                  setFilterOpen(next)
+                }}
+                activeCount={
+                  activeFilterChips.filter((c) => c.key !== "keyword").length
+                }
+                onReset={() =>
+                  setDraftFilters({ ...emptyFilters, keyword: filters.keyword })
+                }
+                onApply={() =>
+                  applyFilters({ ...draftFilters, keyword: filters.keyword })
+                }
+              >
+                <Field label="Công ty PnL">
+                  <Select
+                    value={draftFilters.estateId}
+                    options={[
+                      { value: "", label: "Tất cả" },
+                      ...permittedEstates.map((e) => ({
+                        value: e.id,
+                        label: e.name,
+                      })),
+                    ]}
+                    onChange={(e) =>
+                      setDraftFilters({
+                        ...draftFilters,
+                        estateId: e.target.value,
+                        parkingLotId: "",
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Bãi xe">
+                  <Select
+                    value={draftFilters.parkingLotId}
+                    options={[
+                      { value: "", label: "Tất cả" },
+                      ...draftFilterLots.map((lot) => ({
+                        value: lot.id,
+                        label: parkingLotLabel(lot),
+                      })),
+                    ]}
+                    onChange={(e) =>
+                      setDraftFilters({
+                        ...draftFilters,
+                        parkingLotId: e.target.value,
+                      })
+                    }
+                  />
+                </Field>
+                <VPChipSingleSelect
+                  label="Chiều kiểm soát"
+                  value={draftFilters.direction}
+                  options={LANE_DIRECTIONS.map((d) => ({
+                    value: d,
+                    label: laneDirectionLabels[d],
+                  }))}
+                  onChange={(direction) =>
+                    setDraftFilters({ ...draftFilters, direction })
+                  }
+                />
+                <VPChipSingleSelect
+                  label="Loại xe"
+                  value={draftFilters.vehicleType}
+                  options={LANE_VEHICLE_TYPES.map((vt) => ({
+                    value: vt,
+                    label: laneVehicleTypeLabels[vt],
+                  }))}
+                  onChange={(vehicleType) =>
+                    setDraftFilters({ ...draftFilters, vehicleType })
+                  }
+                />
+                <VPChipSingleSelect
+                  label="Chế độ mở"
+                  value={draftFilters.openMode}
+                  options={LANE_OPEN_MODES.map((m) => ({
+                    value: m,
+                    label: laneOpenModeLabels[m],
+                  }))}
+                  onChange={(openMode) =>
+                    setDraftFilters({ ...draftFilters, openMode })
+                  }
+                />
+                <VPChipSingleSelect
+                  label="Trạng thái"
+                  value={draftFilters.status}
+                  options={LANE_STATUSES.map((s) => ({
+                    value: s,
+                    label: laneStatusLabels[s],
+                  }))}
+                  onChange={(status) =>
+                    setDraftFilters({ ...draftFilters, status })
+                  }
+                />
+              </VPFilterSheet>
+            </>
+          }
+        />
+        <VPActiveFilters
+          keyword={filters.keyword}
+          chips={activeFilterChips.filter((c) => c.key !== "keyword")}
+          onEditFilters={() => {
+            setDraftFilters(filters)
+            setFilterOpen(true)
+          }}
+          onRemove={(key) => removeFilterChip(key as keyof LaneFilters)}
+          onClearAll={clearFilters}
+        />
 
         <div className="table-scroll">
           <table className="data-table op-table parking-table">

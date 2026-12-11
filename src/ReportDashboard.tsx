@@ -19,15 +19,15 @@ import type { CirculationGrouping, managementReport, ReportLookupSelection } fro
 
 type Report = ReturnType<typeof managementReport>
 const palette = [
-  "#6086ca",
-  "#e5a954",
-  "#3c9b8a",
-  "#d96f87",
-  "#8a7db5",
-  "#a0b6c7",
-  "#b39d75",
-  "#669ca4",
-  "#a38ca1",
+  "var(--chart-1)",
+  "var(--chart-2)",
+  "var(--chart-3)",
+  "var(--chart-4)",
+  "var(--chart-5)",
+  "var(--color-cyan-500)",
+  "var(--color-orange-500)",
+  "var(--color-emerald-500)",
+  "var(--muted-foreground)",
 ]
 const movementLabels = stockMetricLabels.slice(2, 6)
 
@@ -296,7 +296,7 @@ export default function ReportDashboard({
                   cy="72"
                   r="57"
                   fill="none"
-                  stroke="#eff1f5"
+                  stroke="var(--muted)"
                   strokeWidth="17"
                 />
                 {data.groups.map((group, i) => {

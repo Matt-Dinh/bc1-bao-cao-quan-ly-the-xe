@@ -42,8 +42,9 @@ import {
   ParkingTripDetail,
   ParkingTripList,
   readTripLookupParams,
-  TripAdvancedFilterButton,
-  TripLookupFields,
+  TripLookupContextBanner,
+  TripSheetFields,
+  buildTripLookupMeta,
   tripLookupFilterError,
   parseDrill,
 } from "./ParkingTrips"
@@ -81,7 +82,11 @@ import { canReadBehavior, canSeePlates, indexEvents } from "./behavior-model"
 import { behaviorReport, migrateBehaviorLocation } from "./behavior-routes"
 
 type Navigate = (
-  screen: ParkingScreen | RevenueScreen | import("./behavior-routes").BehaviorScreen,
+  screen:
+    | ParkingScreen
+    | RevenueScreen
+    | import("./behavior-routes").BehaviorScreen
+    | import("./infra-model").InfraScreen,
   patch?: Record<string, string | null>,
   preserve?: boolean,
 ) => void
@@ -114,6 +119,12 @@ export default function Parking({
   tripUpdates,
 }: Props) {
   const { trips: baseTrips, settings, cutoff, actor, save } = model
+  const tripId = screen === "parking-trips" ? params.get("trip") : null
+  const displayedTrips = useMemo(() => {
+    if (!baseTrips || !tripId) return baseTrips
+    const trip = baseTrips.find((row) => row.id === tripId)
+    return trip ? [trip] : []
+  }, [baseTrips, tripId])
   const allServices = useMemo<ManagedService[]>(
     () => (operations ? directoryOf(operations).services : []),
     [operations],
@@ -137,6 +148,7 @@ export default function Parking({
   const enrichTripService = (trip: Trip): Trip => {
     if (!allServices.length) return trip
     const existing = trip.serviceId ? servicePool.byId.get(trip.serviceId) : undefined
+    if (trip.demoBilling && trip.serviceId) return trip
     const category = trip.group === "Vãng lai" ? "Vãng lai" : "Thuê bao"
     const exact = servicePool.byKey.get(`${trip.site}|${category}|${trip.vehicle}|${trip.energy ?? ""}`)
     const general = servicePool.byKey.get(`${trip.site}|${category}|${trip.vehicle}|`)
@@ -158,15 +170,13 @@ export default function Parking({
     }
   }
   const trips = useMemo(() => {
-    if (!baseTrips) return baseTrips
-    if (!revenue?.state.tripUpdates.length && !tripUpdates?.length) {
-      return baseTrips.map((row) => enrichTripService(tripRevenueAmounts(row)))
-    }
-    const byId = new Map(baseTrips.map((trip) => [trip.id, trip]))
-    if (revenue) for (const update of revenue.state.tripUpdates) byId.set(update.trip.id, update.trip)
-    else for (const trip of tripUpdates ?? []) byId.set(trip.id, trip)
+    if (!displayedTrips) return displayedTrips
+    const updates = revenue ? revenue.state.tripUpdates.map(({ trip }) => trip) : tripUpdates
+    if (!updates?.length) return displayedTrips.map((row) => enrichTripService(tripRevenueAmounts(row)))
+    const byId = new Map(displayedTrips.map((trip) => [trip.id, trip]))
+    for (const trip of updates ?? []) if (!tripId || trip.id === tripId) byId.set(trip.id, trip)
     return [...byId.values()].map((row) => enrichTripService(tripRevenueAmounts(row)))
-  }, [baseTrips, revenue?.state.tripUpdates, tripUpdates, servicePool])
+  }, [displayedTrips, revenue?.state.tripUpdates, tripUpdates, tripId, servicePool])
   const lookupEvents = useMemo(() => screen === "parking-trips" ? behaviorReportInputs(settings, cutoff).events : [],
     [screen, settings.behaviorEvents, settings.behaviorSnapshot, cutoff])
   const eventIndex = useMemo(() => indexEvents(lookupEvents), [lookupEvents])
@@ -229,12 +239,13 @@ export default function Parking({
   const incidents = useMemo(() => (operations ? incidentCharges(operations) : []), [operations])
   const revenueLedger = useMemo(
     () =>
-      canReconcileRevenue && baseTrips && revenue
-        ? buildLedger(baseTrips, settings, revenue.state, incidents).map((row) =>
+      canReconcileRevenue && displayedTrips && revenue
+        ? buildLedger(displayedTrips, settings, revenue.state, incidents)
+          .filter((row) => !tripId || row.id === tripId).map((row) =>
             row.trip ? { ...row, trip: enrichTripService(row.trip) } : row,
           )
         : [],
-    [canReconcileRevenue, baseTrips, settings, revenue, incidents, servicePool],
+    [canReconcileRevenue, displayedTrips, settings, revenue, incidents, tripId, servicePool],
   )
   const ledgerByTripId = useMemo(
     () => new Map(revenueLedger.filter((row) => row.trip).map((row) => [row.id, row])),
@@ -242,7 +253,6 @@ export default function Parking({
   )
   const revCutoff = revenue ? revenueCutoff(revenue.state, params.get("estate") ?? "") : cutoff
   const effectiveCutoff = revenueActive ? revCutoff : cutoff
-  const tripId = screen === "parking-trips" ? params.get("trip") : null
   const trip = tripId
     ? [...model.changes.map((row) => row.trip), ...(trips ?? []), ...revenueLedger.flatMap((row) => (row.trip ? [row.trip] : []))].find(
         (row) => row.id === tripId,
@@ -626,32 +636,45 @@ export default function Parking({
           changeFilters(patch)
           setAttempt((value) => value + 1)
         } : changeFilters}
-        lookup={screen === "parking-trips" ? {
-          params: readTripLookupParams(params),
-          services: scopedServices,
-          fields: (draftParams, updateDraft, applyNow) => (
-            <TripLookupFields
-              params={draftParams}
-              update={updateDraft}
-              applyNow={applyNow}
-              data={data}
-              services={scopedServices}
-              events={lookupEvents.filter((event) => scope.some((site) => site.estate === event.estate))}
-              revenueState={canReconcileRevenue ? revenue?.state : undefined}
-            />
-          ),
-          beforeApply: (draftParams, _updateDraft, applyNow) => (
-            <TripAdvancedFilterButton
-              params={draftParams}
-              applyNow={applyNow}
-              data={data}
-              services={scopedServices}
-              events={lookupEvents.filter((event) => scope.some((site) => site.estate === event.estate))}
-              revenueState={canReconcileRevenue ? revenue?.state : undefined}
-            />
-          ),
-          error: tripLookupFilterError,
-        } : undefined}
+        lookup={screen === "parking-trips" ? (() => {
+          const tripParams = readTripLookupParams(params)
+          const scopedEvents = lookupEvents.filter((event) => scope.some((site) => site.estate === event.estate))
+          const tripRevenueState = canReconcileRevenue ? revenue?.state : undefined
+          const meta = buildTripLookupMeta({
+            params: tripParams,
+            data,
+            services: scopedServices,
+            events: scopedEvents,
+            revenueState: tripRevenueState,
+          })
+          return {
+            params: tripParams,
+            services: scopedServices,
+            sheetFields: (draftParams, updateDraft) => (
+              <TripSheetFields
+                params={draftParams}
+                update={updateDraft}
+                data={data}
+                services={scopedServices}
+                events={scopedEvents}
+                revenueState={tripRevenueState}
+              />
+            ),
+            activeChips: meta.chips,
+            onRemoveChip: (key, applyNow) => applyNow(meta.removePatchFor(key)),
+            contextBanner: (currentParams, applyNow) => (
+              <TripLookupContextBanner
+                params={currentParams}
+                applyChip={applyNow}
+                data={data}
+                services={scopedServices}
+                events={scopedEvents}
+                revenueState={tripRevenueState}
+              />
+            ),
+            error: tripLookupFilterError,
+          }
+        })() : undefined}
         report={screen === "parking-report"}
         reportParams={screen === "parking-report" ? params : undefined}
         loading={!error && !data && !loadError}
@@ -693,7 +716,14 @@ export default function Parking({
               exportFile={exportFile}
               drill={drill}
               resetFilters={resetFilters}
-              showCapacity={() => navigate("parking-capacity")}
+              showCapacity={(tab = "capacities") =>
+                navigate(
+                  "infra-parking-lots",
+                  filters.site
+                    ? { lotId: filters.site, lotSection: tab }
+                    : undefined,
+                )
+              }
             />
           )}
           {screen === "parking-alerts" && (
@@ -731,7 +761,13 @@ export default function Parking({
               revenueLedger={canReconcileRevenue ? revenueLedger : undefined}
               revenueState={canReconcileRevenue ? revenue?.state : undefined}
               revenueCutoff={revCutoff}
-              openNonTrip={canReconcileRevenue ? (patch) => navigate("revenue-close", { ...patch, closeTab: "non-trip", origin: window.location.search }, false) : undefined}
+              openNonTrip={canReconcileRevenue ? (patch) => navigate("revenue-close", {
+                estate: patch.estate ?? null,
+                site: patch.site ?? null,
+                start: patch.start ?? null,
+                end: patch.end ?? null,
+                origin: window.location.search,
+              }, false) : undefined}
               revenueActions={revenue && <RevenueTripEditor pendingTrips={pendingTrips} {...revenue} feeService={parkingFeeService}
                 trips={baseTrips ?? []} settings={settings} actor={actor} access={access} notify={notify} />}
             />

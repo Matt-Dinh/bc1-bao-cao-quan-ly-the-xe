@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   FileText,
   Gauge,
   History,
@@ -45,17 +46,48 @@ import {
   Select,
   Textarea,
 } from "./ui"
-import LookupFilterPanel from "./LookupFilterPanel"
+import {
+  VPActiveFilters,
+  VPChipSingleSelect,
+  VPFilterSheet,
+  VPSearchInput,
+  VPToolbar,
+} from "./FilterUI"
 import ColumnSettingsDrawer, { readColumnSelection } from "./ColumnSettingsDrawer"
-import { estates, fmt } from "./data"
+import { date, estates, fmt } from "./data"
 import type { OperationState } from "./operations-model"
-import type { ParkingAccess } from "./parking-model"
+import { canOpen } from "./parking-model"
+import type { Declaration, ParkingAccess } from "./parking-model"
+import {
+  CreateLotCapacityBlock,
+  CreateLotPlansSection,
+  CreateLotScheduleSection,
+  LotCapacityVersionsBlock,
+  LotDeclarationModals,
+  LotPlansSection,
+  LotSchedulesSection,
+  buildLotDeclModalState,
+  commitCreateLotDeclarations,
+  effectiveLotTotals,
+  emptyCreateLotDeclarations,
+  hasCreateLotDeclarationErrors,
+  lotShiftSummary,
+  validateCreateLotDeclarations,
+} from "./ParkingLotDeclarations"
+import type {
+  CreateLotDeclarationsDraft,
+  LotDeclModalState,
+  LotDeclTab,
+} from "./ParkingLotDeclarations"
+import type { UpdateParams } from "./parking-ui"
+import type useParking from "./useParking"
 import { directoryOf } from "./subscription-model"
 import {
   INFRA_FIELD_LIMITS,
   INFRA_VEHICLE_LOCATOR_URL,
   INFRA_WEB_PORTAL_URL,
   PARKING_FLOOR_TYPES,
+  PARKING_LOT_SAP_FIELDS,
   PARKING_LOT_STATES,
   areaByAreaId,
   assignParkingLotEdge,
@@ -89,7 +121,9 @@ import type {
   ParkingFloorType,
   ParkingLotInput,
   ParkingLotRecord,
+  ParkingLotSapFieldKey,
   ParkingLotState,
+  ParkingLotValidationErrors,
 } from "./infra-model"
 
 type SortField =
@@ -136,6 +170,7 @@ const lotColumns: Record<string, string> = {
   location: "Vị trí (toạ độ trên map)",
   totalSlots: "Tổng chỗ đỗ ô tô",
   totalOtherSlots: "Tổng chỗ đỗ xe khác",
+  shifts: "Ca trực",
   state: "Trạng thái",
   createdAt: "Ngày tạo",
   updatedAt: "Cập nhật cuối",
@@ -145,15 +180,14 @@ const defaultLotColumns = [
   "code",
   "name",
   "estate",
-  "area",
-  "block",
   "totalSlots",
   "totalOtherSlots",
+  "shifts",
   "state",
   "updatedAt",
 ]
 
-const columnsStorageKey = "vparking:infra-parking-lots:columns:v1"
+const columnsStorageKey = "vparking:infra-parking-lots:columns:v3"
 
 function emptyLotInput(defaultEstate = ""): ParkingLotInput {
   return {
@@ -170,6 +204,13 @@ function emptyLotInput(defaultEstate = ""): ParkingLotInput {
     latitude: "",
     longitude: "",
     description: "",
+    sapProfitCenter: "",
+    sapContractNumber: "",
+    sapBusinessPlace: "",
+    sapReference: "",
+    sapPostingKey: "",
+    sapAccount: "",
+    sapAlternativeReconAccount: "",
   }
 }
 
@@ -189,7 +230,60 @@ function lotToInput(lot: ParkingLotRecord): ParkingLotInput {
     latitude: lot.latitude !== undefined ? String(lot.latitude) : "",
     longitude: lot.longitude !== undefined ? String(lot.longitude) : "",
     description: lot.description,
+    sapProfitCenter: lot.sapProfitCenter ?? "",
+    sapContractNumber: lot.sapContractNumber ?? "",
+    sapBusinessPlace: lot.sapBusinessPlace ?? "",
+    sapReference: lot.sapReference ?? "",
+    sapPostingKey: lot.sapPostingKey ?? "",
+    sapAccount: lot.sapAccount ?? "",
+    sapAlternativeReconAccount: lot.sapAlternativeReconAccount ?? "",
   }
+}
+
+export function ParkingLotSapSection({
+  lotForm,
+  lotErrors,
+  lotSubmitted,
+  readOnly,
+  onChange,
+}: {
+  lotForm: ParkingLotInput
+  lotErrors: ParkingLotValidationErrors
+  lotSubmitted: boolean
+  readOnly: boolean
+  onChange: (key: ParkingLotSapFieldKey, value: string) => void
+}) {
+  return (
+    <section className="panel op-form-section">
+      <div className="op-section-aside">
+        <span className="op-section-icon">
+          <FileSpreadsheet size={16} />
+        </span>
+        <Heading level={3}>Thông tin để tích hợp SAP</Heading>
+        <p>
+          Các mã và tài khoản phục vụ đối chiếu, hạch toán sang SAP — không bắt
+          buộc.
+        </p>
+      </div>
+      <div className="op-field-grid">
+        {PARKING_LOT_SAP_FIELDS.map((field) => (
+          <Field
+            key={field.key}
+            label={field.label}
+            error={lotSubmitted ? lotErrors[field.key] : undefined}
+          >
+            <Input
+              value={lotForm[field.key] ?? ""}
+              disabled={readOnly}
+              maxLength={INFRA_FIELD_LIMITS.sapField}
+              placeholder={field.placeholder}
+              onChange={(e) => onChange(field.key, e.target.value)}
+            />
+          </Field>
+        ))}
+      </div>
+    </section>
+  )
 }
 
 function emptyFloorInput(parkingLotId: string): ParkingFloorInput {
@@ -265,11 +359,42 @@ function downloadQrSvgAsPng(svg: SVGSVGElement, fileName: string) {
   })
 }
 
+function parseLotSection(value: string | null | undefined): LotDeclTab | undefined {
+  return value === "schedules" || value === "capacities" || value === "plans"
+    ? value
+    : undefined
+}
+
+function shortShiftTime(time: string) {
+  return time.endsWith(":00") ? time.slice(0, 2) : time
+}
+
+function declarationHistorySummary(row: Declaration): string {
+  if (row.canceled) return "Đã hủy"
+  const eff = date(row.effective)
+  if ("design" in row) {
+    return `${row.vehicle} · QH ${fmt(row.design)} · KH ${fmt(row.planned)} · TT ${fmt(row.actual)}${row.vehicle === "Ô tô" ? ` · Sạc ${fmt(row.charging)}` : ""} · Từ ${eff}`
+  }
+  if ("month" in row) {
+    return `${row.vehicle} · Tháng ${row.month.split("-").reverse().join("/")} · ${fmt(row.hours)} giờ · Từ ${eff}`
+  }
+  if ("shifts" in row) {
+    return `${row.from}–${row.to} · ${row.shifts.map((s) => `${s.name} ${s.from}–${s.to}`).join(", ") || "Chưa khai báo"} · Từ ${eff}`
+  }
+  return eff
+}
+
+const LOT_PAGE_DESCRIPTION =
+  "Quản lý danh mục bãi xe theo công ty PnL, sức chứa theo loại xe, giờ khai thác, ca trực, kế hoạch giờ đỗ, tầng/hầm và máy chủ tại biên."
+
 export default function InfraParkingLots({
   state,
   onChange,
   access,
   operations,
+  parkingModel,
+  params,
+  update,
   onNavigateServices,
   notify,
   onDirty,
@@ -278,6 +403,9 @@ export default function InfraParkingLots({
   onChange: (next: InfraState) => void
   access: ParkingAccess
   operations: OperationState
+  parkingModel?: ReturnType<typeof useParking>
+  params?: URLSearchParams
+  update?: UpdateParams
   onNavigateServices: (serviceId?: string) => void
   notify: (message: string) => void
   onDirty: (dirty: boolean) => void
@@ -287,10 +415,33 @@ export default function InfraParkingLots({
   const canEdit = canEditInfra(access)
   const canDelete = canDeleteInfra(access)
   const directory = useMemo(() => directoryOf(operations), [operations])
+  const declarationsEnabled = Boolean(
+    parkingModel &&
+      parkingModel.settings &&
+      Array.isArray(parkingModel.settings.capacities) &&
+      canOpen(access, "parking-capacity"),
+  )
 
-  const [view, setView] = useState<ViewMode>({ kind: "list" })
+  const deepLotId = params?.get("lotId") || params?.get("configSite") || ""
+  const deepLotSection = parseLotSection(
+    params?.get("lotSection") ?? params?.get("configTab"),
+  )
+  const initialDeepLot = deepLotId
+    ? state.parkingLots.find((l) => l.id === deepLotId)
+    : undefined
+
+  const [view, setView] = useState<ViewMode>(() =>
+    initialDeepLot ? { kind: "edit", lotId: initialDeepLot.id } : { kind: "list" },
+  )
+  const [initialLotSection, setInitialLotSection] = useState<
+    LotDeclTab | undefined
+  >(deepLotSection)
+  const appliedDeepLink = useRef(
+    initialDeepLot ? `${initialDeepLot.id}|${deepLotSection ?? ""}` : "",
+  )
   const [filters, setFilters] = useState<LotFilters>(emptyFilters)
   const [draftFilters, setDraftFilters] = useState<LotFilters>(emptyFilters)
+  const [filterOpen, setFilterOpen] = useState(false)
   const [sort, setSort] = useState<{ field: SortField; dir: "asc" | "desc" }>({
     field: "updatedAt",
     dir: "desc",
@@ -308,10 +459,18 @@ export default function InfraParkingLots({
 
   // Form states for Create/Edit Lot & Create/Edit Floor
   const [lotForm, setLotForm] = useState<ParkingLotInput>(() =>
-    emptyLotInput(access.estate || ""),
+    initialDeepLot ? lotToInput(initialDeepLot) : emptyLotInput(access.estate || ""),
   )
-  const [lotInitial, setLotInitial] = useState<string>("")
+  const [lotInitial, setLotInitial] = useState<string>(() =>
+    initialDeepLot ? JSON.stringify(lotToInput(initialDeepLot)) : "",
+  )
   const [lotSubmitted, setLotSubmitted] = useState(false)
+  const [declDraft, setDeclDraft] = useState<CreateLotDeclarationsDraft>(
+    emptyCreateLotDeclarations,
+  )
+  const [declInitial, setDeclInitial] = useState<string>(() =>
+    JSON.stringify(emptyCreateLotDeclarations()),
+  )
 
   const [floorForm, setFloorForm] = useState<ParkingFloorInput>(() =>
     emptyFloorInput(""),
@@ -347,10 +506,17 @@ export default function InfraParkingLots({
   const [edgeConfirm, setEdgeConfirm] = useState<"unassign" | "resync" | null>(
     null,
   )
+  const [declModal, setDeclModal] = useState<LotDeclModalState | null>(null)
+  const [cancelDeclTarget, setCancelDeclTarget] = useState<Declaration | null>(
+    null,
+  )
 
   const isLotDirty =
     (view.kind === "create" || view.kind === "edit") &&
-    JSON.stringify(lotForm) !== lotInitial
+    (JSON.stringify(lotForm) !== lotInitial ||
+      (view.kind === "create" &&
+        declarationsEnabled &&
+        JSON.stringify(declDraft) !== declInitial))
   const isFloorDirty =
     (view.kind === "floor-create" || view.kind === "floor-edit") &&
     JSON.stringify(floorForm) !== floorInitial
@@ -360,6 +526,32 @@ export default function InfraParkingLots({
     onDirty(formDirty)
     return () => onDirty(false)
   }, [formDirty, onDirty])
+
+  useEffect(() => {
+    if (!deepLotId) return
+    const token = `${deepLotId}|${deepLotSection ?? ""}`
+    if (appliedDeepLink.current === token) return
+    const found = state.parkingLots.find((l) => l.id === deepLotId)
+    if (!found) return
+    appliedDeepLink.current = token
+    const init = lotToInput(found)
+    setLotForm(init)
+    setLotInitial(JSON.stringify(init))
+    setLotSubmitted(false)
+    setFloorSearch("")
+    setInitialLotSection(deepLotSection)
+    setView({ kind: "edit", lotId: found.id })
+  }, [deepLotId, deepLotSection, state.parkingLots])
+
+  useEffect(() => {
+    if (view.kind !== "edit" || !initialLotSection) return
+    const timer = window.setTimeout(() => {
+      document
+        .getElementById(`lot-section-${initialLotSection}`)
+        ?.scrollIntoView({ behavior: "smooth", block: "center" })
+    }, 60)
+    return () => window.clearTimeout(timer)
+  }, [view.kind, initialLotSection])
 
   const permittedEstates = useMemo(
     () => estates.filter((e) => !access.estate || e.id === access.estate),
@@ -416,9 +608,37 @@ export default function InfraParkingLots({
         case "name":
           return a.name.localeCompare(b.name, "vi") * factor
         case "totalSlots":
-          return (a.totalSlots - b.totalSlots) * factor
+          return (
+            (effectiveLotTotals(
+              parkingModel?.settings,
+              a.id,
+              a.totalSlots,
+              a.totalOtherSlots,
+            ).car -
+              effectiveLotTotals(
+                parkingModel?.settings,
+                b.id,
+                b.totalSlots,
+                b.totalOtherSlots,
+              ).car) *
+            factor
+          )
         case "totalOtherSlots":
-          return (a.totalOtherSlots - b.totalOtherSlots) * factor
+          return (
+            (effectiveLotTotals(
+              parkingModel?.settings,
+              a.id,
+              a.totalSlots,
+              a.totalOtherSlots,
+            ).other -
+              effectiveLotTotals(
+                parkingModel?.settings,
+                b.id,
+                b.totalSlots,
+                b.totalOtherSlots,
+              ).other) *
+            factor
+          )
         case "state":
           return a.state.localeCompare(b.state) * factor
         case "createdAt":
@@ -428,7 +648,7 @@ export default function InfraParkingLots({
           return a.updatedAt.localeCompare(b.updatedAt) * factor
       }
     })
-  }, [allScopedLots, filters, sort])
+  }, [allScopedLots, filters, sort, parkingModel?.settings])
 
   const totalPages = Math.max(1, Math.ceil(filteredLots.length / pageSize))
   const safePage = Math.min(page, totalPages)
@@ -516,8 +736,11 @@ export default function InfraParkingLots({
       const defaultEstate =
         access.estate || (!isAdmin ? permittedEstates[0]?.id ?? "" : "")
       const init = emptyLotInput(defaultEstate)
+      const initDecl = emptyCreateLotDeclarations()
       setLotForm(init)
       setLotInitial(JSON.stringify(init))
+      setDeclDraft(initDecl)
+      setDeclInitial(JSON.stringify(initDecl))
       setLotSubmitted(false)
     } else if (next.kind === "edit") {
       const found = state.parkingLots.find((l) => l.id === next.lotId)
@@ -527,6 +750,22 @@ export default function InfraParkingLots({
         setLotInitial(JSON.stringify(init))
         setLotSubmitted(false)
         setFloorSearch("")
+        setInitialLotSection(undefined)
+      }
+    } else if (next.kind === "list") {
+      if (
+        update &&
+        (params?.get("lotId") ||
+          params?.get("lotSection") ||
+          params?.get("configSite") ||
+          params?.get("configTab"))
+      ) {
+        update({
+          lotId: null,
+          lotSection: null,
+          configSite: null,
+          configTab: null,
+        })
       }
     } else if (next.kind === "floor-create") {
       const init = emptyFloorInput(next.lotId)
@@ -551,6 +790,10 @@ export default function InfraParkingLots({
     () => validateParkingLotInput(state, lotForm),
     [state, lotForm],
   )
+  const declErrors = useMemo(
+    () => validateCreateLotDeclarations(declDraft),
+    [declDraft],
+  )
   const floorErrors = useMemo(
     () => validateParkingFloorInput(state, floorForm),
     [state, floorForm],
@@ -560,16 +803,54 @@ export default function InfraParkingLots({
     e.preventDefault()
     setLotSubmitted(true)
     if (Object.values(lotErrors).some(Boolean)) return
+    if (
+      view.kind === "create" &&
+      declarationsEnabled &&
+      hasCreateLotDeclarationErrors(declErrors)
+    ) {
+      return
+    }
     try {
-      const res = saveParkingLot(state, lotForm, actor)
+      const payload: ParkingLotInput =
+        view.kind === "create" && declarationsEnabled
+          ? {
+              ...lotForm,
+              totalSlots: String(
+                Number(declDraft.capacities["Ô tô"].actual || "0") || 0,
+              ),
+              totalOtherSlots: String(
+                (Number(declDraft.capacities["Xe máy"].actual || "0") || 0) +
+                  (Number(declDraft.capacities["Xe đạp"].actual || "0") || 0),
+              ),
+            }
+          : lotForm
+      const res = saveParkingLot(state, payload, actor)
       onChange(res.state)
+      if (res.created && declarationsEnabled && parkingModel) {
+        const estateShort =
+          estates.find((item) => item.id === res.record.estateId)?.short ??
+          estateNameOf(res.record.estateId)
+        parkingModel.save((latest) =>
+          commitCreateLotDeclarations(
+            latest,
+            res.record.id,
+            `${res.record.name} · ${estateShort}`,
+            res.record.estateId,
+            declDraft,
+            actor,
+          ),
+        )
+        const freshDecl = emptyCreateLotDeclarations()
+        setDeclDraft(freshDecl)
+        setDeclInitial(JSON.stringify(freshDecl))
+      }
       const nextInput = lotToInput(res.record)
       setLotForm(nextInput)
       setLotInitial(JSON.stringify(nextInput))
       setLotSubmitted(false)
       notify(
         res.created
-          ? `Đã thêm bãi xe ${res.record.name}.`
+          ? `Đã thêm bãi xe ${res.record.name} cùng cấu hình sức chứa và ca trực.`
           : `Đã cập nhật bãi xe ${res.record.name}.`,
       )
       setView({ kind: "list" })
@@ -1145,6 +1426,14 @@ export default function InfraParkingLots({
           (a) => a.entityType === "parking-lot" && a.entityId === currentLot.id,
         )
       : []
+    const lotDeclAudits =
+      currentLot && parkingModel?.settings?.history
+        ? parkingModel.settings.history.filter((entry) => {
+            const rec = entry.after ?? entry.before
+            return Boolean(rec && "site" in rec && rec.site === currentLot.id)
+          })
+        : []
+    const totalHistoryCount = lotAudits.length + lotDeclAudits.length
 
     return (
       <div className="infra-module">
@@ -1191,8 +1480,9 @@ export default function InfraParkingLots({
               </div>
             ) : (
               <p className="page-description">
-                Mã bãi xe do hệ thống tự sinh. Công ty PnL của bãi xe không đổi
-                được sau khi tạo.
+                Mã bãi xe do hệ thống tự sinh. Khai báo đồng thời thông tin bãi,
+                sức chứa theo loại xe, giờ khai thác, ca trực và kế hoạch giờ đỗ
+                (tuỳ chọn).
               </p>
             )}
           </div>
@@ -1200,8 +1490,8 @@ export default function InfraParkingLots({
             <div className="op-heading-actions">
               <Button onClick={() => setHistoryOpen(true)}>
                 <History size={15} /> Lịch sử thay đổi
-                {lotAudits.length > 0 && (
-                  <span className="tab-counter">{lotAudits.length}</span>
+                {totalHistoryCount > 0 && (
+                  <span className="tab-counter">{totalHistoryCount}</span>
                 )}
               </Button>
               {canDelete && (
@@ -1365,96 +1655,110 @@ export default function InfraParkingLots({
               </span>
               <Heading level={3}>Sức chứa</Heading>
               <p>
-                Tổng chỗ đỗ ô tô, xe khác và việc giới hạn số chỗ khi xe vào.
+                {declarationsEnabled
+                  ? "Khai báo sức chứa quy hoạch, kế hoạch, thực tế ban đầu (hoặc điều chỉnh theo thực tế khi cần) và chỗ sạc theo loại xe."
+                  : "Tổng chỗ đỗ ô tô và xe khác của bãi xe."}
               </p>
             </div>
-            <div className="op-field-grid">
-              <Field
-                label="Tổng chỗ đỗ ô tô"
-                error={lotSubmitted ? lotErrors.totalSlots : undefined}
-              >
-                <Input
-                  type="number"
-                  min={0}
-                  max={INFRA_FIELD_LIMITS.slots}
-                  step={1}
-                  disabled={readOnly}
-                  value={lotForm.totalSlots}
-                  onChange={(e) =>
-                    setLotForm({ ...lotForm, totalSlots: e.target.value })
-                  }
+            <div className="infra-create-stack">
+              {!isEdit && declarationsEnabled && (
+                <CreateLotCapacityBlock
+                  draft={declDraft}
+                  errors={declErrors}
+                  submitted={lotSubmitted}
+                  readOnly={readOnly}
+                  onChange={setDeclDraft}
                 />
-              </Field>
-              <div className="infra-switch-field">
-                <span className="field-label">Giới hạn số chỗ ô tô</span>
-                <div className="infra-switch-row">
-                  <Label
-                    className={`switch-label ${readOnly ? "is-disabled" : ""}`}
+              )}
+
+              {isEdit && currentLot && declarationsEnabled && parkingModel && (
+                <LotCapacityVersionsBlock
+                  lotId={currentLot.id}
+                  settings={parkingModel.settings}
+                  access={access}
+                  onAdd={() =>
+                    setDeclModal(
+                      buildLotDeclModalState(
+                        "capacities",
+                        currentLot.id,
+                        parkingModel.settings,
+                      ),
+                    )
+                  }
+                  onEdit={(row) =>
+                    setDeclModal(
+                      buildLotDeclModalState(
+                        "capacities",
+                        currentLot.id,
+                        parkingModel.settings,
+                        row,
+                      ),
+                    )
+                  }
+                  onCancel={(row) => setCancelDeclTarget(row)}
+                />
+              )}
+
+              {!declarationsEnabled && (
+                <div className="op-field-grid">
+                  <Field
+                    label="Tổng chỗ đỗ ô tô"
+                    error={lotSubmitted ? lotErrors.totalSlots : undefined}
                   >
-                    <input
-                      type="checkbox"
+                    <Input
+                      type="number"
+                      min={0}
+                      max={INFRA_FIELD_LIMITS.slots}
+                      step={1}
                       disabled={readOnly}
-                      checked={lotForm.limitCarSlotEnabled}
+                      value={lotForm.totalSlots}
+                      onChange={(e) =>
+                        setLotForm({ ...lotForm, totalSlots: e.target.value })
+                      }
+                    />
+                  </Field>
+                  <Field
+                    label="Tổng chỗ đỗ xe khác"
+                    error={lotSubmitted ? lotErrors.totalOtherSlots : undefined}
+                  >
+                    <Input
+                      type="number"
+                      min={0}
+                      max={INFRA_FIELD_LIMITS.slots}
+                      step={1}
+                      disabled={readOnly}
+                      value={lotForm.totalOtherSlots}
                       onChange={(e) =>
                         setLotForm({
                           ...lotForm,
-                          limitCarSlotEnabled: e.target.checked,
+                          totalOtherSlots: e.target.value,
                         })
                       }
                     />
-                    <span className="switch-track" />
-                    <span>
-                      {lotForm.limitCarSlotEnabled
-                        ? "Đang bật giới hạn khi xe vào"
-                        : "Không giới hạn"}
-                    </span>
-                  </Label>
+                  </Field>
                 </div>
-              </div>
-              <Field
-                label="Tổng chỗ đỗ xe khác"
-                error={lotSubmitted ? lotErrors.totalOtherSlots : undefined}
-              >
-                <Input
-                  type="number"
-                  min={0}
-                  max={INFRA_FIELD_LIMITS.slots}
-                  step={1}
-                  disabled={readOnly}
-                  value={lotForm.totalOtherSlots}
-                  onChange={(e) =>
-                    setLotForm({ ...lotForm, totalOtherSlots: e.target.value })
-                  }
-                />
-              </Field>
-              <div className="infra-switch-field">
-                <span className="field-label">Giới hạn số chỗ xe khác</span>
-                <div className="infra-switch-row">
-                  <Label
-                    className={`switch-label ${readOnly ? "is-disabled" : ""}`}
-                  >
-                    <input
-                      type="checkbox"
-                      disabled={readOnly}
-                      checked={lotForm.limitOtherSlotEnabled}
-                      onChange={(e) =>
-                        setLotForm({
-                          ...lotForm,
-                          limitOtherSlotEnabled: e.target.checked,
-                        })
-                      }
-                    />
-                    <span className="switch-track" />
-                    <span>
-                      {lotForm.limitOtherSlotEnabled
-                        ? "Đang bật giới hạn khi xe vào"
-                        : "Không giới hạn"}
-                    </span>
-                  </Label>
-                </div>
-              </div>
+              )}
             </div>
           </section>
+
+          {!isEdit && declarationsEnabled && (
+            <>
+              <CreateLotScheduleSection
+                draft={declDraft}
+                errors={declErrors}
+                submitted={lotSubmitted}
+                readOnly={readOnly}
+                onChange={setDeclDraft}
+              />
+              <CreateLotPlansSection
+                draft={declDraft}
+                errors={declErrors}
+                submitted={lotSubmitted}
+                readOnly={readOnly}
+                onChange={setDeclDraft}
+              />
+            </>
+          )}
 
           <section className="panel op-form-section">
             <div className="op-section-aside">
@@ -1516,6 +1820,16 @@ export default function InfraParkingLots({
             </div>
           </section>
 
+          <ParkingLotSapSection
+            lotForm={lotForm}
+            lotErrors={lotErrors}
+            lotSubmitted={lotSubmitted}
+            readOnly={readOnly}
+            onChange={(key, value) =>
+              setLotForm({ ...lotForm, [key]: value })
+            }
+          />
+
           {!readOnly && (
             <div className="op-editor-footer">
               <span>
@@ -1544,6 +1858,63 @@ export default function InfraParkingLots({
         {/* Sub-sections below Edit form (matching ParkingLotEditContent.tsx) */}
         {isEdit && currentLot && (
           <div className="infra-sub-stack">
+            {/* 0a. Giờ khai thác & Ca trực (tách riêng) */}
+            {declarationsEnabled && parkingModel && (
+              <>
+                <LotSchedulesSection
+                  lotId={currentLot.id}
+                  settings={parkingModel.settings}
+                  access={access}
+                  onAdd={() =>
+                    setDeclModal(
+                      buildLotDeclModalState(
+                        "schedules",
+                        currentLot.id,
+                        parkingModel.settings,
+                      ),
+                    )
+                  }
+                  onEdit={(row) =>
+                    setDeclModal(
+                      buildLotDeclModalState(
+                        "schedules",
+                        currentLot.id,
+                        parkingModel.settings,
+                        row,
+                      ),
+                    )
+                  }
+                  onCancel={(row) => setCancelDeclTarget(row)}
+                />
+                {/* 0b. Kế hoạch giờ đỗ (tách riêng) */}
+                <LotPlansSection
+                  lotId={currentLot.id}
+                  settings={parkingModel.settings}
+                  access={access}
+                  onAdd={() =>
+                    setDeclModal(
+                      buildLotDeclModalState(
+                        "plans",
+                        currentLot.id,
+                        parkingModel.settings,
+                      ),
+                    )
+                  }
+                  onEdit={(row) =>
+                    setDeclModal(
+                      buildLotDeclModalState(
+                        "plans",
+                        currentLot.id,
+                        parkingModel.settings,
+                        row,
+                      ),
+                    )
+                  }
+                  onCancel={(row) => setCancelDeclTarget(row)}
+                />
+              </>
+            )}
+
             {/* 1. Tình trạng chỗ đỗ */}
             <section className="infra-sub-section">
               <div className="infra-sub-header">
@@ -2021,6 +2392,23 @@ export default function InfraParkingLots({
           </div>
         )}
 
+        {/* Declaration Modals (mounted outside <Form> to prevent nested forms) */}
+        {isEdit && currentLot && declarationsEnabled && parkingModel && (
+          <LotDeclarationModals
+            lotId={currentLot.id}
+            lotLabel={`${currentLot.name} · ${estates.find((e) => e.id === currentLot.estateId)?.short ?? estateNameOf(currentLot.estateId)}`}
+            estateId={currentLot.estateId}
+            settings={parkingModel.settings}
+            actor={parkingModel.actor}
+            modalDraft={declModal}
+            onChangeModal={setDeclModal}
+            cancelTarget={cancelDeclTarget}
+            onChangeCancel={setCancelDeclTarget}
+            save={parkingModel.save}
+            notify={notify}
+          />
+        )}
+
         {/* QR Modal */}
         {qrLot && (
           <Overlay
@@ -2305,21 +2693,44 @@ export default function InfraParkingLots({
               <Button onClick={() => setHistoryOpen(false)}>Đóng</Button>
             }
           >
-            {lotAudits.length ? (
-              lotAudits.map((entry) => (
-                <div className="parking-history-entry" key={entry.id}>
-                  <strong>{entry.action}</strong>
-                  <span>
-                    {entry.actor} · {formatInfraDateTime(entry.at)}
-                  </span>
-                  {entry.changes.map((c, idx) => (
-                    <div key={idx}>
-                      <span className="muted">{c.field}:</span> {c.before} →{" "}
-                      <strong>{c.after}</strong>
-                    </div>
-                  ))}
-                </div>
-              ))
+            {totalHistoryCount ? (
+              <>
+                {lotAudits.map((entry) => (
+                  <div className="parking-history-entry" key={entry.id}>
+                    <strong>{entry.action}</strong>
+                    <span>
+                      {entry.actor} · {formatInfraDateTime(entry.at)}
+                    </span>
+                    {entry.changes.map((c, idx) => (
+                      <div key={idx}>
+                        <span className="muted">{c.field}:</span> {c.before} →{" "}
+                        <strong>{c.after}</strong>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+                {lotDeclAudits.map((entry) => (
+                  <div className="parking-history-entry" key={entry.id}>
+                    <strong>{entry.action}</strong>
+                    <span>
+                      {entry.actor} · {date(entry.at.slice(0, 10))}{" "}
+                      {entry.at.slice(11, 16)}
+                    </span>
+                    {entry.before && (
+                      <div>
+                        <span className="muted">Trước:</span>{" "}
+                        {declarationHistorySummary(entry.before)}
+                      </div>
+                    )}
+                    {entry.after && (
+                      <div>
+                        <span className="muted">Sau:</span>{" "}
+                        <strong>{declarationHistorySummary(entry.after)}</strong>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </>
             ) : (
               <div className="parking-empty">Chưa có lịch sử thay đổi</div>
             )}
@@ -2447,9 +2858,46 @@ export default function InfraParkingLots({
           "—"
         )
       case "totalSlots":
-        return fmt(lot.totalSlots)
+        return fmt(
+          effectiveLotTotals(
+            parkingModel?.settings,
+            lot.id,
+            lot.totalSlots,
+            lot.totalOtherSlots,
+          ).car,
+        )
       case "totalOtherSlots":
-        return fmt(lot.totalOtherSlots)
+        return fmt(
+          effectiveLotTotals(
+            parkingModel?.settings,
+            lot.id,
+            lot.totalSlots,
+            lot.totalOtherSlots,
+          ).other,
+        )
+      case "shifts": {
+        if (!parkingModel?.settings) return "—"
+        const active = lotShiftSummary(parkingModel.settings, lot.id)
+        if (!active || !active.shifts.length) {
+          return <Badge tone="amber">Chưa khai báo</Badge>
+        }
+        const detail = active.shifts
+          .map((s) => `${s.name} ${s.from}–${s.to}`)
+          .join(" · ")
+        return (
+          <div
+            className="infra-shift-cell"
+            title={`Giờ khai thác ${active.from}–${active.to} | ${detail}`}
+          >
+            <strong>{active.shifts.length} ca</strong>
+            <span className="muted">
+              {active.shifts
+                .map((s) => `${shortShiftTime(s.from)}–${shortShiftTime(s.to)}`)
+                .join(" · ")}
+            </span>
+          </div>
+        )
+      }
       case "state":
         return (
           <Badge tone={lot.state === "ACTIVE" ? "green" : "neutral"}>
@@ -2485,10 +2933,7 @@ export default function InfraParkingLots({
       <div className="page-heading">
         <div>
           <Heading level={1}>Bãi xe</Heading>
-          <p className="page-description">
-            Quản lý danh mục bãi xe theo công ty PnL, sức chứa, cấu hình tầng/hầm,
-            mã QR thanh toán trước và máy chủ tại biên.
-          </p>
+          <p className="page-description">{LOT_PAGE_DESCRIPTION}</p>
         </div>
         {canEdit && (
           <div className="op-heading-actions">
@@ -2502,161 +2947,153 @@ export default function InfraParkingLots({
         )}
       </div>
 
-      <LookupFilterPanel
-        label="Bộ lọc bãi xe"
-        pending={JSON.stringify(draftFilters) !== JSON.stringify(filters)}
-        onApply={() => applyFilters()}
-        onClear={clearFilters}
-      >
-        <div className="filter-grid infra-filter-grid-3">
-          <Field label="Tìm kiếm">
-            <Input
-              type="search"
-              placeholder="Tìm kiếm mã, tên bãi xe"
-              value={draftFilters.keyword}
-              maxLength={100}
-              onChange={(e) =>
-                setDraftFilters({ ...draftFilters, keyword: e.target.value })
-              }
-            />
-          </Field>
-          <Field label="Công ty PnL">
-            <Select
-              value={draftFilters.estateId}
-              options={[
-                { value: "", label: "Tất cả" },
-                ...permittedEstates.map((e) => ({
-                  value: e.id,
-                  label: e.name,
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({ ...draftFilters, estateId: e.target.value })
-              }
-            />
-          </Field>
-          <Field label="Trạng thái">
-            <Select
-              value={draftFilters.state}
-              options={[
-                { value: "", label: "Tất cả" },
-                ...PARKING_LOT_STATES.map((s) => ({
-                  value: s,
-                  label: parkingLotStateLabels[s],
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({ ...draftFilters, state: e.target.value })
-              }
-            />
-          </Field>
-        </div>
-        <div className="filter-grid infra-filter-grid-3 lookup-filter-row">
-          <Field label="Khu đô thị">
-            <Select
-              value={draftFilters.areaId}
-              options={[
-                { value: "", label: "Tất cả" },
-                ...state.areas.map((a) => ({
-                  value: a.areaId,
-                  label: `${a.areaName} (${a.areaId})`,
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({
-                  ...draftFilters,
-                  areaId: e.target.value,
-                  blockCode: "",
-                  floorId: "",
-                })
-              }
-            />
-          </Field>
-          <Field label="Phân khu/Toà">
-            <Select
-              value={draftFilters.blockCode}
-              disabled={!draftFilters.areaId}
-              options={[
-                {
-                  value: "",
-                  label: draftFilters.areaId
-                    ? "Tất cả"
-                    : "Chọn khu đô thị trước",
-                },
-                ...draftFilterBlocks.map((b) => ({
-                  value: b.blockCode,
-                  label: `${b.blockName} (${b.blockCode})`,
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({
-                  ...draftFilters,
-                  blockCode: e.target.value,
-                  floorId: "",
-                })
-              }
-            />
-          </Field>
-          <Field label="Tầng/Đường">
-            <Select
-              value={draftFilters.floorId}
-              disabled={!draftFilters.blockCode}
-              options={[
-                {
-                  value: "",
-                  label: draftFilters.blockCode
-                    ? "Tất cả"
-                    : "Chọn phân khu/toà trước",
-                },
-                ...draftFilterFloors.map((f) => ({
-                  value: f.floorId,
-                  label: f.floorName,
-                })),
-              ]}
-              onChange={(e) =>
-                setDraftFilters({ ...draftFilters, floorId: e.target.value })
-              }
-            />
-          </Field>
-        </div>
-      </LookupFilterPanel>
-
-      {activeFilterChips.length > 0 && (
-        <div className="applied-filters">
-          <span>Đang lọc:</span>
-          {activeFilterChips.map((chip) => (
-            <span className="filter-chip" key={chip.key}>
-              {chip.label}
-              <Button
-                variant="ghost"
-                aria-label={`Bỏ lọc ${chip.label}`}
-                onClick={() => removeFilterChip(chip.key)}
-              >
-                <X size={12} />
-              </Button>
-            </span>
-          ))}
-          <Button variant="link" onClick={clearFilters}>
-            Xóa tất cả
-          </Button>
-        </div>
-      )}
-
       <section className="panel">
-        <div className="op-table-toolbar">
-          <div className="lookup-result-summary">
-            <strong>{fmt(filteredLots.length)}</strong>
-            <span className="muted">
-              bãi xe{" "}
-              {activeFilterChips.length > 0
-                ? "phù hợp bộ lọc"
-                : "trong phạm vi quyền"}
-            </span>
-          </div>
-          <Button onClick={() => setShowColumns(true)}>
-            <SlidersHorizontal size={14} /> Tùy chỉnh cột
-          </Button>
-        </div>
+        <VPToolbar
+          left={
+            <VPSearchInput
+              value={filters.keyword}
+              placeholder="Tìm kiếm mã, tên bãi xe"
+              ariaLabel="Tìm kiếm bãi xe"
+              onSearch={(keyword) => {
+                setFilters((prev) => ({ ...prev, keyword }))
+                setDraftFilters((prev) => ({ ...prev, keyword }))
+                setPage(1)
+              }}
+            />
+          }
+          right={
+            <>
+              <Button onClick={() => setShowColumns(true)}>
+                <SlidersHorizontal size={14} /> Tùy chỉnh cột
+              </Button>
+              <VPFilterSheet
+                open={filterOpen}
+                onOpenChange={(next) => {
+                  if (next) setDraftFilters(filters)
+                  setFilterOpen(next)
+                }}
+                activeCount={
+                  activeFilterChips.filter((c) => c.key !== "keyword").length
+                }
+                onReset={() =>
+                  setDraftFilters({ ...emptyFilters, keyword: filters.keyword })
+                }
+                onApply={() =>
+                  applyFilters({ ...draftFilters, keyword: filters.keyword })
+                }
+              >
+                <Field label="Công ty PnL">
+                  <Select
+                    value={draftFilters.estateId}
+                    options={[
+                      { value: "", label: "Tất cả" },
+                      ...permittedEstates.map((e) => ({
+                        value: e.id,
+                        label: e.name,
+                      })),
+                    ]}
+                    onChange={(e) =>
+                      setDraftFilters({
+                        ...draftFilters,
+                        estateId: e.target.value,
+                      })
+                    }
+                  />
+                </Field>
+                <VPChipSingleSelect
+                  label="Trạng thái"
+                  value={draftFilters.state}
+                  options={PARKING_LOT_STATES.map((s) => ({
+                    value: s,
+                    label: parkingLotStateLabels[s],
+                  }))}
+                  onChange={(stateValue) =>
+                    setDraftFilters({ ...draftFilters, state: stateValue })
+                  }
+                />
+                <Field label="Khu đô thị">
+                  <Select
+                    value={draftFilters.areaId}
+                    options={[
+                      { value: "", label: "Tất cả" },
+                      ...state.areas.map((a) => ({
+                        value: a.areaId,
+                        label: `${a.areaName} (${a.areaId})`,
+                      })),
+                    ]}
+                    onChange={(e) =>
+                      setDraftFilters({
+                        ...draftFilters,
+                        areaId: e.target.value,
+                        blockCode: "",
+                        floorId: "",
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Phân khu/Toà">
+                  <Select
+                    value={draftFilters.blockCode}
+                    disabled={!draftFilters.areaId}
+                    options={[
+                      {
+                        value: "",
+                        label: draftFilters.areaId
+                          ? "Tất cả"
+                          : "Chọn khu đô thị trước",
+                      },
+                      ...draftFilterBlocks.map((b) => ({
+                        value: b.blockCode,
+                        label: `${b.blockName} (${b.blockCode})`,
+                      })),
+                    ]}
+                    onChange={(e) =>
+                      setDraftFilters({
+                        ...draftFilters,
+                        blockCode: e.target.value,
+                        floorId: "",
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Tầng/Đường">
+                  <Select
+                    value={draftFilters.floorId}
+                    disabled={!draftFilters.blockCode}
+                    options={[
+                      {
+                        value: "",
+                        label: draftFilters.blockCode
+                          ? "Tất cả"
+                          : "Chọn phân khu/toà trước",
+                      },
+                      ...draftFilterFloors.map((f) => ({
+                        value: f.floorId,
+                        label: f.floorName,
+                      })),
+                    ]}
+                    onChange={(e) =>
+                      setDraftFilters({
+                        ...draftFilters,
+                        floorId: e.target.value,
+                      })
+                    }
+                  />
+                </Field>
+              </VPFilterSheet>
+            </>
+          }
+        />
+        <VPActiveFilters
+          keyword={filters.keyword}
+          chips={activeFilterChips.filter((c) => c.key !== "keyword")}
+          onEditFilters={() => {
+            setDraftFilters(filters)
+            setFilterOpen(true)
+          }}
+          onRemove={(key) => removeFilterChip(key as keyof LotFilters)}
+          onClearAll={clearFilters}
+        />
 
         <div className="table-scroll">
           <table className="data-table op-table parking-table">

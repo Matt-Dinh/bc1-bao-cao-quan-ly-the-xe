@@ -15,7 +15,14 @@ import { EventAnnotation, eventPeriod } from "./BehaviorDetails"
 import { behaviorManagementTitle, behaviorOperationsTitle } from "./behavior-routes"
 import { BehaviorPanel } from "./BehaviorTables"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
-import LookupFilterPanel, { lookupMatchHint } from "./LookupFilterPanel"
+import {
+  VPActiveFilters,
+  VPChipMultiSelect,
+  VPFilterSheet,
+  VPSearchInput,
+  VPToolbar,
+} from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
 import type useParking from "./useParking"
 import type { UpdateParams } from "./parking-ui"
 
@@ -50,8 +57,10 @@ export default function BehaviorConfiguration({ view, access, model, params, upd
   const focusEvent = params.get("focusEvent")
   const [filters, setFilters] = useState(() => ({ ...emptyEventFilters, q: focusEvent ?? "" }))
   const [draft, setDraft] = useState(filters)
+  const [eventFilterOpen, setEventFilterOpen] = useState(false)
   const [holidayFilter, setHolidayFilter] = useState({ year: today.slice(0, 4), q: "" })
   const [holidayDraft, setHolidayDraft] = useState(holidayFilter)
+  const [holidayFilterOpen, setHolidayFilterOpen] = useState(false)
   const [holidayEdit, setHolidayEdit] = useState<Holiday[] | null>(null)
   const [deleteEvent, setDeleteEvent] = useState<BehaviorEvent | null>(null)
   const [deleteHoliday, setDeleteHoliday] = useState<Holiday[] | null>(null)
@@ -171,70 +180,164 @@ export default function BehaviorConfiguration({ view, access, model, params, upd
       update({ configView: value, configEvent: null, configNote: null })
     }} />
     {canEvent ? <>
-      <LookupFilterPanel label="Bộ lọc Quản lý sự kiện" className="behavior-lookup-panel"
-        pending={JSON.stringify(filters) !== JSON.stringify(draft)} disabled={!!dateError}
-        onApply={() => setFilters(draft)} onClear={() => {
-          const next = { ...emptyEventFilters, start: filters.start, end: filters.end }
-          setFilters(next); setDraft(next)
-        }}>
-        <div className="filter-grid lookup-filter-primary lookup-filter-row">
-          <Field label="Tìm sự kiện"><Input type="search" aria-label="Tìm sự kiện" placeholder="Mã hoặc tên sự kiện…" value={draft.q} maxLength={100}
-            onChange={(e) => setDraft({ ...draft, q: e.target.value })} /></Field>
-          <CardLookupMultiFilter label="Trạng thái" value={draft.states} options={options(eventStates)} allLabel="Tất cả trạng thái"
-            onChange={(states) => setDraft({ ...draft, states })} />
-        </div>
-        <div className="filter-grid lookup-filter-row behavior-event-options">
-          <CardLookupMultiFilter label="Công ty PnL" value={draft.estates} options={estates} allLabel="Tất cả công ty PnL"
-            onChange={(estates) => setDraft({ ...draft, estates })} />
-          <CardLookupMultiFilter label="Loại sự kiện" value={draft.types} options={options(eventTypes)} allLabel="Tất cả loại sự kiện"
-            onChange={(types) => setDraft({ ...draft, types })} />
-        </div>
-        <p className="lookup-multi-hint">{lookupMatchHint}</p>
-        <div className="lookup-time-section">
-          <div className="date-field"><Field label="Khoảng ngày diễn ra" error={dateError || undefined}>
-            <div className="date-range">
-              <CalendarDays size={15} />
-              <Input type="date" aria-label="Từ ngày" value={draft.start} onChange={(e) => setDraft({ ...draft, start: e.target.value })} />
-              <span className="date-arrow"><ArrowRight size={14} /></span>
-              <Input type="date" aria-label="Đến ngày" value={draft.end} onChange={(e) => setDraft({ ...draft, end: e.target.value })} />
-            </div>
-          </Field></div>
-        </div>
-      </LookupFilterPanel>
-      <BehaviorPanel title="Danh sách sự kiện" note={`${fmt(visible.length)} sự kiện`}
-        actions={<Button onClick={() => setHistory(true)}><History size={15} /> Lịch sử thay đổi</Button>}>
-        <ParkingTable rows={visible} rowKey={({ id }) => id} empty="Không có sự kiện phù hợp." columns={[
-          { label: "Mã", cell: ({ id }) => id },
-          { label: "Tên sự kiện", cell: ({ name, id }) => <TextLink onClick={() => update({ configEvent: id })}>{name}</TextLink> },
-          { label: "Loại", cell: ({ type }) => type },
-          { label: "Công ty PnL", cell: ({ estate }) => estateName(estate) },
-          { label: "Phạm vi bãi", cell: (event) => <span className="behavior-wrap">{event.sites.map((id) => siteById(id)?.name ?? id).join(", ")}</span> },
-          { label: "Thời gian", cell: eventPeriod },
-          { label: "Trạng thái", cell: (event) => <Badge tone={eventState(event, now) === "Đã diễn ra" ? "gray" : eventState(event, now) === "Đang diễn ra" ? "green" : "blue"}>{eventState(event, now)}</Badge> },
-          { label: "Chú thích", cell: ({ id, name, notes }) => <button type="button"
-            className="parking-link behavior-note-preview" title={notes[0]?.text || "Thêm chú thích"}
-            aria-label={`Chú thích · ${name}`} onClick={() => update({ configNote: id })}>
-            {notes[0]?.text || "Thêm chú thích"}
-          </button> },
-          { label: "Thao tác", cell: (event) => <div className="parking-inline behavior-row-actions">
-            <Button variant="ghost" aria-label={`Sửa ${event.name}`} onClick={() => update({ configEvent: event.id })}><Pencil size={14} /></Button>
-            <Button variant="ghost" aria-label={`Xóa ${event.name}`} onClick={() => setDeleteEvent(event)}><Trash2 size={14} /></Button>
-          </div> },
-        ]} />
-      </BehaviorPanel>
+      {(() => {
+        const eventChips: VPActiveFilterChip[] = [
+          ...(filters.estates.length ? [{ key: "estates", label: "Công ty PnL", values: filters.estates.map(estateName) }] : []),
+          ...(filters.types.length ? [{ key: "types", label: "Loại sự kiện", values: filters.types }] : []),
+          ...(filters.states.length ? [{ key: "states", label: "Trạng thái", values: filters.states }] : []),
+          ...(filters.start || filters.end ? [{ key: "dates", label: `Thời gian: ${filters.start ? date(filters.start) : "…"} – ${filters.end ? date(filters.end) : "…"}` }] : []),
+        ]
+        return (
+          <BehaviorPanel title="Danh sách sự kiện" note={`${fmt(visible.length)} sự kiện`}
+            actions={<Button onClick={() => setHistory(true)}><History size={15} /> Lịch sử thay đổi</Button>}>
+            <VPToolbar
+              left={
+                <VPSearchInput
+                  value={filters.q}
+                  ariaLabel="Tìm sự kiện"
+                  placeholder="Mã hoặc tên sự kiện…"
+                  onSearch={(q) => {
+                    setFilters((prev) => ({ ...prev, q }))
+                    setDraft((prev) => ({ ...prev, q }))
+                  }}
+                />
+              }
+              right={
+                <VPFilterSheet
+                  open={eventFilterOpen}
+                  onOpenChange={(next) => {
+                    if (next) setDraft(filters)
+                    setEventFilterOpen(next)
+                  }}
+                  activeCount={eventChips.length}
+                  disabled={!!dateError}
+                  onReset={() => setDraft({ ...emptyEventFilters, q: filters.q })}
+                  onApply={() => setFilters({ ...draft, q: filters.q })}
+                >
+                  <CardLookupMultiFilter
+                    label="Công ty PnL"
+                    value={draft.estates}
+                    options={estates}
+                    allLabel="Tất cả công ty PnL"
+                    onChange={(estates) => setDraft({ ...draft, estates })}
+                  />
+                  <VPChipMultiSelect
+                    label="Loại sự kiện"
+                    value={draft.types}
+                    options={eventTypes}
+                    onChange={(types) => setDraft({ ...draft, types })}
+                  />
+                  <VPChipMultiSelect
+                    label="Trạng thái"
+                    value={draft.states}
+                    options={eventStates}
+                    onChange={(states) => setDraft({ ...draft, states })}
+                  />
+                  <Field label="Khoảng ngày diễn ra" error={dateError || undefined}>
+                    <div className="date-range">
+                      <CalendarDays size={15} />
+                      <Input type="date" aria-label="Từ ngày" value={draft.start} onChange={(e) => setDraft({ ...draft, start: e.target.value })} />
+                      <span className="date-arrow"><ArrowRight size={14} /></span>
+                      <Input type="date" aria-label="Đến ngày" value={draft.end} onChange={(e) => setDraft({ ...draft, end: e.target.value })} />
+                    </div>
+                  </Field>
+                </VPFilterSheet>
+              }
+            />
+            <VPActiveFilters
+              keyword={filters.q}
+              chips={eventChips}
+              onEditFilters={() => {
+                setDraft(filters)
+                setEventFilterOpen(true)
+              }}
+              onRemove={(chipKey) => {
+                const next = chipKey === "keyword" ? { ...filters, q: "" }
+                  : chipKey === "dates" ? { ...filters, start: "", end: "" }
+                  : { ...filters, [chipKey]: [] }
+                setFilters(next)
+                setDraft(next)
+              }}
+              onClearAll={() => {
+                setFilters(emptyEventFilters)
+                setDraft(emptyEventFilters)
+              }}
+            />
+            <ParkingTable rows={visible} rowKey={({ id }) => id} empty="Không có sự kiện phù hợp." columns={[
+              { label: "Mã", cell: ({ id }) => id },
+              { label: "Tên sự kiện", cell: ({ name, id }) => <TextLink onClick={() => update({ configEvent: id })}>{name}</TextLink> },
+              { label: "Loại", cell: ({ type }) => type },
+              { label: "Công ty PnL", cell: ({ estate }) => estateName(estate) },
+              { label: "Phạm vi bãi", cell: (event) => <span className="behavior-wrap">{event.sites.map((id) => siteById(id)?.name ?? id).join(", ")}</span> },
+              { label: "Thời gian", cell: eventPeriod },
+              { label: "Trạng thái", cell: (event) => <Badge tone={eventState(event, now) === "Đã diễn ra" ? "gray" : eventState(event, now) === "Đang diễn ra" ? "green" : "blue"}>{eventState(event, now)}</Badge> },
+              { label: "Chú thích", cell: ({ id, name, notes }) => <button type="button"
+                className="parking-link behavior-note-preview" title={notes[0]?.text || "Thêm chú thích"}
+                aria-label={`Chú thích · ${name}`} onClick={() => update({ configNote: id })}>
+                {notes[0]?.text || "Thêm chú thích"}
+              </button> },
+              { label: "Thao tác", cell: (event) => <div className="parking-inline behavior-row-actions">
+                <Button variant="ghost" aria-label={`Sửa ${event.name}`} onClick={() => update({ configEvent: event.id })}><Pencil size={14} /></Button>
+                <Button variant="ghost" aria-label={`Xóa ${event.name}`} onClick={() => setDeleteEvent(event)}><Trash2 size={14} /></Button>
+              </div> },
+            ]} />
+          </BehaviorPanel>
+        )
+      })()}
     </> : <>
-      <LookupFilterPanel label="Bộ lọc Lịch ngày lễ" className="behavior-lookup-panel"
-        pending={holidayFilter.year !== holidayDraft.year || holidayFilter.q !== holidayDraft.q}
-        onApply={() => setHolidayFilter(holidayDraft)} onClear={() => showHolidayYear(holidayFilter.year)}>
-        <div className="filter-grid lookup-filter-primary lookup-filter-row">
-          <Field label="Tìm ngày lễ"><Input type="search" aria-label="Tìm ngày lễ" placeholder="Tên ngày lễ…" value={holidayDraft.q} maxLength={100}
-            onChange={(e) => setHolidayDraft({ ...holidayDraft, q: e.target.value })} /></Field>
-          <Field label="Năm"><Select aria-label="Năm" value={holidayDraft.year} options={years}
-            onChange={(e) => setHolidayDraft({ ...holidayDraft, year: e.target.value })} /></Field>
-        </div>
-      </LookupFilterPanel>
       <BehaviorPanel title="Danh sách ngày lễ" note={`Năm ${holidayFilter.year} · ${fmt(holidays.length)} đợt nghỉ`}
         actions={<Button onClick={() => setHistory(true)}><History size={15} /> Lịch sử thay đổi</Button>}>
+        <VPToolbar
+          left={
+            <VPSearchInput
+              value={holidayFilter.q}
+              ariaLabel="Tìm ngày lễ"
+              placeholder="Tên ngày lễ…"
+              onSearch={(q) => {
+                setHolidayFilter((prev) => ({ ...prev, q }))
+                setHolidayDraft((prev) => ({ ...prev, q }))
+              }}
+            />
+          }
+          right={
+            <VPFilterSheet
+              open={holidayFilterOpen}
+              onOpenChange={(next) => {
+                if (next) setHolidayDraft(holidayFilter)
+                setHolidayFilterOpen(next)
+              }}
+              activeCount={holidayFilter.year !== today.slice(0, 4) ? 1 : 0}
+              onReset={() => setHolidayDraft({ year: today.slice(0, 4), q: holidayFilter.q })}
+              onApply={() => setHolidayFilter({ ...holidayDraft, q: holidayFilter.q })}
+            >
+              <Field label="Năm">
+                <Select
+                  aria-label="Năm"
+                  value={holidayDraft.year}
+                  options={years}
+                  onChange={(e) => setHolidayDraft({ ...holidayDraft, year: e.target.value })}
+                />
+              </Field>
+            </VPFilterSheet>
+          }
+        />
+        <VPActiveFilters
+          keyword={holidayFilter.q}
+          chips={holidayFilter.year !== today.slice(0, 4) ? [{ key: "year", label: `Năm: ${holidayFilter.year}` }] : []}
+          onEditFilters={() => {
+            setHolidayDraft(holidayFilter)
+            setHolidayFilterOpen(true)
+          }}
+          onRemove={(chipKey) => {
+            if (chipKey === "keyword") {
+              setHolidayFilter((prev) => ({ ...prev, q: "" }))
+              setHolidayDraft((prev) => ({ ...prev, q: "" }))
+            } else if (chipKey === "year") {
+              showHolidayYear(today.slice(0, 4))
+            }
+          }}
+          onClearAll={() => showHolidayYear(today.slice(0, 4))}
+        />
       <ParkingTable rows={holidays} rowKey={(rows) => rows[0].id}
         empty={holidayFilter.q ? "Không có ngày lễ phù hợp." : `Chưa khai báo ngày lễ năm ${holidayFilter.year}.`} columns={[
         { label: "Ngày lễ", cell: (rows) => rows[0].name },

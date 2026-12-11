@@ -96,6 +96,8 @@ import type {
 } from "./parking-ui"
 import { adjustmentExport, tripExport } from "./parking-export"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
+import { VPChipMultiSelect, VPChipSingleSelect } from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
 import { prepareTripDayFilter, tripIsBlacklisted, tripLookupOptionKeys, tripLookupScopeKeys, tripLookupValue, tripLookupValues, tripMatchesLookup, tripMatchesScope, tripLookupScope } from "./parking-lookup"
 import { behaviorLookupKeys, clearBehaviorLookup, lookupBandOptions, lookupCutoff, lookupEventOptions, prepareBehaviorLookup } from "./behavior-lookup"
 import { dwellMinutes, fineBandIndex, hourLabel, tripEvents, tripGuest, tripVehicle } from "./behavior-model"
@@ -637,6 +639,524 @@ export function TripAdvancedFilterButton({
     </>
   )
 }
+const tripStateOptions = [
+  { value: "missing-exit", label: "Chưa ghi nhận giờ ra" },
+  { value: "Đang trong bãi", label: "Đang trong bãi tại mốc tra cứu" },
+  { value: "Đã ra", label: "Đã ra tại mốc tra cứu" },
+] as const
+
+export function buildTripLookupMeta({
+  params,
+  data,
+  services = [],
+  events = [],
+  revenueState,
+}: {
+  params: URLSearchParams
+  data?: ParkingReportData | null
+  services?: readonly ManagedService[]
+  events?: BehaviorEvent[]
+  revenueState?: RevenueState
+}) {
+  const mode = tripLookupMode(params)
+  const metric = params.get("reportMetric") || mode
+  const contextLabels: Record<string, string> = {
+    incoming: "Xe vào bãi trong khoảng ngày đã chọn",
+    outgoing: "Xe ra khỏi bãi trong khoảng ngày đã chọn",
+    opening: "Xe có mặt tại thời điểm đầu kỳ",
+    closing: "Xe có mặt tại thời điểm chốt",
+    parked: "Lượt xe dùng tính tỷ lệ lấp đầy",
+    planned: "Lượt xe dùng tính tỷ lệ đạt kế hoạch",
+    nightly: "Lượt qua đêm · khung giờ 02:00–05:00",
+    unusual: "Xe vãng lai đỗ vượt ngưỡng cảnh báo",
+    duration: "Xe đã ra dùng tính thời gian đỗ",
+    issue: "Lượt xe cần kiểm tra tại làn",
+    deficit: "Xe ra chưa thu đủ phí",
+    exceeded: "Xe có mặt khi bãi vượt sức chứa",
+  }
+  const behaviorContext = params.get("bContext")
+  const revenueActive = isTripRevenueView(params)
+  const context =
+    behaviorContext ||
+    (metric && contextLabels[metric]) ||
+    (params.get("night") === "1" ? "Xe có qua đêm" : "") ||
+    (revenueActive && params.get("amount")
+      ? `Đối chiếu doanh thu · ${measureOptions.find((o) => o.value === params.get("amount"))?.label ?? params.get("amount")}`
+      : "")
+  const bucket = Number(params.get("durationGroup"))
+  const details = [
+    ...(!behaviorContext && !revenueActive && hasLookupHours(mode)
+      ? [
+          mode !== "closing" ? `Từ ${params.get("hourStart") || "00:00"} ngày đầu kỳ` : "",
+          mode !== "opening"
+            ? params.get("hourEnd")
+              ? `Đến ${params.get("hourEnd")} ngày cuối kỳ`
+              : "Đến hết ngày cuối kỳ"
+            : "",
+        ]
+      : []),
+    Number.isInteger(bucket) &&
+    bucket >= 1 &&
+    bucket <= durationGroups.length &&
+    (mode === "outgoing" || mode === "duration")
+      ? durationGroups[bucket - 1]
+      : "",
+    mode === "nightly" ? "Mỗi dòng là một xe trong một đêm; một xe có thể có nhiều dòng." : "",
+    params.has("bExact") ? `Lưu trú ${params.get("bExact")} phút` : "",
+    params.has("bFrom") || params.has("bTo")
+      ? `Lưu trú ${params.get("bFrom") ?? "0"}–${params.get("bTo") ? `${params.get("bTo")} phút` : "trở lên"}`
+      : "",
+    params.has("bHour") ? `Giờ vào ${hourLabel(Number(params.get("bHour")))}` : "",
+    params.has("bExitHour") ? `Giờ ra ${hourLabel(Number(params.get("bExitHour")))}` : "",
+    params.has("bDays") ? `${params.get("bDays")!.split(",").length} ngày được đối chiếu` : "",
+    params.has("bPlate") ? `Biển số ${params.get("bPlate")}` : "",
+    params.has("bValidPlate") ? "Chỉ lượt có biển số hợp lệ" : "",
+  ].filter(Boolean)
+
+  const eventChoices = lookupEventOptions(events)
+  const selectedStates = tripLookupValues(params, "state")
+  const selectedGroups = tripLookupValues(params, "group")
+  const selectedAlerts = tripLookupValues(params, "alert")
+  const selectedLanes = tripLookupValues(params, "lane")
+  const selectedLanesIn = tripLookupValues(params, "laneIn")
+  const selectedLanesOut = tripLookupValues(params, "laneOut")
+  const selectedOpenModesIn = tripLookupValues(params, "openModeIn")
+  const selectedOpenModesOut = tripLookupValues(params, "openModeOut")
+  const selectedServices = tripLookupValues(params, "service")
+  const blacklisted = params.get("blacklisted") ?? ""
+  const selectedDayKinds = tripLookupValues(params, "dayKind")
+  const selectedEvents = params.get("bEvent")?.split(",").filter(Boolean) ?? []
+  const selectedDurations = params.get("bDuration")?.split(",").filter(Boolean) ?? []
+  const serviceNameById = new Map<string, string>(services.map((svc) => [svc.id, svc.name]))
+  for (const trip of data?.periodTrips ?? []) {
+    if (trip.serviceId && !serviceNameById.has(trip.serviceId)) {
+      serviceNameById.set(trip.serviceId, trip.serviceName || trip.serviceId)
+    }
+  }
+  const openModeChipText = (values: string[]) =>
+    values.map((value) => tripOpenModeLabels[value as TripOpenMode] ?? value).join(", ")
+
+  const chips: VPActiveFilterChip[] = [
+    ...(selectedStates.length
+      ? [{
+          key: "state",
+          label: "Trạng thái lượt xe",
+          values: selectedStates.map(
+            (v) => tripStateOptions.find((o) => o.value === v)?.label ?? v,
+          ),
+        }]
+      : []),
+    ...(selectedGroups.length
+      ? [{ key: "group", label: "Loại khách", values: selectedGroups }]
+      : []),
+    ...(selectedLanesIn.length
+      ? [{ key: "laneIn", label: `Làn vào: ${selectedLanesIn.join(", ")}` }]
+      : []),
+    ...(selectedLanesOut.length
+      ? [{ key: "laneOut", label: `Làn ra: ${selectedLanesOut.join(", ")}` }]
+      : []),
+    ...(selectedLanes.length
+      ? [{ key: "lane", label: `Làn xe: ${selectedLanes.join(", ")}` }]
+      : []),
+    ...(selectedOpenModesIn.length
+      ? [{ key: "openModeIn", label: `Chế độ mở chiều vào: ${openModeChipText(selectedOpenModesIn)}` }]
+      : []),
+    ...(selectedOpenModesOut.length
+      ? [{ key: "openModeOut", label: `Chế độ mở chiều ra: ${openModeChipText(selectedOpenModesOut)}` }]
+      : []),
+    ...(selectedServices.length
+      ? [{
+          key: "service",
+          label: `Gói dịch vụ: ${selectedServices.map((id) => serviceNameById.get(id) ?? id).join(", ")}`,
+        }]
+      : []),
+    ...(blacklisted
+      ? [{
+          key: "blacklisted",
+          label: `Danh sách đen: ${blacklisted === "yes" ? "Có" : blacklisted === "no" ? "Không" : blacklisted}`,
+        }]
+      : []),
+    ...(selectedAlerts.length
+      ? [{ key: "alert", label: `Cảnh báo: ${selectedAlerts.map(tripAlertLabel).join(", ")}` }]
+      : []),
+    ...(selectedDayKinds.length
+      ? [{ key: "dayKind", label: `Loại ngày: ${selectedDayKinds.join(", ")}` }]
+      : []),
+    ...(selectedEvents.length
+      ? [{
+          key: "bEvent",
+          label: `Sự kiện: ${selectedEvents.map((id) => eventChoices.find((o) => o.value === id)?.label ?? id).join(", ")}`,
+        }]
+      : []),
+    ...(selectedDurations.length
+      ? [{
+          key: "bDuration",
+          label: `Lưu trú: ${selectedDurations.map((id) => lookupBandOptions.find((o) => o.value === id)?.label ?? id).join(", ")}`,
+        }]
+      : []),
+    ...(revenueActive
+      ? [
+          { key: "revView", label: "Mốc ngày: Ngày doanh thu" },
+          ...revenueTripViewKeys
+            .filter((key) => Boolean(params.get(key)))
+            .map((key) => {
+              const raw = params.get(key)!
+              const labelText =
+                key === "source"
+                  ? revenueSelectionLabel(
+                      raw,
+                      (v) =>
+                        revenueSourceChoices.find((o) => o.value === v)?.label ??
+                        sources[v as keyof typeof sources] ??
+                        v,
+                    )
+                  : key === "balance"
+                    ? revenueBalanceChoices.find((o) => o.value === raw)?.label ?? raw
+                    : key === "amount"
+                      ? measureOptions.find((o) => o.value === raw)?.label ?? raw
+                      : key === "closeStatus"
+                        ? revenueCloseChoices.find((o) => o.value === raw)?.label ?? raw
+                        : key === "policy"
+                          ? raw === "*"
+                            ? "Có áp dụng miễn / giảm"
+                            : revenueValues(raw).length > 2
+                              ? `${revenueValues(raw).length} mã chính sách / voucher`
+                              : revenueSelectionLabel(
+                                  raw,
+                                  (v) => revenueState?.policies.find((p) => p.code === v)?.name ?? v,
+                                )
+                          : key === "unit"
+                            ? revenueSelectionLabel(
+                                raw,
+                                (v) =>
+                                  (revenueState
+                                    ? revenueUnits(revenueState).find((u) => u.id === v)?.name
+                                    : undefined) ?? v,
+                              )
+                            : key === "review"
+                              ? "Cần kiểm tra miễn / giảm"
+                              : key === "countOnly"
+                                ? "Chỉ lượt gửi xe"
+                                : key === "freeOnly"
+                                  ? "Chỉ lượt miễn toàn bộ"
+                                  : raw
+              return { key, label: `${revenueChipLabels[key]}: ${labelText}` }
+            }),
+        ]
+      : []),
+  ]
+
+  const removePatchFor = (key: string): Record<string, string | null> => {
+    if (key === "bDuration") return { bDuration: null, bFrom: null, bTo: null, bExact: null }
+    if (key === "revView") return { ...clearRevenueParams }
+    return { [key]: null }
+  }
+
+  return { chips, context, details, revenueActive, removePatchFor }
+}
+
+export function TripLookupContextBanner({
+  params,
+  applyChip,
+  data,
+  services = [],
+  events = [],
+  revenueState,
+}: {
+  params: URLSearchParams
+  applyChip: UpdateParams
+  data?: ParkingReportData | null
+  services?: readonly ManagedService[]
+  events?: BehaviorEvent[]
+  revenueState?: RevenueState
+}) {
+  const { context, details, revenueActive } = buildTripLookupMeta({
+    params,
+    data,
+    services,
+    events,
+    revenueState,
+  })
+  if (!context && params.get("adjustment") !== "1") return null
+  return (
+    <div className="parking-lookup-context" role="status">
+      <div>
+        <strong>
+          Đang xem:{" "}
+          {params.get("adjustment") === "1"
+            ? "Bản cập nhật sau khi chốt số liệu"
+            : context}
+        </strong>
+        {!!details.length && <p>{details.join(" · ")}</p>}
+      </div>
+      <Button
+        variant="link"
+        onClick={() =>
+          applyChip({
+            ...clearTripLookup,
+            ...clearBehaviorLookup,
+            ...(revenueActive ? clearRevenueParams : {}),
+            night: null,
+            adjustment: null,
+            ...(params.has("reportMetric")
+              ? { state: null, alert: null, group: null }
+              : {}),
+          })
+        }
+      >
+        Bỏ điều kiện đối chiếu
+      </Button>
+    </div>
+  )
+}
+
+export function TripSheetFields({
+  params,
+  update,
+  data,
+  services = [],
+  events = [],
+  revenueState,
+}: {
+  params: URLSearchParams
+  update: UpdateParams
+  data?: ParkingReportData | null
+  services?: readonly ManagedService[]
+  events?: BehaviorEvent[]
+  revenueState?: RevenueState
+}) {
+  const scope = tripLookupScope(params)
+  const scopedTrips = (data?.periodTrips ?? []).filter(
+    (trip) =>
+      (!scope.estates.length || scope.estates.includes(siteById(trip.site)?.estate ?? "")) &&
+      (!scope.sites.length || scope.sites.includes(trip.site)),
+  )
+  const selectedStates = tripLookupValues(params, "state")
+  const selectedGroups = tripLookupValues(params, "group")
+  const selectedLanesIn = tripLookupValues(params, "laneIn")
+  const selectedLanesOut = tripLookupValues(params, "laneOut")
+  const openModeIn = tripLookupValues(params, "openModeIn")[0] ?? ""
+  const openModeOut = tripLookupValues(params, "openModeOut")[0] ?? ""
+  const selectedServices = tripLookupValues(params, "service")
+  const blacklisted = params.get("blacklisted") ?? ""
+  const alerts = tripLookupValues(params, "alert")
+  const dayKinds = tripLookupValues(params, "dayKind")
+  const selectedEvents = params.get("bEvent")?.split(",").filter(Boolean) ?? []
+  const revDate = params.get("revView") === "1"
+  const source = params.get("source") ?? ""
+  const balance = params.get("balance") ?? ""
+  const currentAmount = params.get("amount") ?? ""
+  const paymentMethod = paymentMethodValues.includes(currentAmount) ? currentAmount : ""
+  const reason = params.get("reason") ?? ""
+  const showLossReason = balance === "lost" || Boolean(reason)
+
+  const lanesIn = [
+    ...new Set(
+      ["Làn vào 1", "Làn vào 2", ...selectedLanesIn, ...scopedTrips.map((trip) => trip.laneIn)].filter(Boolean),
+    ),
+  ].sort((a, b) => a.localeCompare(b, "vi", { numeric: true }))
+  const lanesOut = [
+    ...new Set(
+      [
+        "Làn ra 1",
+        "Làn ra 2",
+        ...selectedLanesOut,
+        ...scopedTrips.filter((trip) => trip.exited != null).map((trip) => trip.laneOut),
+      ].filter(Boolean),
+    ),
+  ].sort((a, b) => a.localeCompare(b, "vi", { numeric: true }))
+  const serviceMap = new Map<string, string>()
+  for (const svc of services) {
+    if (serviceInTripScope(svc, scope) || selectedServices.includes(svc.id)) {
+      serviceMap.set(svc.id, svc.name)
+    }
+  }
+  for (const trip of scopedTrips) {
+    if (trip.serviceId && !serviceMap.has(trip.serviceId)) {
+      serviceMap.set(trip.serviceId, trip.serviceName || trip.serviceId)
+    }
+  }
+  for (const id of selectedServices) {
+    if (!serviceMap.has(id)) serviceMap.set(id, id)
+  }
+  const serviceChoices = [...serviceMap.entries()]
+    .map(([value, label]) => ({ value, label }))
+    .sort((a, b) => a.label.localeCompare(b.label, "vi", { numeric: true }))
+  const alertChoices = [
+    ...tripAlertOptions,
+    ...(alerts.includes(overCapacityTripAlert.value)
+      ? [{ value: overCapacityTripAlert.value, label: tripAlertLabel(overCapacityTripAlert.value) }]
+      : []),
+  ]
+  const eventChoices = lookupEventOptions(events)
+
+  const updateRevenue = (patch: Record<string, string | null>) => {
+    const nextRevView = patch.revView !== undefined ? patch.revView : params.get("revView")
+    const nextSource = patch.source !== undefined ? patch.source : source
+    const nextBalance = patch.balance !== undefined ? patch.balance : balance
+    const nextAmount = patch.amount !== undefined ? patch.amount : currentAmount
+    const nextReason = patch.reason !== undefined ? patch.reason : reason
+    const hasExtraRev = ["shift", "policy", "review", "unit", "unitType", "countOnly", "freeOnly", "closeStatus"].some(
+      (k) => Boolean(params.get(k)),
+    )
+    const hasRev = Boolean(
+      revenueState && (nextRevView === "1" || nextSource || nextBalance || nextAmount || nextReason || hasExtraRev),
+    )
+    update({
+      ...patch,
+      revView: hasRev ? "1" : null,
+      ...(hasRev ? { hourStart: null, hourEnd: null, tripMode: null, reportMetric: null } : {}),
+    })
+  }
+
+  return (
+    <>
+      <VPChipMultiSelect
+        label="Trạng thái lượt xe"
+        value={selectedStates}
+        options={tripStateOptions}
+        note={
+          selectedStates.includes("missing-exit")
+            ? "Chưa ghi nhận giờ ra: lượt đã vào và hiện chưa có giờ ra."
+            : undefined
+        }
+        onChange={(values) => update({ state: tripLookupValue(values) })}
+      />
+      <VPChipMultiSelect
+        label="Loại khách"
+        value={selectedGroups}
+        options={parkingGroups}
+        onChange={(values) => update({ group: tripLookupValue(values) })}
+      />
+      <div className="vp-sheet-section-title">Vận hành &amp; kiểm soát làn</div>
+      <CardLookupMultiFilter
+        label="Làn vào"
+        allLabel="Tất cả làn vào"
+        value={selectedLanesIn}
+        options={lanesIn.map((value) => ({ value, label: value }))}
+        searchPlaceholder={lanesIn.length > 6 ? "Tìm theo tên làn vào" : undefined}
+        onChange={(values) => update({ laneIn: tripLookupValue(values), ...(values.length ? { lane: null } : {}) })}
+      />
+      <CardLookupMultiFilter
+        label="Làn ra"
+        allLabel="Tất cả làn ra"
+        value={selectedLanesOut}
+        options={lanesOut.map((value) => ({ value, label: value }))}
+        searchPlaceholder={lanesOut.length > 6 ? "Tìm theo tên làn ra" : undefined}
+        onChange={(values) => update({ laneOut: tripLookupValue(values), ...(values.length ? { lane: null } : {}) })}
+      />
+      <VPChipSingleSelect
+        label="Chế độ mở chiều vào"
+        value={openModeIn}
+        options={tripOpenModes.map((value) => ({ value, label: tripOpenModeLabels[value] }))}
+        onChange={(value) => update({ openModeIn: value || null })}
+      />
+      <VPChipSingleSelect
+        label="Chế độ mở chiều ra"
+        value={openModeOut}
+        options={tripOpenModes.map((value) => ({ value, label: tripOpenModeLabels[value] }))}
+        onChange={(value) => update({ openModeOut: value || null })}
+      />
+      <CardLookupMultiFilter
+        label="Gói dịch vụ"
+        allLabel="Tất cả gói dịch vụ"
+        value={selectedServices}
+        options={serviceChoices}
+        searchPlaceholder="Tìm theo tên dịch vụ"
+        emptyMessage="Không có dịch vụ phù hợp."
+        onChange={(values) => update({ service: tripLookupValue(values) })}
+      />
+      <VPChipSingleSelect
+        label="Danh sách đen"
+        value={blacklisted}
+        options={[
+          { value: "yes", label: "Có" },
+          { value: "no", label: "Không" },
+        ]}
+        onChange={(value) => update({ blacklisted: value || null })}
+      />
+      <CardLookupMultiFilter
+        label="Cảnh báo"
+        allLabel="Tất cả cảnh báo"
+        value={alerts}
+        options={alertChoices}
+        onChange={(values) => update({ alert: tripLookupValue(values) })}
+      />
+      <VPChipMultiSelect
+        label="Loại ngày"
+        value={dayKinds}
+        options={dayTypes}
+        onChange={(values) => update({ dayKind: tripLookupValue(values) })}
+      />
+      <CardLookupMultiFilter
+        label="Sự kiện"
+        allLabel="Tất cả sự kiện"
+        value={selectedEvents}
+        options={eventChoices}
+        onChange={(values) => update({ bEvent: values.join(",") || null })}
+      />
+      {revenueState ? (
+        <>
+          <div className="vp-sheet-section-title">Doanh thu &amp; thanh toán</div>
+          <Field
+            label="Mốc ngày lọc"
+            hint="Ngày doanh thu tính theo giờ chốt của công ty PnL (mặc định 07:00 – 07:00)."
+          >
+            <Select
+              value={revDate ? "revenue" : "operation"}
+              options={[
+                { value: "operation", label: "Theo xe có mặt (Vận hành)" },
+                { value: "revenue", label: "Theo ngày doanh thu" },
+              ]}
+              onChange={(e) =>
+                updateRevenue({ revView: e.target.value === "revenue" ? "1" : null })
+              }
+            />
+          </Field>
+          <Field label="Nguồn thu">
+            <Select
+              value={source}
+              options={revenueSourceChoices}
+              onChange={(e) => updateRevenue({ source: e.target.value || null })}
+            />
+          </Field>
+          <Field label="Tình trạng thu tiền">
+            <Select
+              value={balance}
+              options={revenueBalanceChoices}
+              onChange={(e) =>
+                updateRevenue({
+                  balance: e.target.value || null,
+                  ...(e.target.value !== "lost" ? { reason: null } : {}),
+                })
+              }
+            />
+          </Field>
+          {showLossReason ? (
+            <Field label="Lý do thất thu">
+              <Select
+                value={reason}
+                options={[
+                  allOption("Tất cả lý do"),
+                  ...lossReasons.map((value) => ({ value, label: value })),
+                ]}
+                onChange={(e) => updateRevenue({ reason: e.target.value || null })}
+              />
+            </Field>
+          ) : null}
+          <Field label="Phương thức thanh toán">
+            <Select
+              value={paymentMethod}
+              options={paymentMethodChoices}
+              onChange={(e) => updateRevenue({ amount: e.target.value || null })}
+            />
+          </Field>
+        </>
+      ) : null}
+    </>
+  )
+}
+
 export function TripLookupFields({
   params,
   update,
@@ -1240,7 +1760,7 @@ export function ParkingTripList({
                             })
                           }
                         >
-                          Xem khoản thu ngoài lượt
+                          Xem Doanh thu tổng hợp
                         </TextLink>
                       </>
                     )}
@@ -1847,6 +2367,7 @@ export function ParkingTripDetail({
         <Heading>Thông tin chung</Heading>
         <dl className="trip-info-grid">
           {[
+            ["Mã lượt gửi", trip.id],
             ["Mã thẻ / vé", trip.ticket || "—"],
             ["Biển số", trip.plate || "—"],
             ["Loại xe", tripVehicleDisplay(trip)],

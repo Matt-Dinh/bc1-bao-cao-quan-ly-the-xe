@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import type { ReactNode } from "react"
 import { Download, Pencil, Plus } from "lucide-react"
 import { Badge, Button, Overlay } from "./ui"
 import { normalize } from "./data"
-import { allowedSites, displayTime, siteById, vnNow } from "./parking-model"
+import { allowedSites, canOpen, dayAt, displayTime, siteById, vnNow } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
 import { TextLink } from "./parking-ui"
 import type { ExportParking, ExportRow, UpdateParams } from "./parking-ui"
@@ -15,17 +15,17 @@ import { benefitText, codeLabel, readVoucherBaseline, readVoucherScope, saveMerc
 import type { BillVoucher, Merchant, VoucherBaseline } from "./voucher-baseline"
 import "./voucher-baseline.css"
 
-export default function VoucherManagement({ access, params, update, exportFile, actor, notify, onDirty, headerActions }: {
+export default function VoucherManagement({ access, params, update, exportFile, actor, notify, onDirty, headerActions, openParking }: {
   access: ParkingAccess; params: URLSearchParams; update: UpdateParams; exportFile: ExportParking; actor: string
   notify: (message: string) => void; onDirty: (dirty: boolean) => void
   headerActions?: (actions: ReactNode) => ReactNode
+  openParking?: (trip: string, day: string) => void
 }) {
   const [state, setState] = useState(readVoucherBaseline)
   const [cancelBill, setCancelBill] = useState<BillVoucher | null>(null), [cancelMerchant, setCancelMerchant] = useState<Merchant | null>(null)
   const page = ["sources", "units", "history", "report"].includes(params.get("voucherTab") || "") ? params.get("voucherTab")! : "sources"
   const scope = readVoucherScope(params, page), sites = allowedSites(access), siteIds = new Set(sites.map((row) => row.id))
   const editable = ["admin", "manager"].includes(access.role)
-  useEffect(() => { try { if (!localStorage.getItem(voucherStorageKey)) localStorage.setItem(voucherStorageKey, JSON.stringify(state)) } catch { /* Keep the preview readable when storage is unavailable. */ } }, [])
   const commit = (change: (latest: VoucherBaseline) => VoucherBaseline) => {
     try {
       const raw = localStorage.getItem(voucherStorageKey), latest = raw ? JSON.parse(raw) as VoucherBaseline : state
@@ -77,7 +77,12 @@ export default function VoucherManagement({ access, params, update, exportFile, 
         renderCell={(row, column) => column === "Tên gian hàng" ? <TextLink onClick={() => openMerchant(row.id)}>{row.name}</TextLink> : column === "Trạng thái" ? <Badge tone={row.active ? "green" : "neutral"}>{row.active ? "Hoạt động" : "Không hoạt động"}</Badge>
           : column === "Thao tác" && editable ? <div className="parking-inline"><Button onClick={() => openMerchant(row.id)}><Pencil size={14} />Sửa</Button>{row.active && <Button onClick={() => setCancelMerchant(row)}>Ngừng hoạt động</Button>}</div> : undefined} />}
       {page === "history" && <VoucherTable key="history" tableKey="history" rows={history} data={historyData} columns={["Thời gian", "Mã voucher", "Bill ID", "Tên voucher", "Biển số", "ID lượt gửi", "Gian hàng", "Trạng thái", "Loại voucher", "Quyền ưu đãi", "Hiệu lực", "Thời gian áp dụng", "Khấu trừ"]} rowKey={(row) => row.id} params={params} update={update} required="Mã voucher" empty="Không tìm thấy lịch sử voucher phù hợp"
-        renderCell={(row, column) => column === "Trạng thái" ? <Badge tone={row.code.canceled ? "red" : row.use?.status === "USED" ? "green" : "neutral"}>{codeLabel(state, row.code, row.use)}</Badge> : undefined} />}
+        renderCell={(row, column) => {
+          if (column === "Trạng thái") return <Badge tone={row.code.canceled ? "red" : row.use?.status === "USED" ? "green" : "neutral"}>{codeLabel(state, row.code, row.use)}</Badge>
+          const usage = row.use
+          if (column === "ID lượt gửi" && usage?.session.startsWith("LX-BA-") && openParking && canOpen(access, "parking-trips"))
+            return <TextLink onClick={() => openParking(usage.session, dayAt(usage.at))}>{usage.session}</TextLink>
+        }} />}
     </section>}
     {cancelBill && <Overlay title="Hủy voucher?" onClose={() => setCancelBill(null)} footer={<><Button onClick={() => setCancelBill(null)}>Quay lại</Button><Button variant="primary" onClick={() => { if (commit((latest) => setBillActive(latest, cancelBill, false, access, actor))) { setCancelBill(null); notify("Đã hủy voucher") } }}>Xác nhận hủy</Button></>}>
       Voucher của bill {cancelBill.reference} và các mã voucher con còn hiệu lực sẽ bị hủy, không thể hoàn tác.<div className="parking-banner warning">Toàn bộ mã voucher chưa dùng của hóa đơn sẽ bị hủy ngay và không khôi phục được — bật lại hóa đơn không sinh lại các mã đã hủy.</div>

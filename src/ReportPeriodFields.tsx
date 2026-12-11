@@ -1,14 +1,13 @@
 import { ArrowRight, CalendarDays } from "lucide-react"
 import type { ReactNode } from "react"
-import { Button, Field, Input } from "./ui"
+import { Field, Input } from "./ui"
+import {
+  VPQuickRangeTabs,
+  matchStandardPreset,
+  standardPeriodPresets,
+} from "./FilterUI"
 
 type Period = { start: string; end: string }
-
-function daysBefore(day: string, count: number) {
-  const value = new Date(`${day}T00:00:00Z`)
-  value.setUTCDate(value.getUTCDate() - count)
-  return value.toISOString().slice(0, 10)
-}
 
 export default function ReportPeriodFields({
   period,
@@ -29,15 +28,9 @@ export default function ReportPeriodFields({
   onChange: (period: Period) => void
   children?: ReactNode
 }) {
-  const monthStart = `${max.slice(0, 7)}-01`
-  const lastMonthEnd = daysBefore(monthStart, 1)
-  const presets = [
-    { label: "Tháng này", start: monthStart, end: max },
-    { label: "Tháng trước", start: `${lastMonthEnd.slice(0, 7)}-01`, end: lastMonthEnd },
-    { label: "7 ngày trước", start: daysBefore(max, 6), end: max },
-  ]
+  const presets = standardPeriodPresets(max)
   return (
-    <>
+    <div className="vp-sheet-period-block">
       <div className="date-field">
         <Field label={label} required error={error || undefined}>
           <div className="date-range">
@@ -51,13 +44,14 @@ export default function ReportPeriodFields({
         </Field>
       </div>
       {children}
-      <div className="quick-dates">
-        {presets.map(({ label, start, end }) => {
-          const selected = period.start === start && period.end === end
-          return <Button key={label} variant="ghost" aria-pressed={selected}
-            className={selected ? "quick-selected" : ""} onClick={() => onChange({ start, end })}>{label}</Button>
-        })}
-      </div>
-    </>
+      <VPQuickRangeTabs
+        options={presets}
+        value={matchStandardPreset(period, max)}
+        onChange={(key) => {
+          const found = presets.find((item) => item.key === key)
+          if (found) onChange({ start: found.start, end: found.end })
+        }}
+      />
+    </div>
   )
 }

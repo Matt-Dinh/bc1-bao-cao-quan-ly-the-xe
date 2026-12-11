@@ -13,7 +13,15 @@ import {
   Upload,
 } from "lucide-react"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
-import LookupFilterPanel, { lookupMatchHint } from "./LookupFilterPanel"
+import {
+  VPActiveFilters,
+  VPChipMultiSelect,
+  VPChipSingleSelect,
+  VPFilterSheet,
+  VPSearchInput,
+  VPToolbar,
+} from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
 import {
   Badge,
   Button,
@@ -156,6 +164,7 @@ export default function ParkingDeclarations({
   const status = params.get("configStatus") || ""
   const vehicle = params.get("configVehicle") || ""
   const [filterDraft, setFilterDraft] = useState({ estate, site, search, status, vehicle })
+  const [filterOpen, setFilterOpen] = useState(false)
   useEffect(() => setFilterDraft({ estate, site, search, status, vehicle }), [estate, site, search, status, vehicle])
   const pendingFilters = Object.entries({ estate, site, search, status, vehicle }).some(([key, value]) => filterDraft[key as keyof typeof filterDraft] !== value)
   const setFilter = (key: keyof typeof filterDraft, value: string) => setFilterDraft((current) => ({
@@ -183,7 +192,7 @@ export default function ParkingDeclarations({
     const draft = row
       ? editDraft(row)
       : newDraft(
-          sites.filter((site) => !estate || site.estate === estate)[0]?.id,
+          site || sites.filter((item) => !estate || item.estate === estate)[0]?.id,
           estate || access.estate,
         )
     setSubmitted(false)
@@ -512,7 +521,7 @@ export default function ParkingDeclarations({
   }
   if (editor && draft && kind === "schedules")
     return (
-      <>
+      <div>
         <ParkingHeading
           title={editorTitle}
           group="Quản lý chỗ đỗ / Sức chứa và kế hoạch bãi xe"
@@ -606,7 +615,7 @@ export default function ParkingDeclarations({
             }}
           />
         )}
-      </>
+      </div>
     )
 
   const exportData = (row: Declaration): ExportRow => {
@@ -661,7 +670,7 @@ export default function ParkingDeclarations({
           : configuration
             ? "Công ty PnL"
             : "Bãi xe",
-      cell: label,
+      cell: (row) => label(row),
     },
     ...(kind === "capacities" || kind === "plans"
       ? [
@@ -962,8 +971,40 @@ export default function ParkingDeclarations({
     setFilterDraft(cleared)
     applyFilters(cleared)
   }
-  return (
+  const headingActions = (
     <>
+      {editable && importKind && (
+        <Button
+          onClick={() => {
+            setBatch([])
+            setUploadError("")
+            setSelectedFile(null)
+            setUpload(true)
+          }}
+        >
+          <Upload size={15} /> Tải lên
+        </Button>
+      )}
+      {canExport(access) && (
+        <ExportButton
+          onClick={() =>
+            exportFile(
+              configuration ? "ThamSoChoDo" : "SucChuaVaKeHoach",
+              () => ({ [declarationLabels[kind]]: rows.map(exportData) }),
+              rows.length,
+            )
+          }
+        />
+      )}
+      {editable && (
+        <Button variant="primary" onClick={() => start()}>
+          <Plus size={15} /> Thêm mới
+        </Button>
+      )}
+    </>
+  )
+  return (
+    <div>
       <ParkingHeading
         title={title}
         group={configuration ? "Cấu hình" : "Quản lý chỗ đỗ"}
@@ -973,38 +1014,7 @@ export default function ParkingDeclarations({
             ? "Thiết lập ngưỡng cảnh báo xe đỗ quá thời gian quy định theo từng công ty PnL."
             : undefined
         }
-        actions={
-          <>
-            {editable && importKind && (
-              <Button
-                onClick={() => {
-                  setBatch([])
-                  setUploadError("")
-                  setSelectedFile(null)
-                  setUpload(true)
-                }}
-              >
-                <Upload size={15} /> Tải lên
-              </Button>
-            )}
-            {canExport(access) && (
-              <ExportButton
-                onClick={() =>
-                  exportFile(
-                    configuration ? "ThamSoChoDo" : "SucChuaVaKeHoach",
-                    () => ({ [declarationLabels[kind]]: rows.map(exportData) }),
-                    rows.length,
-                  )
-                }
-              />
-            )}
-            {editable && (
-              <Button variant="primary" onClick={() => start()}>
-                <Plus size={15} /> Thêm mới
-              </Button>
-            )}
-          </>
-        }
+        actions={headingActions}
       />
       {configuration && (
         <div className="settings-info">
@@ -1013,81 +1023,6 @@ export default function ParkingDeclarations({
             Công ty PnL chưa khai báo ngưỡng riêng dùng mặc định <strong>72 giờ</strong>. Thay đổi chỉ áp dụng từ ngày hiệu lực. Lịch ngày lễ tết dùng chung cho báo cáo chỗ đỗ được quản lý tại <strong>Sự kiện và ngày lễ → Ngày lễ</strong>.
           </span>
         </div>
-      )}
-      {configuration ? (
-        <LookupFilterPanel
-          label="Bộ lọc Tham số chỗ đỗ"
-          pending={pendingFilters}
-          onApply={() => applyFilters()}
-          onClear={clearFilters}
-        >
-          <div className="filter-grid config-filter-grid">
-            <Field label="Tìm kiếm">
-              <Input
-                type="search"
-                aria-label="Tìm khai báo"
-                maxLength={100}
-                placeholder="Tên công ty PnL, ghi chú…"
-                value={filterDraft.search}
-                onChange={(event) => setFilter("search", event.target.value)}
-              />
-            </Field>
-            <CardLookupMultiFilter
-              label="Công ty PnL"
-              value={splitParam(filterDraft.estate)}
-              allLabel="Tất cả công ty PnL"
-              options={estateOptions.map((item) => ({ value: item.id, label: item.name }))}
-              onChange={(values) => setFilter("estate", values.join("|"))}
-            />
-            <CardLookupMultiFilter
-              label="Trạng thái"
-              value={splitParam(filterDraft.status)}
-              allLabel="Tất cả trạng thái"
-              options={statuses.map((value) => ({ value, label: value }))}
-              onChange={(values) => setFilter("status", values.join("|"))}
-            />
-          </div>
-          <p className="lookup-multi-hint">{lookupMatchHint}</p>
-        </LookupFilterPanel>
-      ) : (
-        <Form className="panel filter-panel parking-filter-panel" onSubmit={(event) => {
-          event.preventDefault()
-          applyFilters()
-        }}>
-          <div className="filter-heading">
-            <span><ListFilter size={16} /><strong>Bộ lọc</strong>{pendingFilters && <span className="filter-pending">Chưa áp dụng</span>}</span>
-            <Button variant="ghost" onClick={clearFilters}>Xóa bộ lọc</Button>
-          </div>
-          <div className="filter-grid">
-            <Field label="Công ty PnL">
-              <Select aria-label="Công ty PnL" value={filterDraft.estate}
-                options={[allOption("Tất cả công ty PnL"), ...estateOptions.map((item) => ({ value: item.id, label: item.name }))]}
-                onChange={(event) => setFilter("estate", event.target.value)} />
-            </Field>
-            <Field label="Bãi xe">
-              <Select aria-label="Bãi xe" value={filterDraft.site}
-                options={[allOption("Tất cả bãi xe"), ...sites.filter((item) => !filterDraft.estate || item.estate === filterDraft.estate)
-                  .map((item) => ({ value: item.id, label: item.label }))]}
-                onChange={(event) => setFilter("site", event.target.value)} />
-            </Field>
-            <Field label="Phương tiện" hint={!importKind ? "Áp dụng cho sức chứa và kế hoạch." : undefined}>
-              <Select aria-label="Phương tiện" disabled={!importKind} value={filterDraft.vehicle}
-                options={[allOption("Tất cả phương tiện"), ...parkingVehicles]}
-                onChange={(event) => setFilter("vehicle", event.target.value)} />
-            </Field>
-            <Field label="Trạng thái">
-              <Select aria-label="Trạng thái" value={filterDraft.status} options={[allOption("Tất cả trạng thái"), ...statuses]}
-                onChange={(event) => setFilter("status", event.target.value)} />
-            </Field>
-          </div>
-          <div className="filter-second-row">
-            <Field label="Tên bãi xe">
-              <Input type="search" aria-label="Tìm khai báo" maxLength={100} placeholder="Tìm tên bãi xe"
-                value={filterDraft.search} onChange={(event) => setFilter("search", event.target.value)} />
-            </Field>
-            <div className="run-report"><Button type="submit" variant="primary"><Search size={16} /> Áp dụng</Button></div>
-          </div>
-        </Form>
       )}
       <section className="panel">
         {tabs.length > 1 && (
@@ -1103,17 +1038,207 @@ export default function ParkingDeclarations({
             }
           />
         )}
-        <div className="op-table-toolbar lookup-table-toolbar">
-          <div className="lookup-result-summary">
-            <span className="count-text" aria-live="polite">
-              <strong>{fmt(rows.length)}</strong> {configuration ? "cấu hình" : "khai báo"}
-            </span>
-          </div>
-          <Button onClick={() => { setHistoryPage(1); setShowHistory(true) }}>
-            <History size={15} /> Lịch sử thay đổi
-            {history.length > 0 && <span className="tab-counter">{history.length}</span>}
-          </Button>
-        </div>
+        {(() => {
+          const declChips: VPActiveFilterChip[] = [
+            ...(estate
+              ? [
+                  {
+                    key: "configEstate",
+                    label: "Công ty PnL",
+                    values: splitParam(estate).map(
+                      (id) =>
+                        estateOptions.find((e) => e.id === id)?.name || id,
+                    ),
+                  },
+                ]
+              : []),
+            ...(!configuration && site
+              ? [
+                  {
+                    key: "configSite",
+                    label: `Bãi xe: ${sites.find((s) => s.id === site)?.label || site}`,
+                  },
+                ]
+              : []),
+            ...(!configuration && importKind && vehicle
+              ? [{ key: "configVehicle", label: `Phương tiện: ${vehicle}` }]
+              : []),
+            ...(status
+              ? [
+                  {
+                    key: "configStatus",
+                    label: "Trạng thái",
+                    values: splitParam(status),
+                  },
+                ]
+              : []),
+          ]
+          return (
+            <>
+              <VPToolbar
+                left={
+                  <VPSearchInput
+                    value={search}
+                    ariaLabel="Tìm khai báo"
+                    placeholder={
+                      configuration
+                        ? "Tên công ty PnL, ghi chú…"
+                        : "Tìm tên bãi xe…"
+                    }
+                    onSearch={(q) => update({ q: q || null, page: null })}
+                  />
+                }
+                right={
+                  <>
+                    <Button
+                      onClick={() => {
+                        setHistoryPage(1)
+                        setShowHistory(true)
+                      }}
+                    >
+                      <History size={15} /> Lịch sử thay đổi
+                      {history.length > 0 && (
+                        <span className="tab-counter">{history.length}</span>
+                      )}
+                    </Button>
+                    <VPFilterSheet
+                      open={filterOpen}
+                      onOpenChange={(next) => {
+                        if (next)
+                          setFilterDraft({
+                            estate,
+                            site,
+                            search,
+                            status,
+                            vehicle,
+                          })
+                        setFilterOpen(next)
+                      }}
+                      activeCount={declChips.length}
+                      onReset={() =>
+                        setFilterDraft({
+                          estate: "",
+                          site: "",
+                          search,
+                          status: "",
+                          vehicle: "",
+                        })
+                      }
+                      onApply={() =>
+                        update({
+                          configEstate: filterDraft.estate || null,
+                          configSite: filterDraft.site || null,
+                          configStatus: filterDraft.status || null,
+                          configVehicle: filterDraft.vehicle || null,
+                          page: null,
+                        })
+                      }
+                    >
+                      {configuration ? (
+                        <>
+                          <CardLookupMultiFilter
+                            label="Công ty PnL"
+                            value={splitParam(filterDraft.estate)}
+                            allLabel="Tất cả công ty PnL"
+                            options={estateOptions.map((item) => ({
+                              value: item.id,
+                              label: item.name,
+                            }))}
+                            onChange={(values) =>
+                              setFilter("estate", values.join("|"))
+                            }
+                          />
+                          <VPChipMultiSelect
+                            label="Trạng thái"
+                            value={splitParam(filterDraft.status)}
+                            options={statuses}
+                            onChange={(values) =>
+                              setFilter("status", values.join("|"))
+                            }
+                          />
+                        </>
+                      ) : (
+                        <>
+                          <Field label="Công ty PnL">
+                            <Select
+                              aria-label="Công ty PnL"
+                              value={filterDraft.estate}
+                              options={[
+                                allOption("Tất cả công ty PnL"),
+                                ...estateOptions.map((item) => ({
+                                  value: item.id,
+                                  label: item.name,
+                                })),
+                              ]}
+                              onChange={(event) =>
+                                setFilter("estate", event.target.value)
+                              }
+                            />
+                          </Field>
+                          <Field label="Bãi xe">
+                            <Select
+                              aria-label="Bãi xe"
+                              value={filterDraft.site}
+                              options={[
+                                allOption("Tất cả bãi xe"),
+                                ...sites
+                                  .filter(
+                                    (item) =>
+                                      !filterDraft.estate ||
+                                      item.estate === filterDraft.estate,
+                                  )
+                                  .map((item) => ({
+                                    value: item.id,
+                                    label: item.label,
+                                  })),
+                              ]}
+                              onChange={(event) =>
+                                setFilter("site", event.target.value)
+                              }
+                            />
+                          </Field>
+                          <VPChipSingleSelect
+                            label="Phương tiện"
+                            disabled={!importKind}
+                            value={filterDraft.vehicle}
+                            options={parkingVehicles}
+                            note={
+                              !importKind
+                                ? "Áp dụng cho sức chứa và kế hoạch."
+                                : undefined
+                            }
+                            onChange={(value) => setFilter("vehicle", value)}
+                          />
+                          <VPChipSingleSelect
+                            label="Trạng thái"
+                            value={filterDraft.status}
+                            options={statuses}
+                            onChange={(value) => setFilter("status", value)}
+                          />
+                        </>
+                      )}
+                    </VPFilterSheet>
+                  </>
+                }
+              />
+              <VPActiveFilters
+                keyword={search}
+                chips={declChips}
+                onEditFilters={() => {
+                  setFilterDraft({ estate, site, search, status, vehicle })
+                  setFilterOpen(true)
+                }}
+                onRemove={(key) => {
+                  if (key === "keyword") update({ q: null, page: null })
+                  else if (key === "configEstate")
+                    update({ configEstate: null, configSite: null, page: null })
+                  else update({ [key]: null, page: null })
+                }}
+                onClearAll={clearFilters}
+              />
+            </>
+          )
+        })()}
         <ParkingTable
           columns={table}
           rows={rows.slice((page - 1) * size, page * size)}
@@ -1332,7 +1457,7 @@ export default function ParkingDeclarations({
           }}
         />
       )}
-    </>
+    </div>
   )
 }
 function historyValue(row: Declaration): ReactNode {

@@ -295,6 +295,7 @@ export interface Trip {
   photoOut?: string
   isBlacklisted?: boolean
   demoSupplement?: boolean
+  demoBilling?: { voucherCode?: string }
   due: number | null
   paid: number | null
   voucher: number

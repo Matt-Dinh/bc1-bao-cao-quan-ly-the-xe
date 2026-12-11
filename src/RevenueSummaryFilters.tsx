@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
-import { ArrowRight, CalendarClock, ListFilter, Radio, Search } from "lucide-react"
-import { Button, Field, Form, Input } from "./ui"
+import { ArrowRight, CalendarClock } from "lucide-react"
+import { Field, Input } from "./ui"
 import { estates } from "./data"
 import { allowedSites, shiftDay, vnNow } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
@@ -10,10 +10,23 @@ import { revenueMatches, revenueValues } from "./revenue-filter-values"
 import {
   REVENUE_DAY_START_HOUR,
   defaultSummaryWindow,
-  runningShiftWindow,
   summaryWindowError,
   todayToNowWindow,
 } from "./revenue-accounting"
+import {
+  VPActiveFilters,
+  VPFilterSheet,
+  VPQuickRangeTabs,
+  VPToolbar,
+} from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
+
+function formatDateTimeLabel(value: string) {
+  if (!value) return "—"
+  const [day, time] = value.split("T")
+  const formattedDay = day ? day.split("-").reverse().join("/") : value
+  return time ? `${formattedDay} ${time}` : formattedDay
+}
 
 export default function RevenueSummaryFilters({
   estate,
@@ -34,36 +47,29 @@ export default function RevenueSummaryFilters({
   access: ParkingAccess
   update: UpdateParams
 }) {
+  const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState({ estate, site, from, to })
   useEffect(() => setDraft({ estate, site, from, to }), [estate, site, from, to])
   const sites = allowedSites(access)
   const permittedEstates = estates.filter((item) => sites.some((s) => s.estate === item.id))
   const filteredSites = sites.filter((item) => revenueMatches(item.estate, draft.estate))
-  const pending = draft.estate !== estate || draft.site !== site || draft.from !== from || draft.to !== to
   const error = summaryWindowError(draft.from, draft.to)
 
   const defaultWin = defaultSummaryWindow(cutoff, startHour)
   const nextAfterCutoff = shiftDay(cutoff, 1)
   const monthStart = `${cutoff.slice(0, 7)}-01`
-  const lastMonthEnd = shiftDay(monthStart, -1)
-  const lastMonthStart = `${lastMonthEnd.slice(0, 7)}-01`
+  const todayWin = todayToNowWindow(vnNow(), startHour)
 
   const presets = [
     {
-      key: "running-shift",
-      label: "Ca đang chạy",
-      live: true,
-      resolve: () => runningShiftWindow(vnNow()),
-    },
-    {
       key: "today-now",
-      label: "Hôm nay đến hiện tại",
+      label: "Hôm nay",
       live: true,
       resolve: () => todayToNowWindow(vnNow(), startHour),
     },
     {
       key: "default-t1",
-      label: `Ngày gần nhất (${startHour} T-1 – ${startHour} hôm nay)`,
+      label: "Ngày gần nhất",
       live: false,
       from: defaultWin.from,
       to: defaultWin.to,
@@ -82,31 +88,30 @@ export default function RevenueSummaryFilters({
       from: `${monthStart}T${startHour}`,
       to: `${nextAfterCutoff}T${startHour}`,
     },
-    {
-      key: "last-month",
-      label: "Tháng trước",
-      live: false,
-      from: `${lastMonthStart}T${startHour}`,
-      to: `${monthStart}T${startHour}`,
-    },
   ]
 
-  const apply = () => {
-    if (error) return
+  const matchPreset = (f: string, t: string) => {
+    const fixed = presets.find((p) => !p.live && p.from === f && p.to === t)
+    if (fixed) return fixed.key
+    if (f === todayWin.from && t > defaultWin.to) return "today-now"
+    return undefined
+  }
+
+  const commit = (next: { estate: string; site: string; from: string; to: string }) => {
+    if (summaryWindowError(next.from, next.to)) return
     update({
-      estate: draft.estate || null,
-      site: draft.site || null,
-      fromTime: draft.from,
-      toTime: draft.to,
+      estate: next.estate || null,
+      site: next.site || null,
+      fromTime: next.from,
+      toTime: next.to,
       start: null,
       end: null,
       month: null,
-      closeStatus: null,
       page: null,
     })
   }
 
-  const reset = () => {
+  const resetAll = () => {
     const next = { estate: access.estate || "", site: "", from: defaultWin.from, to: defaultWin.to }
     setDraft(next)
     update({
@@ -117,65 +122,93 @@ export default function RevenueSummaryFilters({
       start: null,
       end: null,
       month: null,
-      closeStatus: null,
       page: null,
     })
   }
 
+  const estateValues = revenueValues(estate)
+  const siteValues = revenueValues(site)
+  const chips: VPActiveFilterChip[] = [
+    ...(!access.estate && estateValues.length
+      ? [
+          {
+            key: "estate",
+            label: "Công ty PnL",
+            values: estateValues.map(
+              (id) => permittedEstates.find((e) => e.id === id)?.name || id,
+            ),
+          },
+        ]
+      : []),
+    ...(siteValues.length
+      ? [
+          {
+            key: "site",
+            label: "Bãi xe",
+            values: siteValues.map(
+              (id) => sites.find((s) => s.id === id)?.label || id,
+            ),
+          },
+        ]
+      : []),
+  ]
+
   return (
-    <Form
-      className="panel filter-panel lookup-filter-panel revenue-filter-panel"
-      aria-label="Bộ lọc Doanh thu tổng hợp"
-      onSubmit={(event) => {
-        event.preventDefault()
-        apply()
-      }}
-    >
-      <div className="filter-heading">
-        <span>
-          <ListFilter size={16} />
-          <strong>Bộ lọc tra cứu</strong>
-          {pending && <span className="filter-pending">Chưa áp dụng</span>}
-        </span>
-        <Button variant="ghost" onClick={reset}>
-          Xóa bộ lọc
-        </Button>
-      </div>
-      <div className="filter-grid lookup-filter-row">
-        <RevenueMultiFilter
-          label="Công ty PnL"
-          value={draft.estate}
-          allLabel="Tất cả công ty PnL"
-          options={permittedEstates.map((item) => ({ value: item.id, label: item.name }))}
-          change={(value) => {
-            const keptSites = revenueValues(draft.site).filter((id) =>
-              sites.some((item) => item.id === id && revenueMatches(item.estate, value)),
-            )
-            setDraft({ ...draft, estate: value, site: keptSites.join("|") })
-          }}
-        />
-        <RevenueMultiFilter
-          label="Bãi xe"
-          value={draft.site}
-          allLabel="Tất cả bãi xe"
-          options={filteredSites.map((item) => ({ value: item.id, label: item.label }))}
-          change={(value) => setDraft({ ...draft, site: value })}
-        />
-      </div>
-      <p className="lookup-multi-hint">
-        Mặc định hôm qua {startHour} – hôm nay {startHour} (giờ chốt ca). Hỗ trợ chọn đến thời điểm hiện tại để xem ca đang chạy; chọn nhiều công ty PnL hoặc bãi xe để đối chiếu tổng hợp hoặc xuất gộp 1 file ZFI014 lên SAP.
-      </p>
-      <div className="lookup-time-section">
-        <div className="lookup-time-fields">
-          <div className="date-field">
-            <Field label="Khoảng thời gian (GMT+7)" required error={error || undefined}>
+    <>
+      <VPToolbar
+        left={
+          <>
+            <VPQuickRangeTabs
+              options={presets}
+              value={matchPreset(from, to)}
+              onChange={(key) => {
+                const preset = presets.find((p) => p.key === key)
+                if (!preset) return
+                const resolved = preset.resolve
+                  ? preset.resolve()
+                  : { from: preset.from!, to: preset.to! }
+                commit({ estate, site, from: resolved.from, to: resolved.to })
+              }}
+            />
+            <span className="vp-period-text">
+              {formatDateTimeLabel(from)} – {formatDateTimeLabel(to)}
+            </span>
+          </>
+        }
+        right={
+          <VPFilterSheet
+            open={open}
+            onOpenChange={(next) => {
+              if (next) setDraft({ estate, site, from, to })
+              setOpen(next)
+            }}
+            activeCount={chips.length}
+            disabled={!!error}
+            onReset={() =>
+              setDraft({
+                estate: access.estate || "",
+                site: "",
+                from: defaultWin.from,
+                to: defaultWin.to,
+              })
+            }
+            onApply={() => commit(draft)}
+          >
+            <Field
+              label="Khoảng thời gian (GMT+7)"
+              required
+              error={error || undefined}
+              hint={`Mặc định hôm qua ${startHour} – hôm nay ${startHour} (giờ chốt ca).`}
+            >
               <div className="date-range revenue-datetime-range">
                 <CalendarClock size={15} />
                 <Input
                   type="datetime-local"
                   aria-label="Từ thời điểm"
                   value={draft.from}
-                  onChange={(event) => setDraft({ ...draft, from: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, from: event.target.value })
+                  }
                 />
                 <span className="date-arrow">
                   <ArrowRight size={14} />
@@ -184,39 +217,57 @@ export default function RevenueSummaryFilters({
                   type="datetime-local"
                   aria-label="Đến thời điểm"
                   value={draft.to}
-                  onChange={(event) => setDraft({ ...draft, to: event.target.value })}
+                  onChange={(event) =>
+                    setDraft({ ...draft, to: event.target.value })
+                  }
                 />
               </div>
             </Field>
-          </div>
-          <div className="quick-dates">
-            {presets.map((preset) => {
-              const selected = !preset.live && draft.from === preset.from && draft.to === preset.to
-              return (
-                <Button
-                  key={preset.key}
-                  variant="ghost"
-                  aria-pressed={selected}
-                  className={`${selected ? "quick-selected" : ""}${preset.live ? " revenue-quick-live" : ""}`.trim()}
-                  onClick={() => {
-                    const resolved = preset.resolve ? preset.resolve() : { from: preset.from!, to: preset.to! }
-                    setDraft({ ...draft, from: resolved.from, to: resolved.to })
-                  }}
-                >
-                  {preset.live && <Radio size={13} />}
-                  {preset.label}
-                </Button>
-              )
-            })}
-          </div>
-        </div>
-      </div>
-      <div className="lookup-filter-footer">
-        <Button variant="primary" type="submit" disabled={!!error}>
-          <Search size={14} />
-          Áp dụng
-        </Button>
-      </div>
-    </Form>
+            <RevenueMultiFilter
+              label="Công ty PnL"
+              value={draft.estate}
+              allLabel="Tất cả công ty PnL"
+              options={permittedEstates.map((item) => ({
+                value: item.id,
+                label: item.name,
+              }))}
+              change={(value) => {
+                const keptSites = revenueValues(draft.site).filter((id) =>
+                  sites.some(
+                    (item) => item.id === id && revenueMatches(item.estate, value),
+                  ),
+                )
+                setDraft({ ...draft, estate: value, site: keptSites.join("|") })
+              }}
+            />
+            <RevenueMultiFilter
+              label="Bãi xe"
+              value={draft.site}
+              allLabel="Tất cả bãi xe"
+              options={filteredSites.map((item) => ({
+                value: item.id,
+                label: item.label,
+              }))}
+              change={(value) => setDraft({ ...draft, site: value })}
+            />
+          </VPFilterSheet>
+        }
+      />
+      <VPActiveFilters
+        chips={chips}
+        onEditFilters={() => {
+          setDraft({ estate, site, from, to })
+          setOpen(true)
+        }}
+        onRemove={(key) => {
+          if (key === "estate") {
+            update({ estate: null, site: null, page: null })
+          } else if (key === "site") {
+            update({ site: null, page: null })
+          }
+        }}
+        onClearAll={resetAll}
+      />
+    </>
   )
 }

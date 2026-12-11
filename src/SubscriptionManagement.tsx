@@ -1,6 +1,18 @@
 import ManagementListTable from "./ManagementListTable"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
+import {
+  VPActiveFilters,
+  VPChipMultiSelect,
+  VPChipSingleSelect,
+  VPFilterSheet,
+  VPSearchInput,
+  VPToolbar,
+} from "./FilterUI"
+import type { VPActiveFilterChip } from "./FilterUI"
 import SubscriberRegistration from "./SubscriberRegistration"
+import CustomerFormFields from "./CustomerFormFields"
+import CustomerAuditDrawer from "./CustomerAuditDrawer"
+import CustomerImportModal, { triggerWorkbookDownload } from "./CustomerImportModal"
 import { updateRegistrationDraft } from "./subscription-model"
 import { EntityPicker, RelationChoices } from "./ManagementPickers"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -10,16 +22,18 @@ import {
   CarFront,
   Check,
   CreditCard,
+  DatabaseZap,
   Download,
   FileText,
   History,
   ListFilter,
+  Loader2,
   Pencil,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
   Upload,
-  Users,
   X,
 } from "lucide-react"
 import {
@@ -44,9 +58,20 @@ import {
 } from "./data"
 import type { Card } from "./data"
 import type { OperationState } from "./operations-model"
+import { parkingRoles } from "./parking-model"
+import type { ParkingAccess } from "./parking-model"
 import { lookupCardStatus } from "./report-model"
+import { findCustomerArea } from "./customer-location"
+import { customerPermissions } from "./customer-permissions"
+import {
+  applyCustomerImportRows,
+  buildCustomerExportRows,
+  customerExportFileName,
+} from "./customer-transfer"
+import type { CustomerImportRawRow } from "./customer-transfer"
 import {
   changeSubscriberState,
+  customerHistory,
   customerSubscriptionGroup,
   controlModes,
   defaultControlMode,
@@ -55,7 +80,6 @@ import {
   directoryOf,
   issueSubscriberCard,
   managementParks,
-  managementUnits,
   plateModes,
   vehicleBrands,
   parseManagementRelation,
@@ -139,6 +163,14 @@ type ImportModalState = {
   rows: SubscriptionImportRawRow[]
   tab: "all" | "valid" | "error"
 }
+interface CustomerTransferTask {
+  id: string
+  kind: "import" | "export"
+  title: string
+  status: "running" | "done"
+  detail: string
+  download?: () => void
+}
 type Related = { kind: "customer" | "vehicle" | "service"; id: string }
 const titles = {
   subscriptions: "Danh sách thuê bao",
@@ -150,7 +182,7 @@ const descriptions = {
   subscriptions:
     "Thuê bao tháng và VIP dùng chung hồ sơ khách hàng, phương tiện và gói dịch vụ theo bãi.",
   customers:
-    "Hồ sơ khách hàng dùng chung. Xem các thuê bao của từng chủ sở hữu và thành viên.",
+    "Hồ sơ khách hàng dùng chung. Hỗ trợ đồng bộ cư dân AC, tải lên/xuất file, quản lý khuôn mặt và lịch sử thay đổi.",
   vehicles:
     "Thông tin phương tiện dùng chung cho thuê bao tháng và danh sách biển số VIP.",
   services:
@@ -181,9 +213,9 @@ const VEHICLE_SORTABLE_COLUMNS = [
   "updatedAt",
 ] as const
 const emptyExtraFilters = {
-  unit: [] as string[],
-  face: [] as string[],
-  source: [] as string[],
+  customerStatus: "",
+  customerFace: "",
+  customerSource: "",
   group: [] as string[],
   brand: [] as string[],
   voucher: [] as string[],
@@ -203,20 +235,22 @@ const emptyFilters = {
   park: [] as string[],
   ...emptyExtraFilters,
 }
-const emptyCustomer = (estate = ""): ManagedCustomer => ({
+const emptyCustomer = (estate = "", group = "Chưa phân nhóm"): ManagedCustomer => ({
   id: "",
   estate,
   name: "",
-  group: "Chưa phân nhóm",
+  group,
   contract: "",
   contractEnd: "",
-  unitId: "",
+  areaId: "",
   block: "",
   phone: "",
   email: "",
   identity: "",
   apartment: "",
   address: "",
+  registerId: "",
+  registerIp: "",
   active: true,
   source: "Hệ thống",
   note: "",
@@ -315,6 +349,7 @@ function AuditInformation({
 export default function SubscriptionManagement({
   screen,
   state,
+  access,
   onChange,
   onNavigate,
   onCard,
@@ -325,6 +360,7 @@ export default function SubscriptionManagement({
 }: {
   screen: ManagementScreen
   state: OperationState
+  access?: ParkingAccess
   onChange: (next: OperationState) => void
   onNavigate: (screen: ManagementScreen, focus?: string) => void
   onCard: (card: Card, subscriberId: string) => void
@@ -334,7 +370,14 @@ export default function SubscriptionManagement({
   onFocused: () => void
 }) {
   const directory = useMemo(() => directoryOf(state), [state])
+  const customerPerms = useMemo(() => customerPermissions(access), [access])
+  const actorName = parkingRoles[access?.role ?? "admin"]
   const [customerFaceBusy, setCustomerFaceBusy] = useState(false)
+  const [customerImportOpen, setCustomerImportOpen] = useState(false)
+  const [customerAuditId, setCustomerAuditId] = useState<string | null>(null)
+  const [acAutoOpen, setAcAutoOpen] = useState(false)
+  const [acSyncedResident, setAcSyncedResident] = useState("")
+  const [customerTransferTasks, setCustomerTransferTasks] = useState<CustomerTransferTask[]>([])
   const customers = useMemo(
     () => new Map(directory.customers.map((row) => [row.id, row])),
     [directory],
@@ -364,6 +407,7 @@ export default function SubscriptionManagement({
   const [park, setPark] = useState<string[]>([])
   const [extraFilters, setExtraFilters] = useState(emptyExtraFilters)
   const [appliedFilters, setAppliedFilters] = useState(emptyFilters)
+  const [filterOpen, setFilterOpen] = useState(false)
   const draftFilters = {
     search,
     estate,
@@ -374,8 +418,33 @@ export default function SubscriptionManagement({
     park,
     ...extraFilters,
   }
-  const filtersPending =
-    JSON.stringify(draftFilters) !== JSON.stringify(appliedFilters)
+  function syncDraftFromApplied() {
+    setEstate(appliedFilters.estate)
+    setStatus(appliedFilters.status)
+    setKind(appliedFilters.kind)
+    setVehicleChoices(appliedFilters.vehicleChoices)
+    setIssuance(appliedFilters.issuance)
+    setPark(appliedFilters.park)
+    setExtraFilters({
+      customerStatus: appliedFilters.customerStatus,
+      customerFace: appliedFilters.customerFace,
+      customerSource: appliedFilters.customerSource,
+      group: appliedFilters.group,
+      brand: appliedFilters.brand,
+      voucher: appliedFilters.voucher,
+      service: appliedFilters.service,
+      plateMode: appliedFilters.plateMode,
+    })
+  }
+  function resetSheetDraft() {
+    setEstate([])
+    setStatus([])
+    setKind([])
+    setVehicleChoices([])
+    setIssuance([])
+    setPark([])
+    setExtraFilters(emptyExtraFilters)
+  }
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [subscriptionSort, setSubscriptionSort] = useState<{
@@ -440,6 +509,10 @@ export default function SubscriptionManagement({
     setSubscriptionSort(null)
     setVehicleSort(null)
     setVehicleImportOpen(false)
+    setCustomerImportOpen(false)
+    setCustomerAuditId(null)
+    setAcAutoOpen(false)
+    setAcSyncedResident("")
     setDeleteVehicleTarget(null)
     setDeleteVehicleError("")
     setRelated(null)
@@ -488,11 +561,19 @@ export default function SubscriptionManagement({
     setDirty(!!parentEditor)
     setDiscard(false)
     setError("")
+    setAcAutoOpen(false)
+    setAcSyncedResident("")
   }
   function newRecord() {
+    if (screen === "customers" && !customerPerms.create) return
+    const defaultCustomerEstate =
+      customerPerms.scopedEstate ||
+      (appliedFilters.estate.length === 1 ? appliedFilters.estate[0] : "")
+    setAcAutoOpen(false)
+    setAcSyncedResident("")
     open(
       screen === "customers"
-        ? { kind: "customer", value: emptyCustomer(appliedFilters.estate.length === 1 ? appliedFilters.estate[0] : "") }
+        ? { kind: "customer", value: emptyCustomer(defaultCustomerEstate) }
         : screen === "vehicles"
           ? { kind: "vehicle", value: emptyVehicle(appliedFilters.estate.length === 1 ? appliedFilters.estate[0] : "") }
           : screen === "services"
@@ -500,10 +581,30 @@ export default function SubscriptionManagement({
             : { kind: "subscriber", value: emptySubscriber() },
     )
   }
+  function newCustomerFromAc() {
+    if (!customerPerms.acSync || !customerPerms.create) return
+    const defaultCustomerEstate =
+      customerPerms.scopedEstate ||
+      (appliedFilters.estate.length === 1 ? appliedFilters.estate[0] : "")
+    setAcAutoOpen(true)
+    setAcSyncedResident("")
+    open({
+      kind: "customer",
+      value: emptyCustomer(defaultCustomerEstate, "Cư dân"),
+    })
+  }
   function editRecord(id: string) {
     if (screen === "customers") {
+      if (!customerPerms.update) {
+        setDetail(id)
+        return
+      }
       const row = customers.get(id)
-      if (row) open({ kind: "customer", value: { ...row } })
+      if (row) {
+        setAcAutoOpen(false)
+        setAcSyncedResident("")
+        open({ kind: "customer", value: { ...row } })
+      }
     }
     if (screen === "vehicles") {
       const row = vehicleMap.get(id)
@@ -727,12 +828,89 @@ export default function SubscriptionManagement({
       `Đã nhập ${fmt(result.imported)} thuê bao (${result.created} tạo mới, ${result.updated} cập nhật${result.skipped ? `, bỏ qua ${result.skipped} dòng lỗi` : ""}).`,
     )
   }
+  function exportCustomers() {
+    if (!customerPerms.exportFile || !customerRows.length) return
+    const reqId = `REQ-${Date.now().toString(36).toUpperCase().slice(-6)}`
+    const snapshotIds = customerRows.map((row) => row.id)
+    const fileName = customerExportFileName()
+    setCustomerTransferTasks((prev) => [
+      {
+        id: reqId,
+        kind: "export",
+        title: "Tải xuống danh sách khách hàng",
+        status: "running",
+        detail: `Mã tác vụ ${reqId} · Đang tổng hợp ${fmt(snapshotIds.length)} khách hàng theo bộ lọc hiện tại…`,
+      },
+      ...prev.slice(0, 3),
+    ])
+    window.setTimeout(() => {
+      const rows = buildCustomerExportRows(state, snapshotIds)
+      const download = () => triggerWorkbookDownload({ KhachHang: rows }, fileName)
+      download()
+      setCustomerTransferTasks((prev) =>
+        prev.map((task) =>
+          task.id === reqId
+            ? {
+                ...task,
+                status: "done",
+                detail: `Mã tác vụ ${reqId} · Đã xuất ${fmt(rows.length)} khách hàng (${fileName}).`,
+                download,
+              }
+            : task,
+        ),
+      )
+      notify(`Đã tải xuống ${fmt(rows.length)} khách hàng (${fileName}).`)
+    }, 450)
+  }
+  function handleCustomerImportConfirm(
+    estateId: string,
+    rows: CustomerImportRawRow[],
+    fileName: string,
+  ) {
+    setCustomerImportOpen(false)
+    const reqId = `REQ-${Date.now().toString(36).toUpperCase().slice(-6)}`
+    setCustomerTransferTasks((prev) => [
+      {
+        id: reqId,
+        kind: "import",
+        title: "Tải lên danh sách khách hàng",
+        status: "running",
+        detail: `Mã tác vụ ${reqId} · Đang xử lý ${fmt(rows.length)} dòng từ ${fileName || "tệp Excel"}…`,
+      },
+      ...prev.slice(0, 3),
+    ])
+    window.setTimeout(() => {
+      const result = applyCustomerImportRows(state, estateId, rows, fileName, actorName)
+      onChange(result.state)
+      const summary = `Thành công ${fmt(result.imported)}/${fmt(result.checked.length)} dòng (${result.created} tạo mới, ${result.updated} cập nhật${result.skipped ? `, bỏ qua ${result.skipped} dòng lỗi` : ""}).`
+      setCustomerTransferTasks((prev) =>
+        prev.map((task) =>
+          task.id === reqId
+            ? {
+                ...task,
+                status: "done",
+                detail: `Mã tác vụ ${reqId} · ${summary}`,
+              }
+            : task,
+        ),
+      )
+      notify(`Đã tải lên danh sách khách hàng: ${summary}`)
+    }, 550)
+  }
   function save() {
     if (!editor || customerFaceBusy) return
     try {
+      const isNewCustomer = editor.kind === "customer" && !editor.value.id
       const next =
         editor.kind === "customer"
-          ? saveManagedCustomer(state, editor.value)
+          ? saveManagedCustomer(state, editor.value, {
+              actor: actorName,
+              auditAction: isNewCustomer && acSyncedResident ? "Đồng bộ từ AC" : undefined,
+              auditReason:
+                isNewCustomer && acSyncedResident
+                  ? `Điền sẵn từ AC (${acSyncedResident})`
+                  : undefined,
+            })
           : editor.kind === "vehicle"
             ? saveManagedVehicle(state, editor.value)
             : editor.kind === "service"
@@ -785,8 +963,14 @@ export default function SubscriptionManagement({
       } else {
         setEditor(null)
         setDirty(false)
+        setAcAutoOpen(false)
+        setAcSyncedResident("")
         notify(
-          editor.kind === "issue"
+          editor.kind === "customer"
+            ? editor.value.id
+              ? `Đã cập nhật khách hàng ${editor.value.name.trim()}.`
+              : `Đã thêm khách hàng ${editor.value.name.trim()}.`
+            : editor.kind === "issue"
             ? "Đã cấp thẻ từ kho và cập nhật thuê bao, tra cứu thẻ."
             : editor.kind === "delete"
               ? `Đã xóa thuê bao ${editor.value.id}.`
@@ -884,27 +1068,202 @@ export default function SubscriptionManagement({
       return 0
     })
   }, [subscriberRows, subscriptionSort, profiles])
+  const effectiveCustomerEstates = customerPerms.scopedEstate
+    ? [customerPerms.scopedEstate]
+    : appliedFilters.estate
+  const customerParkEstates = appliedFilters.park.length
+    ? Array.from(new Set(appliedFilters.park.map((id) => id.split(":")[0])))
+    : []
   const customerRows = directory.customers.filter(
     (row) =>
-      anyOf(appliedFilters.unit, row.unitId || "") &&
-      anyOf(appliedFilters.face, String(!!row.faces?.length)) &&
-      anyOf(appliedFilters.source, row.source) &&
+      anyOf(effectiveCustomerEstates, row.estate) &&
+      anyOf(customerParkEstates, row.estate) &&
+      (!appliedFilters.customerStatus ||
+        String(row.active) === appliedFilters.customerStatus) &&
+      (!appliedFilters.customerFace ||
+        String(Boolean(row.faces?.length)) === appliedFilters.customerFace) &&
+      (!appliedFilters.customerSource ||
+        row.source === appliedFilters.customerSource) &&
       anyOf(appliedFilters.group, customerSubscriptionGroup(row)) &&
-      anyOf(appliedFilters.estate, row.estate) &&
-      anyOf(appliedFilters.status, String(row.active)) &&
       normalize(
-        [
-          row.id,
-          row.name,
-          row.phone,
-          row.identity,
-          row.email,
-          row.address,
-          row.block,
-          row.apartment,
-        ].join(" "),
+        [row.id, row.name, row.phone, row.identity].join(" "),
       ).includes(normalize(appliedFilters.search)),
   )
+  const managementFilterChips = useMemo(() => {
+    const chips: VPActiveFilterChip[] = []
+    if (
+      !(screen === "customers" && customerPerms.scopedEstate) &&
+      appliedFilters.estate.length
+    ) {
+      chips.push({
+        key: "estate",
+        label: "Công ty PnL",
+        values: appliedFilters.estate.map(
+          (id) => estates.find((e) => e.id === id)?.name || id,
+        ),
+      })
+    }
+    if (appliedFilters.park.length) {
+      chips.push({
+        key: "park",
+        label: "Bãi xe",
+        values: appliedFilters.park.map(
+          (id) => managementParks.find((p) => p.id === id)?.label || id,
+        ),
+      })
+    }
+    if (screen === "subscriptions" && appliedFilters.kind.length) {
+      chips.push({
+        key: "kind",
+        label: "Loại thuê bao",
+        values: appliedFilters.kind,
+      })
+    }
+    if (screen === "services" && appliedFilters.kind.length) {
+      chips.push({
+        key: "kind",
+        label: "Kiểu dịch vụ",
+        values: appliedFilters.kind,
+      })
+    }
+    if (
+      screen !== "vehicles" &&
+      screen !== "customers" &&
+      appliedFilters.status.length
+    ) {
+      chips.push({
+        key: "status",
+        label: screen === "subscriptions" ? "Trạng thái thuê bao" : "Trạng thái",
+        values:
+          screen === "subscriptions"
+            ? appliedFilters.status
+            : appliedFilters.status.map((v) =>
+                v === "true" ? "Đang hoạt động" : "Ngừng hoạt động",
+              ),
+      })
+    }
+    if (
+      (screen === "subscriptions" || screen === "customers") &&
+      appliedFilters.group.length
+    ) {
+      chips.push({
+        key: "group",
+        label: "Nhóm thuê bao",
+        values: appliedFilters.group,
+      })
+    }
+    if (screen !== "customers" && appliedFilters.vehicleChoices.length) {
+      const vOpts =
+        screen === "vehicles" ? vehicleListTypeOptions() : vehicleChoiceOptions()
+      chips.push({
+        key: "vehicleChoices",
+        label: "Loại phương tiện",
+        values: appliedFilters.vehicleChoices.map(
+          (v) => vOpts.find((o) => o.value === v)?.label || v,
+        ),
+      })
+    }
+    if (screen === "subscriptions" && appliedFilters.service.length) {
+      chips.push({
+        key: "service",
+        label: "Dịch vụ",
+        values: appliedFilters.service.map(
+          (id) => services.get(id)?.name || id,
+        ),
+      })
+    }
+    if (screen === "subscriptions" && appliedFilters.plateMode.length) {
+      chips.push({
+        key: "plateMode",
+        label: "Chế độ biển số",
+        values: appliedFilters.plateMode,
+      })
+    }
+    if (screen === "subscriptions" && appliedFilters.issuance.length) {
+      chips.push({
+        key: "issuance",
+        label: "Tình trạng cấp thẻ",
+        values: appliedFilters.issuance,
+      })
+    }
+    if (screen === "customers" && appliedFilters.customerStatus) {
+      chips.push({
+        key: "customerStatus",
+        label: `Trạng thái: ${appliedFilters.customerStatus === "true" ? "Hoạt động" : "Không hoạt động"}`,
+      })
+    }
+    if (screen === "customers" && appliedFilters.customerFace) {
+      chips.push({
+        key: "customerFace",
+        label: `Khuôn mặt: ${appliedFilters.customerFace === "true" ? "Có khuôn mặt" : "Chưa có khuôn mặt"}`,
+      })
+    }
+    if (screen === "customers" && appliedFilters.customerSource) {
+      chips.push({
+        key: "customerSource",
+        label: `Nguồn: ${appliedFilters.customerSource}`,
+      })
+    }
+    if (screen === "vehicles" && appliedFilters.brand.length) {
+      chips.push({
+        key: "brand",
+        label: "Hãng xe",
+        values: appliedFilters.brand,
+      })
+    }
+    if (screen === "vehicles" && appliedFilters.voucher.length) {
+      chips.push({
+        key: "voucher",
+        label: "Voucher",
+        values: appliedFilters.voucher.map((v) => (v === "true" ? "Có" : "Không")),
+      })
+    }
+    return chips
+  }, [screen, appliedFilters, customerPerms.scopedEstate, services])
+
+  function removeManagementChip(key: string) {
+    setPage(1)
+    if (key === "keyword") {
+      setSearch("")
+      setAppliedFilters((prev) => ({ ...prev, search: "" }))
+    } else if (key === "estate") {
+      setEstate([])
+      setPark([])
+      setExtraFilters((prev) => ({ ...prev, service: [] }))
+      setAppliedFilters((prev) => ({ ...prev, estate: [], park: [], service: [] }))
+    } else if (key === "park") {
+      setPark([])
+      setAppliedFilters((prev) => ({ ...prev, park: [] }))
+    } else if (key === "kind") {
+      setKind([])
+      setAppliedFilters((prev) => ({ ...prev, kind: [] }))
+    } else if (key === "status") {
+      setStatus([])
+      setAppliedFilters((prev) => ({ ...prev, status: [] }))
+    } else if (key === "vehicleChoices") {
+      setVehicleChoices([])
+      setAppliedFilters((prev) => ({ ...prev, vehicleChoices: [] }))
+    } else if (key === "issuance") {
+      setIssuance([])
+      setAppliedFilters((prev) => ({ ...prev, issuance: [] }))
+    } else if (
+      key === "group" ||
+      key === "service" ||
+      key === "plateMode" ||
+      key === "brand" ||
+      key === "voucher"
+    ) {
+      setExtraFilters((prev) => ({ ...prev, [key]: [] }))
+      setAppliedFilters((prev) => ({ ...prev, [key]: [] }))
+    } else if (
+      key === "customerStatus" ||
+      key === "customerFace" ||
+      key === "customerSource"
+    ) {
+      setExtraFilters((prev) => ({ ...prev, [key]: "" }))
+      setAppliedFilters((prev) => ({ ...prev, [key]: "" }))
+    }
+  }
   const vehicleRows = directory.vehicles.filter(
     (row) =>
       anyOf(appliedFilters.brand, row.brand) &&
@@ -1152,6 +1511,31 @@ export default function SubscriptionManagement({
               </Button>
             </>
           )}
+          {screen === "customers" && (
+            <>
+              {customerPerms.importFile && (
+                <Button onClick={() => setCustomerImportOpen(true)}>
+                  <Upload size={14} />
+                  Tải lên
+                </Button>
+              )}
+              {customerPerms.exportFile && (
+                <Button
+                  disabled={!customerRows.length}
+                  onClick={exportCustomers}
+                >
+                  <Download size={14} />
+                  Tải xuống
+                </Button>
+              )}
+              {customerPerms.acSync && customerPerms.create && (
+                <Button onClick={newCustomerFromAc}>
+                  <DatabaseZap size={14} />
+                  Đồng bộ từ AC
+                </Button>
+              )}
+            </>
+          )}
           {screen === "vehicles" && (
             <>
               <Button onClick={() => setVehicleImportOpen(true)}>
@@ -1167,189 +1551,363 @@ export default function SubscriptionManagement({
               </Button>
             </>
           )}
-          <Button variant="primary" onClick={newRecord}>
-            <Plus size={15} />
-            {screen === "subscriptions"
-              ? "Đăng ký thuê bao"
-              : screen === "customers"
-                ? "Thêm khách hàng"
-                : screen === "vehicles"
-                  ? "Thêm xe"
-                  : "Thêm dịch vụ"}
-          </Button>
+          {(screen !== "customers" || customerPerms.create) && (
+            <Button variant="primary" onClick={newRecord}>
+              <Plus size={15} />
+              {screen === "subscriptions"
+                ? "Đăng ký thuê bao"
+                : screen === "customers"
+                  ? "Thêm khách hàng"
+                  : screen === "vehicles"
+                    ? "Thêm xe"
+                    : "Thêm dịch vụ"}
+            </Button>
+          )}
         </div>
       </div>
-      {screen === "subscriptions" && (
-        <div className="sm-overview">
-          <div>
-            <Users size={18} />
+      {screen === "customers" &&
+        (customerPerms.readOnly || customerPerms.scopedEstate) && (
+          <div className="cm-role-banner" role="status">
+            <ShieldCheck size={16} />
             <span>
-              Tổng thuê bao<strong>{fmt(state.subscriptions.length)}</strong>
+              <strong>{actorName}</strong>: {customerPerms.summary}
+              {customerPerms.scopedEstate
+                ? ` · Phạm vi Công ty PnL: ${estates.find((e) => e.id === customerPerms.scopedEstate)?.name || customerPerms.scopedEstate}.`
+                : "."}
             </span>
           </div>
-          <div>
-            <FileText size={18} />
-            <span>
-              Thuê bao tháng
-              <strong>
-                {fmt(
-                  state.subscriptions.filter(
-                    (row) => row.type === "Thuê bao tháng",
-                  ).length,
+        )}
+      {screen === "customers" && customerTransferTasks.length > 0 && (
+        <div className="cm-transfer-tray" aria-live="polite">
+          {customerTransferTasks.map((task) => (
+            <div className="cm-transfer-item" key={task.id}>
+              {task.status === "running" ? (
+                <Loader2 size={16} />
+              ) : task.kind === "export" ? (
+                <Download size={16} />
+              ) : (
+                <Upload size={16} />
+              )}
+              <div className="cm-transfer-item-copy">
+                <strong>{task.title}</strong>
+                <span>{task.detail}</span>
+              </div>
+              <div className="cm-transfer-item-actions">
+                <Badge tone={task.status === "done" ? "green" : "amber"}>
+                  {task.status === "done" ? "Hoàn thành" : "Đang xử lý"}
+                </Badge>
+                {task.download && (
+                  <Button variant="ghost" onClick={task.download}>
+                    <Download size={13} />
+                    Tải lại file
+                  </Button>
                 )}
-              </strong>
-            </span>
-          </div>
-          <div>
-            <CreditCard size={18} />
-            <span>
-              Thuê bao VIP
-              <strong>
-                {fmt(
-                  state.subscriptions.filter((row) => row.type === "VIP")
-                    .length,
-                )}
-              </strong>
-            </span>
-          </div>
-          <div>
-            <Check size={18} />
-            <span>
-              Đang có thẻ lưu hành<strong>{fmt(cards.size)}</strong>
-            </span>
-          </div>
+                <Button
+                  variant="ghost"
+                  aria-label={`Đóng thông báo ${task.id}`}
+                  onClick={() =>
+                    setCustomerTransferTasks((prev) =>
+                      prev.filter((item) => item.id !== task.id),
+                    )
+                  }
+                >
+                  <X size={13} />
+                </Button>
+              </div>
+            </div>
+          ))}
         </div>
       )}
-      <Form
-        className="panel filter-panel lookup-filter-panel sm-filters"
-        aria-label={`Bộ lọc ${titles[screen]}`}
-        onSubmit={(event) => {
-          event.preventDefault()
-          setAppliedFilters({ ...draftFilters, search: search.trim() })
-          setSearch(search.trim())
-          setPage(1)
-        }}
-      >
-        <div className="filter-heading">
-          <span>
-            <ListFilter size={16} />
-            <strong>
-              Bộ lọc{" "}
-              {screen === "subscriptions"
-                ? "thuê bao"
-                : screen === "customers"
-                  ? "khách hàng"
-                  : screen === "vehicles"
-                    ? "xe"
-                    : "dịch vụ"}
-            </strong>
-            {filtersPending && (
-              <span className="filter-pending">Chưa áp dụng</span>
-            )}
-          </span>
-          <Button variant="ghost" onClick={clearFilters}>
-            Xóa bộ lọc
-          </Button>
-        </div>
-        <div className="filter-grid lookup-filter-primary">
-          <Field label="Tìm kiếm">
-            <Input
-              type="search"
-              aria-label="Tìm kiếm danh sách"
-              maxLength={100}
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
+      <div className="panel sm-list">
+        <VPToolbar
+          left={
+            <VPSearchInput
+              value={appliedFilters.search}
+              ariaLabel="Tìm kiếm danh sách"
+              maxLength={screen === "customers" ? 64 : 100}
               placeholder={
                 screen === "subscriptions"
                   ? "Nhập mã TB, chủ/thành viên, SĐT, biển số, mã thẻ, RFID…"
-                  : "Nhập mã, tên, biển số…"
+                  : screen === "customers"
+                    ? "Tìm kiếm tên, mã, SĐT, CCCD"
+                    : "Nhập mã, tên, biển số…"
               }
+              onSearch={(next) => {
+                setSearch(next)
+                setAppliedFilters((prev) => ({ ...prev, search: next }))
+                setPage(1)
+              }}
             />
-          </Field>
-          <CardLookupMultiFilter label="Công ty PnL" value={estate} options={estateOptions} allLabel="Tất cả công ty PnL"
-            onChange={(next) => {
-              const nextParks = park.filter((id) => !next.length || next.includes(id.split(":")[0]))
-              setEstate(next)
-              setPark(nextParks)
-              setExtraFilters({
-                ...extraFilters,
-                unit: extraFilters.unit.filter((id) => !next.length || managementUnits.some((u) => u.id === id && next.includes(u.estate))),
-                service: extraFilters.service.filter((id) => {
-                  const svc = services.get(id)
-                  return !!svc && serviceMatchesScope(svc, next, nextParks)
-                }),
-              })
-            }} />
-        </div>
-        <div className="filter-grid lookup-filter-row">
-          {screen === "subscriptions" && <CardLookupMultiFilter label="Loại thuê bao" value={kind}
-            allLabel="Tất cả loại thuê bao" onChange={setKind}
-            options={subscriptionTypes.map((value) => ({ value, label: value }))} />}
-          {screen !== "vehicles" && <CardLookupMultiFilter label={screen === "subscriptions" ? "Trạng thái thuê bao" : "Trạng thái"} value={status}
-            allLabel="Tất cả trạng thái" onChange={setStatus}
-            options={screen === "subscriptions"
-              ? subscriptionStates.map((value) => ({ value, label: value }))
-              : [{ value: "true", label: "Đang hoạt động" }, { value: "false", label: "Ngừng hoạt động" }]} />}
-          {screen === "subscriptions" && <CardLookupMultiFilter label="Nhóm thuê bao" value={extraFilters.group}
-            allLabel="Tất cả nhóm thuê bao" onChange={(group) => setExtraFilters({ ...extraFilters, group })}
-            options={customerGroups.map((value) => ({ value, label: value }))} />}
-          {screen !== "customers" && <CardLookupMultiFilter label="Loại phương tiện" value={vehicleChoices}
-            options={screen === "vehicles" ? vehicleListTypeOptions() : vehicleChoiceOptions()}
-            allLabel="Tất cả loại phương tiện" onChange={setVehicleChoices}
-            note={screen === "services"?"Dịch vụ dùng chung cho xe xăng và xe điện xuất hiện khi chọn một trong hai loại. Bỏ chọn hết để xem mọi loại.":undefined}/>
           }
-          {screen === "services" && <CardLookupMultiFilter label="Kiểu dịch vụ" value={kind} allLabel="Tất cả kiểu dịch vụ"
-            onChange={setKind} options={["Thuê bao", "Vãng lai"].map((value) => ({ value, label: value }))} />}
-          {(screen === "subscriptions" || screen === "services") && <CardLookupMultiFilter label="Bãi xe" value={park}
-            allLabel="Tất cả bãi xe"
-            onChange={(nextParks) => {
-              setPark(nextParks)
-              if (screen === "subscriptions") {
-                setExtraFilters({
-                  ...extraFilters,
-                  service: extraFilters.service.filter((id) => {
-                    const svc = services.get(id)
-                    return !!svc && serviceMatchesScope(svc, estate, nextParks)
-                  }),
+          right={
+            <VPFilterSheet
+              open={filterOpen}
+              onOpenChange={(next) => {
+                if (next) syncDraftFromApplied()
+                setFilterOpen(next)
+              }}
+              activeCount={managementFilterChips.length}
+              onReset={resetSheetDraft}
+              onApply={() => {
+                setAppliedFilters({
+                  ...draftFilters,
+                  search: appliedFilters.search,
                 })
-              }
-            }}
-            options={managementParks.filter((row) => !estate.length || estate.includes(row.estate)).map((row) => ({ value: row.id, label: row.label }))} />}
-          {screen === "subscriptions" && <>
-            <CardLookupMultiFilter label="Dịch vụ" value={extraFilters.service}
-              allLabel="Tất cả dịch vụ" onChange={(service) => setExtraFilters({ ...extraFilters, service })}
-              options={directory.services
-                .filter((row) => row.category === "Thuê bao" && serviceMatchesScope(row, estate, park))
-                .sort((a, b) => a.name.localeCompare(b.name, "vi"))
-                .map((row) => ({ value: row.id, label: `${row.name}${!row.active ? " (Đã ngừng)" : ""}` }))} />
-            <CardLookupMultiFilter label="Chế độ biển số" value={extraFilters.plateMode}
-              allLabel="Tất cả chế độ biển số" onChange={(plateMode) => setExtraFilters({ ...extraFilters, plateMode })}
-              options={plateModes.map((value) => ({ value, label: value }))} />
-            <CardLookupMultiFilter label="Tình trạng cấp thẻ" value={issuance}
-              allLabel="Tất cả tình trạng cấp thẻ" onChange={setIssuance} options={issuanceStates.map((value) => ({ value, label: value }))} />
-          </>}
-          {screen === "customers" && <>
-            <CardLookupMultiFilter label="Nhóm thuê bao" value={extraFilters.group} options={customerGroups.map(value=>({value,label:value}))}
-              allLabel="Tất cả nhóm thuê bao" onChange={group=>setExtraFilters({...extraFilters,group})}/>
-            <CardLookupMultiFilter label="Đơn vị" value={extraFilters.unit} allLabel="Tất cả đơn vị"
-              onChange={(unit) => setExtraFilters({ ...extraFilters, unit })}
-              options={managementUnits.filter((u) => !estate.length || estate.includes(u.estate)).map((u) => ({ value: u.id, label: u.name }))} />
-            <CardLookupMultiFilter label="Khuôn mặt" value={extraFilters.face} allLabel="Tất cả"
-              onChange={(face) => setExtraFilters({ ...extraFilters, face })}
-              options={[{ value: "true", label: "Đã có ảnh" }, { value: "false", label: "Chưa có ảnh" }]} />
-            <CardLookupMultiFilter label="Nguồn" value={extraFilters.source} allLabel="Tất cả nguồn"
-              onChange={(source) => setExtraFilters({ ...extraFilters, source })}
-              options={Array.from(new Set(directory.customers.map((c) => c.source))).map((v) => ({ value: v, label: v }))} />
-          </>}
-          {screen === "vehicles" && <>
-            <CardLookupMultiFilter label="Hãng xe" value={extraFilters.brand} allLabel="Tất cả hãng xe"
-              onChange={(brand) => setExtraFilters({ ...extraFilters, brand })}
-              options={Array.from(new Set([...vehicleBrands, ...directory.vehicles.map((v) => v.brand)].filter(Boolean))).sort().map((v) => ({ value: v, label: v }))} />
-            <CardLookupMultiFilter label="Voucher" value={extraFilters.voucher} allLabel="Tất cả"
-              onChange={(voucher) => setExtraFilters({ ...extraFilters, voucher })}
-              options={[{ value: "true", label: "Có" }, { value: "false", label: "Không" }]} />
-          </>}
-        </div>
+                setPage(1)
+              }}
+            >
+              {screen === "customers" && customerPerms.scopedEstate ? (
+                <div className="vp-locked-field">
+                  <span className="field-label">Công ty PnL</span>
+                  <span className="vp-locked-value">
+                    {estates.find((e) => e.id === customerPerms.scopedEstate)
+                      ?.name || customerPerms.scopedEstate}
+                  </span>
+                </div>
+              ) : (
+                <CardLookupMultiFilter
+                  label="Công ty PnL"
+                  value={estate}
+                  options={estateOptions}
+                  allLabel="Tất cả công ty PnL"
+                  onChange={(next) => {
+                    const nextParks = park.filter(
+                      (id) => !next.length || next.includes(id.split(":")[0]),
+                    )
+                    setEstate(next)
+                    setPark(nextParks)
+                    setExtraFilters({
+                      ...extraFilters,
+                      service: extraFilters.service.filter((id) => {
+                        const svc = services.get(id)
+                        return !!svc && serviceMatchesScope(svc, next, nextParks)
+                      }),
+                    })
+                  }}
+                />
+              )}
+              {(screen === "subscriptions" ||
+                screen === "services" ||
+                screen === "customers") && (
+                <CardLookupMultiFilter
+                  label="Bãi xe"
+                  value={park}
+                  allLabel="Tất cả bãi xe"
+                  note={
+                    screen === "customers"
+                      ? "Khách hàng thuộc Công ty PnL; lọc bãi xe giới hạn theo phạm vi công ty sở hữu bãi đã chọn."
+                      : undefined
+                  }
+                  onChange={(nextParks) => {
+                    setPark(nextParks)
+                    if (screen === "subscriptions") {
+                      setExtraFilters({
+                        ...extraFilters,
+                        service: extraFilters.service.filter((id) => {
+                          const svc = services.get(id)
+                          return (
+                            !!svc && serviceMatchesScope(svc, estate, nextParks)
+                          )
+                        }),
+                      })
+                    }
+                  }}
+                  options={managementParks
+                    .filter((row) => {
+                      const scoped =
+                        screen === "customers" && customerPerms.scopedEstate
+                          ? [customerPerms.scopedEstate]
+                          : estate
+                      return !scoped.length || scoped.includes(row.estate)
+                    })
+                    .map((row) => ({ value: row.id, label: row.label }))}
+                />
+              )}
+              {screen === "subscriptions" && (
+                <VPChipMultiSelect
+                  label="Loại thuê bao"
+                  value={kind}
+                  options={subscriptionTypes}
+                  onChange={setKind}
+                />
+              )}
+              {screen === "services" && (
+                <VPChipMultiSelect
+                  label="Kiểu dịch vụ"
+                  value={kind}
+                  options={["Thuê bao", "Vãng lai"]}
+                  onChange={setKind}
+                />
+              )}
+              {screen !== "vehicles" && screen !== "customers" && (
+                <VPChipMultiSelect
+                  label={
+                    screen === "subscriptions"
+                      ? "Trạng thái thuê bao"
+                      : "Trạng thái"
+                  }
+                  value={status}
+                  options={
+                    screen === "subscriptions"
+                      ? subscriptionStates
+                      : [
+                          { value: "true", label: "Đang hoạt động" },
+                          { value: "false", label: "Ngừng hoạt động" },
+                        ]
+                  }
+                  onChange={setStatus}
+                />
+              )}
+              {screen !== "customers" && (
+                <VPChipMultiSelect
+                  label="Loại phương tiện"
+                  value={vehicleChoices}
+                  options={
+                    screen === "vehicles"
+                      ? vehicleListTypeOptions()
+                      : vehicleChoiceOptions()
+                  }
+                  note={
+                    screen === "services"
+                      ? "Dịch vụ dùng chung cho xe xăng và xe điện xuất hiện khi chọn một trong hai loại."
+                      : undefined
+                  }
+                  onChange={setVehicleChoices}
+                />
+              )}
+              {screen === "subscriptions" && (
+                <>
+                  <VPChipMultiSelect
+                    label="Nhóm thuê bao"
+                    value={extraFilters.group}
+                    options={customerGroups}
+                    onChange={(group) =>
+                      setExtraFilters({ ...extraFilters, group })
+                    }
+                  />
+                  <CardLookupMultiFilter
+                    label="Dịch vụ"
+                    value={extraFilters.service}
+                    allLabel="Tất cả dịch vụ"
+                    onChange={(service) =>
+                      setExtraFilters({ ...extraFilters, service })
+                    }
+                    options={directory.services
+                      .filter(
+                        (row) =>
+                          row.category === "Thuê bao" &&
+                          serviceMatchesScope(row, estate, park),
+                      )
+                      .sort((a, b) => a.name.localeCompare(b.name, "vi"))
+                      .map((row) => ({
+                        value: row.id,
+                        label: `${row.name}${!row.active ? " (Đã ngừng)" : ""}`,
+                      }))}
+                  />
+                  <VPChipMultiSelect
+                    label="Chế độ biển số"
+                    value={extraFilters.plateMode}
+                    options={plateModes}
+                    onChange={(plateMode) =>
+                      setExtraFilters({ ...extraFilters, plateMode })
+                    }
+                  />
+                  <VPChipMultiSelect
+                    label="Tình trạng cấp thẻ"
+                    value={issuance}
+                    options={issuanceStates}
+                    onChange={setIssuance}
+                  />
+                </>
+              )}
+              {screen === "customers" && (
+                <>
+                  <VPChipSingleSelect
+                    label="Trạng thái"
+                    value={extraFilters.customerStatus}
+                    options={[
+                      { value: "true", label: "Hoạt động" },
+                      { value: "false", label: "Không hoạt động" },
+                    ]}
+                    onChange={(customerStatus) =>
+                      setExtraFilters({ ...extraFilters, customerStatus })
+                    }
+                  />
+                  <VPChipSingleSelect
+                    label="Khuôn mặt"
+                    value={extraFilters.customerFace}
+                    options={[
+                      { value: "true", label: "Có khuôn mặt" },
+                      { value: "false", label: "Chưa có khuôn mặt" },
+                    ]}
+                    onChange={(customerFace) =>
+                      setExtraFilters({ ...extraFilters, customerFace })
+                    }
+                  />
+                  <VPChipSingleSelect
+                    label="Nguồn"
+                    value={extraFilters.customerSource}
+                    options={["Hệ thống", "Đồng bộ"]}
+                    onChange={(customerSource) =>
+                      setExtraFilters({ ...extraFilters, customerSource })
+                    }
+                  />
+                  <VPChipMultiSelect
+                    label="Nhóm thuê bao"
+                    value={extraFilters.group}
+                    options={customerGroups}
+                    onChange={(group) =>
+                      setExtraFilters({ ...extraFilters, group })
+                    }
+                  />
+                </>
+              )}
+              {screen === "vehicles" && (
+                <>
+                  <CardLookupMultiFilter
+                    label="Hãng xe"
+                    value={extraFilters.brand}
+                    allLabel="Tất cả hãng xe"
+                    onChange={(brand) =>
+                      setExtraFilters({ ...extraFilters, brand })
+                    }
+                    options={Array.from(
+                      new Set(
+                        [
+                          ...vehicleBrands,
+                          ...directory.vehicles.map((v) => v.brand),
+                        ].filter(Boolean),
+                      ),
+                    )
+                      .sort()
+                      .map((v) => ({ value: v, label: v }))}
+                  />
+                  <VPChipMultiSelect
+                    label="Voucher"
+                    value={extraFilters.voucher}
+                    options={[
+                      { value: "true", label: "Có" },
+                      { value: "false", label: "Không" },
+                    ]}
+                    onChange={(voucher) =>
+                      setExtraFilters({ ...extraFilters, voucher })
+                    }
+                  />
+                </>
+              )}
+            </VPFilterSheet>
+          }
+        />
+        <VPActiveFilters
+          keyword={appliedFilters.search}
+          chips={managementFilterChips}
+          onEditFilters={() => {
+            syncDraftFromApplied()
+            setFilterOpen(true)
+          }}
+          onRemove={removeManagementChip}
+          onClearAll={clearFilters}
+        />
         {related && (
           <div className="sm-related">
             <span>
@@ -1362,17 +1920,10 @@ export default function SubscriptionManagement({
             </Button>
           </div>
         )}
-        <div className="lookup-filter-footer">
-          <Button variant="primary" type="submit">
-            <Search size={14} />
-            Áp dụng
-          </Button>
-        </div>
-      </Form>
-      <div className="panel sm-list">
         <ManagementListTable key={screen} screen={screen} state={state} directory={directory} ids={ids}
-          showIndexColumn={screen === "vehicles" || screen === "subscriptions"}
+          showIndexColumn={screen === "vehicles" || screen === "subscriptions" || screen === "customers"}
           startIndex={start}
+          canEdit={screen !== "customers" || customerPerms.update}
           sortableColumns={
             screen === "vehicles"
               ? VEHICLE_SORTABLE_COLUMNS
@@ -1473,6 +2024,15 @@ export default function SubscriptionManagement({
           onClose={() => setDetail(null)}
           footer={
             <>
+              {screen === "customers" && selectedCustomer && (
+                <Button
+                  className="sm-footer-left"
+                  onClick={() => setCustomerAuditId(selectedCustomer.id)}
+                >
+                  <History size={14} />
+                  Lịch sử thay đổi
+                </Button>
+              )}
               {screen === "vehicles" && selectedVehicle && (
                 <Button
                   className="sm-action-danger sm-footer-left"
@@ -1483,17 +2043,19 @@ export default function SubscriptionManagement({
                 </Button>
               )}
               <Button onClick={() => setDetail(null)}>Đóng</Button>
-              <Button
-                variant="primary"
-                disabled={
-                  screen === "subscriptions" &&
-                  selectedProfile?.status === "Đã hủy"
-                }
-                onClick={() => editRecord(detail)}
-              >
-                <Pencil size={14} />
-                Sửa thông tin
-              </Button>
+              {(screen !== "customers" || customerPerms.update) && (
+                <Button
+                  variant="primary"
+                  disabled={
+                    screen === "subscriptions" &&
+                    selectedProfile?.status === "Đã hủy"
+                  }
+                  onClick={() => editRecord(detail)}
+                >
+                  <Pencil size={14} />
+                  Sửa thông tin
+                </Button>
+              )}
             </>
           }
         >
@@ -1780,10 +2342,20 @@ export default function SubscriptionManagement({
           )}
           {screen === "customers" && selectedCustomer && (
             <>
-              <Heading>{selectedCustomer.name}</Heading>
-              <Badge tone={selectedCustomer.active ? "green" : "neutral"}>
-                {selectedCustomer.active ? "Đang hoạt động" : "Ngừng hoạt động"}
-              </Badge>
+              <div className="sm-detail-title">
+                <div>
+                  <Heading>{selectedCustomer.name}</Heading>
+                  <span>
+                    {selectedCustomer.id} · {customerSubscriptionGroup(selectedCustomer)}
+                  </span>
+                </div>
+                <div className="sm-actions">
+                  {!customerPerms.update && <Badge tone="neutral">Chỉ xem</Badge>}
+                  <Badge tone={selectedCustomer.active ? "green" : "neutral"}>
+                    {selectedCustomer.active ? "Đang hoạt động" : "Ngừng hoạt động"}
+                  </Badge>
+                </div>
+              </div>
               <div className="sm-detail-grid">
                 {[
                   ["Mã khách hàng", selectedCustomer.id],
@@ -1793,20 +2365,29 @@ export default function SubscriptionManagement({
                   ],
                   ["Số điện thoại", selectedCustomer.phone],
                   ["Nhóm thuê bao", customerSubscriptionGroup(selectedCustomer)],
-                  ...(selectedCustomer.group === "Gian hàng" ? [["Hợp đồng", selectedCustomer.contract ? `${selectedCustomer.contract} · đến ${date(selectedCustomer.contractEnd || "")}` : "Chưa có hợp đồng"]] : []),
+                  ...(selectedCustomer.group === "Gian hàng"
+                    ? [
+                        ["Số hợp đồng", selectedCustomer.contract || "Chưa có"],
+                        [
+                          "Hợp đồng đến",
+                          selectedCustomer.contractEnd
+                            ? date(selectedCustomer.contractEnd)
+                            : "Chưa có",
+                        ],
+                      ]
+                    : []),
                   ["Email", selectedCustomer.email],
                   ["CCCD", selectedCustomer.identity],
                   [
-                    "Đơn vị",
-                    managementUnits.find(
-                      (u) => u.id === selectedCustomer.unitId,
-                    )?.name,
+                    "Khu đô thị",
+                    findCustomerArea(selectedCustomer.areaId)?.name,
                   ],
                   ["Tòa", selectedCustomer.block],
                   ["Căn hộ", selectedCustomer.apartment],
                   ["Địa chỉ", selectedCustomer.address],
+                  ["Thiết bị đăng ký (IP)", selectedCustomer.registerIp],
                   ["Nguồn", selectedCustomer.source],
-                  ["Ghi chú", selectedCustomer.note],
+                  ["Mô tả", selectedCustomer.note],
                 ].map(([label, value]) => (
                   <div key={label}>
                     <span>{label}</span>
@@ -1815,7 +2396,7 @@ export default function SubscriptionManagement({
                 ))}
               </div>
               <AuditInformation record={selectedCustomer} />
-              <CustomerFaces value={selectedCustomer.faces} />
+              <CustomerFaces value={selectedCustomer.faces} readOnly />
               <Button
                 onClick={() =>
                   onNavigate("subscriptions", `customer:${detail}`)
@@ -1919,6 +2500,15 @@ export default function SubscriptionManagement({
           dismissOnBackdrop={false}
           footer={
             <>
+              {editor.kind === "customer" && editor.value.id && (
+                <Button
+                  className="sm-footer-left"
+                  onClick={() => setCustomerAuditId(editor.value.id)}
+                >
+                  <History size={14} />
+                  Lịch sử thay đổi
+                </Button>
+              )}
               <Button onClick={closeEditor}>
                 {parentEditor ? "Quay lại thuê bao" : "Hủy"}
               </Button>
@@ -1927,6 +2517,9 @@ export default function SubscriptionManagement({
                 onClick={save}
                 disabled={
                   customerFaceBusy ||
+                  (editor.kind === "customer" &&
+                    ((Boolean(editor.value.id) && !dirty) ||
+                      (Boolean(editor.value.id) && !customerPerms.update))) ||
                   (editor.kind === "issue" &&
                     (!!oldCard || !editor.value.cardId)) ||
                   (editor.kind === "delete" && !!deleteCard) ||
@@ -1959,175 +2552,41 @@ export default function SubscriptionManagement({
           >
             {editor.kind === "customer" && (
               <>
-                <div className="sm-form-grid">
-                  <Field label="Công ty PnL" required>
-                    <Select
-                      aria-label="Công ty PnL khách hàng"
-                      disabled={!!editor.value.id}
-                      value={editor.value.estate}
-                      onChange={(event) =>
-                        change({
-                          estate: event.target.value,
-                          unitId: "",
-                          block: "",
-                          apartment: "",
-                        })
-                      }
-                      options={[
-                        { value: "", label: "Chọn công ty PnL" },
-                        ...estateOptions,
-                      ]}
-                    />
-                  </Field>
-                  <Field label="Nhóm thuê bao" required hint="Dùng chung cho các thuê bao của khách hàng. Thay đổi nhóm sẽ cập nhật các thuê bao đã có.">
-                    <Select aria-label="Nhóm thuê bao khách hàng" value={editor.value.group ?? customerSubscriptionGroup(editor.value)}
-                      onChange={event=>change({group:event.target.value})} options={customerGroups}/>
-                  </Field>
-                  {(editor.value.group ?? customerSubscriptionGroup(editor.value)) === "Gian hàng" && <>
-                    <Field label="Số hợp đồng" required hint="Hợp đồng gian hàng dùng chung cho các thuê bao tháng của khách hàng.">
-                      <Input aria-label="Số hợp đồng khách hàng" maxLength={255} value={editor.value.contract ?? ""}
-                        onChange={event=>change({contract:event.target.value})}/>
-                    </Field>
-                    <Field label="Hợp đồng đến" required>
-                      <Input type="date" aria-label="Hợp đồng khách hàng đến" min={today} value={editor.value.contractEnd ?? ""}
-                        onChange={event=>change({contractEnd:event.target.value})}/>
-                    </Field>
-                  </>}
-                  <Field label="Tên khách hàng" required>
-                    <Input
-                      aria-label="Tên khách hàng"
-                      maxLength={255}
-                      value={editor.value.name}
-                      onChange={(event) => change({ name: event.target.value })}
-                    />
-                  </Field>
-                  <Field label="Số điện thoại" required>
-                    <Input
-                      aria-label="Số điện thoại khách hàng"
-                      type="tel"
-                      maxLength={12}
-                      value={editor.value.phone}
-                      onChange={(event) =>
-                        change({ phone: event.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field label="Email">
-                    <Input
-                      aria-label="Email khách hàng"
-                      type="email"
-                      maxLength={255}
-                      value={editor.value.email}
-                      onChange={(event) =>
-                        change({ email: event.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field label="Đơn vị" required>
-                    <Select
-                      aria-label="Đơn vị khách hàng"
-                      value={editor.value.unitId || ""}
-                      disabled={!editor.value.estate}
-                      onChange={(e) => change({ unitId: e.target.value })}
-                      options={[
-                        { value: "", label: "Chọn đơn vị" },
-                        ...managementUnits
-                          .filter((u) => u.estate === editor.value.estate)
-                          .map((u) => ({ value: u.id, label: u.name })),
-                      ]}
-                    />
-                  </Field>
-                  <Field label="Tòa" required>
-                    <Select
-                      aria-label="Tòa khách hàng"
-                      value={editor.value.block || ""}
-                      disabled={!editor.value.estate}
-                      onChange={(e) =>
-                        change({ block: e.target.value, apartment: "" })
-                      }
-                      options={[
-                        { value: "", label: "Chọn tòa" },
-                        ...[
-                          ...new Set(
-                            [
-                              ...(editor.value.estate === "A"
-                                ? ["S1.1", "S1.2", "S2.1"]
-                                : editor.value.estate === "B"
-                                  ? ["S3.1", "S4.1"]
-                                  : ["T1", "T2"]),
-                              ...directory.customers
-                                .filter((c) => c.estate === editor.value.estate)
-                                .map(
-                                  (c) => c.block || c.apartment.split("-")[0],
-                                )
-                                .filter(Boolean),
-                              editor.value.block || "",
-                            ].filter(Boolean),
-                          ),
-                        ]
-                          .sort()
-                          .map((b) => ({ value: b, label: b })),
-                      ]}
-                    />
-                  </Field>
-                  <Field label="Căn hộ" required={editor.value.group==="Cư dân"}>
-                    <Input
-                      aria-label="Căn hộ khách hàng"
-                      maxLength={80}
-                      value={editor.value.apartment}
-                      onChange={(event) =>
-                        change({ apartment: event.target.value })
-                      }
-                      placeholder="Ví dụ: S1.1-1205"
-                    />
-                  </Field>
-                  <Field label="CCCD">
-                    <Input
-                      aria-label="CCCD"
-                      inputMode="numeric"
-                      maxLength={20}
-                      value={editor.value.identity}
-                      onChange={(event) =>
-                        change({ identity: event.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field label="Địa chỉ">
-                    <Input
-                      aria-label="Địa chỉ khách hàng"
-                      maxLength={255}
-                      value={editor.value.address}
-                      onChange={(event) =>
-                        change({ address: event.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field label="Trạng thái khách hàng">
-                    <Select
-                      aria-label="Trạng thái khách hàng"
-                      value={String(editor.value.active)}
-                      onChange={(event) =>
-                        change({ active: event.target.value === "true" })
-                      }
-                      options={[
-                        { value: "true", label: "Đang hoạt động" },
-                        { value: "false", label: "Ngừng hoạt động" },
-                      ]}
-                    />
-                  </Field>
-                  <Field label="Ghi chú">
-                    <Textarea
-                      aria-label="Ghi chú khách hàng"
-                      maxLength={500}
-                      value={editor.value.note}
-                      onChange={(event) => change({ note: event.target.value })}
-                    />
-                  </Field>
-                </div>
-                <CustomerFaces
-                  value={editor.value.faces}
-                  onChange={(faces) => change({ faces })}
-                  onBusyChange={setCustomerFaceBusy}
+                {editor.value.id && (
+                  <div className="cm-edit-toolbar">
+                    <span>
+                      Mã khách hàng: <strong>{editor.value.id}</strong> · Nguồn:{" "}
+                      <strong>{editor.value.source || "Hệ thống"}</strong>
+                      {!dirty ? " · Chưa có thay đổi" : " · Đã chỉnh sửa"}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      onClick={() => setCustomerAuditId(editor.value.id)}
+                    >
+                      <History size={13} />
+                      Lịch sử thay đổi
+                    </Button>
+                  </div>
+                )}
+                <CustomerFormFields
+                  value={editor.value}
+                  savedFaces={customers.get(editor.value.id)?.faces ?? []}
+                  existingApartments={directory.customers
+                    .filter((c) => c.estate === editor.value.estate)
+                    .map((c) => c.apartment)
+                    .filter(Boolean)}
+                  isNew={!editor.value.id}
+                  readOnly={Boolean(editor.value.id) && !customerPerms.update}
+                  lockedEstate={customerPerms.scopedEstate}
+                  acAutoOpen={acAutoOpen}
+                  onAcAutoOpenConsumed={() => setAcAutoOpen(false)}
+                  onAcFilled={(residentName) => setAcSyncedResident(residentName)}
+                  onChange={(patch) => change(patch)}
+                  onDeviceCaptured={(angle, deviceLabel) => {
+                    notify(`Đã chụp góc ${angle} từ thiết bị ${deviceLabel}. Bấm “Lưu thông tin” để lưu.`)
+                  }}
+                  onFaceBusyChange={setCustomerFaceBusy}
+                  notify={notify}
                 />
               </>
             )}
@@ -2833,6 +3292,24 @@ export default function SubscriptionManagement({
             </p>
           )}
         </Overlay>
+      )}
+      {customerImportOpen && (
+        <CustomerImportModal
+          state={state}
+          defaultEstate={appliedFilters.estate.length === 1 ? appliedFilters.estate[0] : ""}
+          lockedEstate={customerPerms.scopedEstate}
+          actor={actorName}
+          onConfirm={handleCustomerImportConfirm}
+          onClose={() => setCustomerImportOpen(false)}
+        />
+      )}
+      {customerAuditId && customers.get(customerAuditId) && (
+        <CustomerAuditDrawer
+          customerName={customers.get(customerAuditId)!.name}
+          customerCode={customerAuditId}
+          entries={customerHistory(state, customerAuditId)}
+          onClose={() => setCustomerAuditId(null)}
+        />
       )}
       {discard && (
         <Overlay

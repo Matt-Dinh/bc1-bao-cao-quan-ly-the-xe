@@ -4,7 +4,19 @@
     <!-- figma:head-start -->
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>VParking CMS | Báo cáo quản lý thẻ xe</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>V-Parking CMS | Báo cáo quản lý thẻ xe</title>
+    <script>
+      try {
+        if (
+          JSON.parse(localStorage.getItem('vparking-theme'))?.state?.theme ===
+          'dark'
+        ) {
+          document.documentElement.classList.add('dark');
+          document.documentElement.style.colorScheme = 'dark';
+        }
+      } catch {}
+    </script>
     <!-- figma:head-end -->
   </head>
   <body>

@@ -43,6 +43,7 @@ const { seedOperations } = load("operations-model")
 const { modeAllowsScreen } = load("handoff-mode")
 const infra = load("infra-model")
 const Infrastructure = load("Infrastructure").default
+const { ParkingLotSapSection } = load("InfraParkingLots")
 
 test("seedInfraState aligns with all Công ty PnL parks and exposes expected menus", () => {
   const state = infra.seedInfraState()
@@ -162,6 +163,122 @@ test("parking lot validation, immutable company on edit, audit trail, and in-use
     afterDelete.parkingLots.some((l) => l.id === created.record.id),
     false,
   )
+})
+
+test("parking lot optional SAP integration fields: validation, save, audit diff, clear, and SSR", () => {
+  const initial = infra.seedInfraState()
+
+  assert.equal(infra.PARKING_LOT_SAP_FIELDS.length, 7)
+  assert.deepEqual(
+    infra.PARKING_LOT_SAP_FIELDS.map((f) => f.label),
+    [
+      "Profit Center",
+      "Số hợp đồng",
+      "Chi nhánh",
+      "Số hóa đơn",
+      "Posting Key",
+      "Tài khoản / Mã đối tượng",
+      "Tài khoản thay thế",
+    ],
+  )
+  assert.deepEqual(
+    infra.PARKING_LOT_SAP_FIELDS.map((f) => f.labelEn),
+    [
+      "Profit Center",
+      "Contract Number",
+      "Business Place",
+      "Reference",
+      "Posting Key",
+      "Account",
+      "Alternative Reconciliatn A/C",
+    ],
+  )
+
+  const baseInput = {
+    name: "Bãi xe SAP Demo",
+    estateId: "B",
+    state: "ACTIVE",
+    areaId: "",
+    blockCode: "",
+    floorId: "",
+    totalSlots: "100",
+    limitCarSlotEnabled: false,
+    totalOtherSlots: "50",
+    limitOtherSlotEnabled: false,
+    latitude: "",
+    longitude: "",
+    description: "",
+  }
+
+  // All 7 SAP fields are optional (empty strings pass validation & save cleanly)
+  const emptySapInput = {
+    ...baseInput,
+    sapProfitCenter: "",
+    sapContractNumber: "",
+    sapBusinessPlace: "",
+    sapReference: "",
+    sapPostingKey: "",
+    sapAccount: "",
+    sapAlternativeReconAccount: "",
+  }
+  assert.deepEqual(infra.validateParkingLotInput(initial, emptySapInput), {})
+  const createdEmpty = infra.saveParkingLot(initial, emptySapInput, "Admin Local")
+  assert.equal(createdEmpty.record.sapProfitCenter, undefined)
+  assert.equal(createdEmpty.record.sapAlternativeReconAccount, undefined)
+
+  // Exceeding max length triggers field validation error
+  const tooLong = infra.validateParkingLotInput(initial, {
+    ...emptySapInput,
+    sapProfitCenter: "X".repeat(infra.INFRA_FIELD_LIMITS.sapField + 1),
+  })
+  assert.ok(tooLong.sapProfitCenter)
+
+  // Populating all 7 SAP fields trims & persists values and logs audit diffs
+  const filledSapInput = {
+    ...baseInput,
+    id: createdEmpty.record.id,
+    sapProfitCenter: " 421020 ",
+    sapContractNumber: " 0000300000092 ",
+    sapBusinessPlace: " B000 ",
+    sapReference: " INV-2026-001 ",
+    sapPostingKey: " 01 ",
+    sapAccount: " 300001749 ",
+    sapAlternativeReconAccount: " 1310900000 ",
+  }
+  const updatedSap = infra.saveParkingLot(createdEmpty.state, filledSapInput, "IT VCR")
+  assert.equal(updatedSap.record.sapProfitCenter, "421020")
+  assert.equal(updatedSap.record.sapContractNumber, "0000300000092")
+  assert.equal(updatedSap.record.sapBusinessPlace, "B000")
+  assert.equal(updatedSap.record.sapReference, "INV-2026-001")
+  assert.equal(updatedSap.record.sapPostingKey, "01")
+  assert.equal(updatedSap.record.sapAccount, "300001749")
+  assert.equal(updatedSap.record.sapAlternativeReconAccount, "1310900000")
+  assert.equal(updatedSap.state.audits[0].changes.length, 7)
+
+  // Clearing an optional SAP field sets it back to undefined
+  const clearedRef = infra.saveParkingLot(
+    updatedSap.state,
+    { ...filledSapInput, sapReference: "   " },
+    "IT VCR",
+  )
+  assert.equal(clearedRef.record.sapReference, undefined)
+  assert.equal(clearedRef.record.sapProfitCenter, "421020")
+
+  // SSR of ParkingLotSapSection renders heading and all 7 optional fields without required markers
+  const sapHtml = renderToStaticMarkup(
+    React.createElement(ParkingLotSapSection, {
+      lotForm: filledSapInput,
+      lotErrors: {},
+      lotSubmitted: false,
+      readOnly: false,
+      onChange: () => {},
+    }),
+  )
+  assert.ok(sapHtml.includes("Thông tin để tích hợp SAP"))
+  assert.equal(sapHtml.includes('class="required"'), false)
+  for (const field of infra.PARKING_LOT_SAP_FIELDS) {
+    assert.ok(sapHtml.includes(field.label), `Expected label ${field.label}`)
+  }
 })
 
 test("parking floor map deletion guard and edge assignment lifecycle", () => {
@@ -402,6 +519,7 @@ test("App sidebar places Bãi xe and Làn xe under Cấu hình and Quản lý kh
     assert.ok(configGroup.includes("<span>Bãi xe</span>"))
     assert.ok(configGroup.includes("<span>Làn xe</span>"))
     assert.ok(nav.includes("<span>Quản lý khu vực</span>"))
+    assert.ok(!nav.includes("<span>Sức chứa và kế hoạch bãi xe</span>"))
     assert.ok(html.includes("<h1>Bãi xe</h1>"))
   } finally {
     for (const [k, v] of Object.entries(prev)) {
@@ -409,4 +527,159 @@ test("App sidebar places Bãi xe and Làn xe under Cấu hình and Quản lý kh
       else global[k] = v
     }
   }
+})
+
+test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạch giờ đỗ are integrated directly into Bãi xe without top-level tabs", () => {
+  const { initialHandoffLocation } = load("handoff-mode")
+  const { readSettings } = load("parking-data")
+  const lotDecl = load("ParkingLotDeclarations")
+
+  // Legacy URLs migrate cleanly into infra-parking-lots (with lotId + lotSection when site specified)
+  const legacyDefault = initialHandoffLocation("?module=parking-capacity", "all")
+  assert.equal(legacyDefault.params.get("module"), "infra-parking-lots")
+  assert.equal(legacyDefault.params.get("configTab"), null)
+
+  const legacySiteShifts = initialHandoffLocation(
+    "?mode=parking&module=parking-capacity&configSite=A:0&configTab=schedules",
+    "parking",
+  )
+  assert.equal(legacySiteShifts.mode, "parking")
+  assert.equal(legacySiteShifts.params.get("module"), "infra-parking-lots")
+  assert.equal(legacySiteShifts.params.get("lotId"), "A:0")
+  assert.equal(legacySiteShifts.params.get("lotSection"), "schedules")
+  assert.equal(legacySiteShifts.params.get("configSite"), null)
+  assert.equal(legacySiteShifts.params.get("configTab"), null)
+
+  // Validation & commit for Create Lot declarations (defaults to 24/24 operating hours 00:00–00:00)
+  const validDraft = lotDecl.emptyCreateLotDeclarations()
+  assert.equal(validDraft.scheduleFrom, "00:00")
+  assert.equal(validDraft.scheduleTo, "00:00")
+  validDraft.capacities["Ô tô"] = { design: "300", planned: "280", actual: "260", charging: "20" }
+  validDraft.plans = [{ id: "p-1", vehicle: "Ô tô", month: "2027-01", hours: "95000" }]
+  assert.equal(lotDecl.hasCreateLotDeclarationErrors(lotDecl.validateCreateLotDeclarations(validDraft)), false)
+
+  const badDraft = lotDecl.emptyCreateLotDeclarations()
+  badDraft.capacities["Ô tô"] = { design: "100", planned: "120", actual: "80", charging: "90" }
+  badDraft.shifts = [{ name: "Ca 1", from: "07:00", to: "15:00" }]
+  const badErrors = lotDecl.validateCreateLotDeclarations(badDraft)
+  assert.equal(lotDecl.hasCreateLotDeclarationErrors(badErrors), true)
+  assert.ok(badErrors.capacities["Ô tô"].planned)
+  assert.ok(badErrors.capacities["Ô tô"].charging)
+  assert.ok(badErrors.shifts)
+
+  const baseSettings = readSettings()
+  const committed = lotDecl.commitCreateLotDeclarations(
+    baseSettings,
+    "C:99",
+    "Bãi mới · VEC",
+    "C",
+    validDraft,
+    "Admin Local",
+    "2026-12-10",
+  )
+  assert.ok(committed.capacities.some((c) => c.site === "C:99" && c.vehicle === "Ô tô" && c.design === 300 && c.charging === 20))
+  assert.ok(committed.schedules.some((s) => s.site === "C:99" && s.shifts.length === 3))
+  assert.ok(committed.plans.some((p) => p.site === "C:99" && p.month === "2027-01" && p.hours === 95000))
+  assert.equal(committed.history.length, baseSettings.history.length + 3)
+
+  // SSR: Danh sách bãi xe is ONE single screen (no top-level tablist) with Ca trực column
+  const state = infra.seedInfraState()
+  const operations = seedOperations()
+  const access = { role: "admin", estate: "" }
+  const parkingModel = {
+    settings: baseSettings,
+    cutoff: "2026-12-09",
+    actor: "Admin Local",
+    save: () => true,
+    exportFile: () => {},
+  }
+
+  const listHtml = renderToStaticMarkup(
+    React.createElement(Infrastructure, {
+      screen: "infra-parking-lots",
+      state,
+      onChange: () => {},
+      access,
+      operations,
+      parkingModel,
+      params: new URLSearchParams(),
+      update: () => {},
+      onNavigateServices: () => {},
+      notify: () => {},
+      onDirty: () => {},
+    }),
+  )
+  assert.ok(listHtml.includes("<h1>Bãi xe</h1>"))
+  assert.equal(listHtml.includes('role="tablist"'), false, "Danh sách bãi xe should not have a top-level tab bar")
+  assert.ok(listHtml.includes("Ca trực"))
+  assert.ok(listHtml.includes("3 ca"))
+  assert.ok(listHtml.includes("Chưa khai báo"))
+
+  // SSR: Create Lot blocks (single Sức chứa detail table + separate Giờ khai thác & Ca trực + Kế hoạch giờ đỗ)
+  const createCapHtml = renderToStaticMarkup(
+    React.createElement(lotDecl.CreateLotCapacityBlock, {
+      draft: validDraft,
+      errors: { capacities: {}, plans: {} },
+      submitted: false,
+      readOnly: false,
+      onChange: () => {},
+    }),
+  )
+  assert.ok(createCapHtml.includes("Quy hoạch") && createCapHtml.includes("Thực tế") && createCapHtml.includes("Trong đó chỗ sạc"))
+  assert.ok(createCapHtml.includes("Ô tô") && createCapHtml.includes("Xe máy") && createCapHtml.includes("Xe đạp"))
+  assert.deepEqual(lotDecl.effectiveLotTotals(committed, "C:99", 0, 0, "2026-12-10"), { car: 260, other: 0 })
+
+  const createSchedHtml = renderToStaticMarkup(
+    React.createElement(lotDecl.CreateLotScheduleSection, {
+      draft: validDraft,
+      errors: { capacities: {}, plans: {} },
+      submitted: false,
+      readOnly: false,
+      onChange: () => {},
+    }),
+  )
+  assert.ok(createSchedHtml.includes("Giờ khai thác &amp; Ca trực"))
+  assert.ok(createSchedHtml.includes("Thêm ca"))
+
+  const createPlansHtml = renderToStaticMarkup(
+    React.createElement(lotDecl.CreateLotPlansSection, {
+      draft: validDraft,
+      errors: { capacities: {}, plans: {} },
+      submitted: false,
+      readOnly: false,
+      onChange: () => {},
+    }),
+  )
+  assert.ok(createPlansHtml.includes("Kế hoạch giờ đỗ"))
+  assert.ok(createPlansHtml.includes("Thêm kế hoạch"))
+
+  // SSR: Edit Lot via deep link (?lotId=A:0) reuses Sức chứa without redundant Tổng chỗ inputs and renders separate Giờ khai thác & Ca trực and Kế hoạch giờ đỗ sections with no tablist
+  const editHtml = renderToStaticMarkup(
+    React.createElement(Infrastructure, {
+      screen: "infra-parking-lots",
+      state,
+      onChange: () => {},
+      access,
+      operations,
+      parkingModel,
+      params: new URLSearchParams({ lotId: "A:0" }),
+      update: () => {},
+      onNavigateServices: () => {},
+      notify: () => {},
+      onDirty: () => {},
+    }),
+  )
+  assert.ok(editHtml.includes("<h1>Chỉnh sửa bãi xe</h1>"))
+  assert.equal(editHtml.includes('role="tablist"'), false, "Edit lot should split into separate sections, not a bundled tablist")
+  assert.equal(editHtml.includes("Tổng chỗ đỗ ô tô"), false, "Redundant Tổng chỗ đỗ ô tô input should be omitted when Sức chứa theo loại xe is active")
+  assert.equal(editHtml.includes("Tổng chỗ đỗ xe khác"), false, "Redundant Tổng chỗ đỗ xe khác input should be omitted when Sức chứa theo loại xe is active")
+  assert.equal(editHtml.includes("Giới hạn số chỗ ô tô"), false, "Unneeded Giới hạn số chỗ ô tô toggle should be removed")
+  assert.equal(editHtml.includes("Giới hạn số chỗ xe khác"), false, "Unneeded Giới hạn số chỗ xe khác toggle should be removed")
+  assert.ok(editHtml.includes("Sức chứa theo loại xe"))
+  assert.ok(editHtml.includes("Khai báo sức chứa"))
+  assert.ok(editHtml.includes("Giờ khai thác &amp; Ca trực"))
+  assert.ok(editHtml.includes("Cập nhật ca trực"))
+  assert.ok(editHtml.includes("Ca 1 06:00–14:00"))
+  assert.ok(editHtml.includes("Kế hoạch giờ đỗ"))
+  assert.ok(editHtml.includes("Thêm kế hoạch"))
 })

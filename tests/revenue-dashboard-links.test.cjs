@@ -65,7 +65,7 @@ function select(patch) {
   return lookup.selectRevenueLookup(ledger, state, scope, parking.demoAccess, filter.end, paramsFor(patch))
 }
 const expectedScreen = (patch) =>
-  patch.debtMeasure ? "revenue-debt" : patch.closeTab === "non-trip" || patch.entryPanel ? "revenue-close" : "parking-trips"
+  patch.debtMeasure ? "revenue-debt" : patch.revView === "1" ? "parking-trips" : "revenue-close"
 test("all six KPI handlers open the appropriate revenue or voucher-debt view and reconcile to the displayed amount", () => {
   popup = null
   const { calls } = render()
@@ -76,7 +76,13 @@ test("all six KPI handlers open the appropriate revenue or voucher-debt view and
   const expected = [totals.revenue, totals.paid, tables.balances(ledger, selected, state, filter.end).reduce((n, row) => n + row.remaining, 0),
     totals.lost, model.totals(selected, true).reduction, tables.subscriptionRow("", model.subscriptionRevenue("2026-11", filter, parking.demoAccess))["Doanh thu (₫)"]]
   for (const [index, button] of kpis.entries()) {
+    const before = calls.length
     button.onClick()
+    if (index === 5) {
+      assert.equal(calls.length, before, "Subscription KPI opens in-page detail popup instead of navigating to a removed non-trip tab")
+      assert.equal(expected[5], tables.subscriptionRow("", model.subscriptionRevenue("2026-11", filter, parking.demoAccess))["Doanh thu (₫)"])
+      continue
+    }
     const { patch, screen, preserve } = calls.at(-1)
     assert.equal(screen, expectedScreen(patch))
     if (screen === "parking-trips") assert.equal(patch.revView, "1")
@@ -86,8 +92,7 @@ test("all six KPI handlers open the appropriate revenue or voucher-debt view and
     assert.equal(patch.vehicle, filter.vehicle)
     assert.equal(patch.start, filter.start)
     const result = select(patch)
-    const actual = result.subscriptions ? result.subscriptions.reduce((n, row) => n + result.subscriptionValue(row), 0)
-      : result.list.reduce((n, row) => n + result.valueFor(row), 0)
+    const actual = result.list.reduce((n, row) => n + result.valueFor(row), 0)
     assert.equal(actual, expected[index], button.children[0].props.children)
   }
 })
@@ -153,8 +158,12 @@ test("every popup continues to render and dispatch ordinary URL filters for nume
       if (popup === 1) assert.ok(html.includes("Theo nguồn thu") && html.includes("Theo công ty PnL"), "merged M1 popup offers both tabs")
       const links = buttons.filter((button) => button.className === "parking-link")
       for (const link of links) link.onClick()
+      if (popup === 4) {
+        assert.ok(calls.every((call) => !call.patch.month && !call.patch.closeTab), "subscription popup has no dead links to removed non-trip tab")
+        continue
+      }
       assert.ok(calls.length > 0, `popup ${popup} has lookup links`)
-      assert.ok(calls.every((call) => call.screen === expectedScreen(call.patch) && (call.patch.entryPanel || call.patch.drill === null)))
+      assert.ok(calls.every((call) => call.screen === expectedScreen(call.patch) && (call.screen === "revenue-close" || call.patch.drill === null)))
       assert.ok(calls.every((call) => !["gross", "net", "vat"].includes(call.patch.amount)), "PRD keeps price and VAT cells read-only in detail popups")
     }
   } finally { ui.Overlay = original; popup = null }
@@ -268,7 +277,7 @@ test("lookup filters respect scope permissions, can be removed, and share card-m
   assert.ok(result.list.length > 0)
   assert.ok(result.list.every((row) => row.estate === "A"))
   const html = renderToStaticMarkup(React.createElement(Filters, { screen: "revenue-lookup", filter, cutoff: filter.end,
-    access: parking.demoAccess, params: paramsFor({ ...filter, amount: "lost", reason: "Thu thiếu" }), state, ledger, update() {} }))
+    access: parking.demoAccess, params: paramsFor({ ...filter, amount: "lost", reason: "Thu thiếu" }), state, ledger, update() {}, defaultOpen: true }))
   for (const label of ["Tất cả công ty PnL", "Tất cả bãi xe", "Phương tiện", "Chọn nhiều", "Áp dụng", "date-range", "Tháng này", "Tháng trước", "7 ngày trước", "Số liệu từ báo cáo: Thất thu", "Lý do thất thu: Thu thiếu", "Nguồn thu", "Tình trạng thu tiền"]) assert.ok(html.includes(label), label)
   assert.ok(!html.includes("Chỉ tiêu đối chiếu"))
   assert.ok(!html.includes("30 ngày trước"))
@@ -299,7 +308,7 @@ test("shift links make the underlying site and date visible, and clearing one ch
   renderToStaticMarkup(React.createElement(Filters, { screen: "revenue-lookup", filter, cutoff: filter.end,
     access: parking.demoAccess, params: paramsFor({ ...filter, amount: "lost", reason: "Thu thiếu" }), state, ledger,
     update(value) { changes.push(value) } }))
-  const chip = buttons.find((button) => typeof button.children === "object" && JSON.stringify(button.children).includes("Lý do thất thu"))
+  const chip = buttons.find((button) => String(button["aria-label"] || "").includes("Lý do thất thu"))
   assert.ok(chip)
   chip.onClick()
   assert.equal(changes[0].reason, null)

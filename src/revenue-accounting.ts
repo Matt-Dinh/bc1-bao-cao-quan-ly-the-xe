@@ -44,7 +44,7 @@ export const ACCOUNTING_COLUMN_CODES = {
   wallet: "(F)",
   vinclub: "(G)",
   voucher: "(H)",
-  totalPaid: "(I) = (D + E + F + G + H)",
+  totalPaid: "(I) = D..H",
   excess: "(J)",
   lost: "(K)",
 } as const

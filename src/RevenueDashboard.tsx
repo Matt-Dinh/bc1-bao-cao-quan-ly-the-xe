@@ -15,7 +15,6 @@ import type { RevenueDrill } from "./revenue-lookup"
 import { revenueMatches, revenueSelectionLabel } from "./revenue-filter-values"
 import { discountChartGroups, topDiscountGroups } from "./revenue-charts"
 import { RevenueDailyTrend, RevenueDebtDonut, RevenueDonut, RevenueShareSummary, RevenueSourceList, RevenueSubDumbbell, RevenueUnitRanking } from "./RevenueCharts"
-import { revenueHistoryParams } from "./revenue-entry"
 
 export type RevenueNavigate = (patch: Record<string, string | null>, screen?: import("./revenue-model").RevenueScreen | import("./parking-model").ParkingScreen, preserve?: boolean) => void
 export type Drill = RevenueDrill
@@ -26,11 +25,11 @@ const names = [
   "Công nợ voucher theo loại đơn vị",
   "Doanh thu thuê bao",
 ]
-const blue = "#397ac5", orange = "#e68446", green = "#34a283", violet = "#8468be"
-const paymentColors = [blue, orange, green, "#ca729b", "#6478bd", violet]
-const debtTypeColors = [blue, orange, violet, green, "#6478bd"]
+const blue = "var(--chart-1)", orange = "var(--chart-2)", green = "var(--chart-3)", violet = "var(--chart-5)"
+const paymentColors = [blue, orange, green, "var(--chart-4)", "var(--color-cyan-500)", violet]
+const debtTypeColors = [blue, orange, violet, green, "var(--chart-4)"]
 const sourceColors: Record<string, string> = {
-  VL: blue, VA: orange, VG: "#34a283", CT: "#6478bd", MT: "#ca729b", DC: "#2f8f83", APP: "#8c9bb0",
+  VL: blue, VA: orange, VG: green, CT: violet, MT: "var(--chart-4)", DC: "var(--color-cyan-600)", APP: "var(--muted-foreground)",
 }
 
 class RevenueChartBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -131,6 +130,10 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   const subsDetail = popup === 4 && month !== reportMonth ? subscriptionRevenue(month, filter, access) : subs
   const adjustments = state.changes.filter((row) => sites.some((site) => site.estate === row.estate) && revenueMatches(row.site, filter.site) && row.recorded >= filter.start && row.recorded <= filter.end)
   const go = (drill: Drill) => {
+    if (drill.month) {
+      open(4)
+      return
+    }
     if (!revenueAccess(access, "revenue-lookup")) return
     const current = window.location.search
     setPopup(null)
@@ -142,7 +145,17 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
     const target = revenueDrillTarget(drill)
     const patch = revenueLookupPatch(filter, drill)
     if (target === "revenue-close") {
-      navigate({ ...patch, closeTab: "non-trip", origin: current }, "revenue-close", false)
+      navigate(
+        {
+          estate: patch.estate,
+          site: patch.site,
+          start: patch.start,
+          end: patch.end,
+          origin: current,
+        },
+        "revenue-close",
+        false,
+      )
       return
     }
     navigate({ ...patch, revView: "1", origin: current, originScreen: "revenue-report" }, "parking-trips", false)
@@ -234,8 +247,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       data={(row) => dayRow(row.label, row.rows, row.status)} link={(row, column, value) =>
         column === "Ngày doanh thu / ca" && row.day && !row.shift ? toggleLink(row.day, row.label)
           : link(value, context(row.label, column, { day: row.day, shift: row.shift, source: "included", vehicle: "*" }))} />
-      {adjustments.length > 0 && <div className="parking-banner">{fmt(adjustments.length)} khoản điều chỉnh sau chốt
-        <TextLink onClick={() => { setPopup(null); navigate({ ...filter, ...revenueHistoryParams(filter), origin: window.location.search }, "revenue-close", false) }}>Xem lịch sử ghi nhận</TextLink></div>}</>
+      {adjustments.length > 0 && <div className="parking-banner">{fmt(adjustments.length)} khoản điều chỉnh sau chốt trong kỳ</div>}</>
   }
   if (popup === 1) {
     const srcRows = sourceLines(true)
@@ -283,9 +295,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
     </div>
       {month === cutoff.slice(0, 7) && <div className="parking-banner warning">Tháng chưa kết thúc</div>}
       {subsDetail.length ? <DataTable rows={rows} rowKey={(row) => `${row.group}/${row.estate}`}
-        data={(row) => ({ ...subscriptionRow(row.group, row.items), ...(split ? { "Công ty PnL": estateName(row.estate) } : {}) })}
-        link={(row, column, value) => link(value, { label: `${row.group} · ${column}`, month, group: row.group === totalName ? "" : row.group, estate: row.estate,
-          amount: column === "Đã thu (₫)" ? "subPaid" : column === "Chưa thu (₫)" ? "subUnpaid" : moneyKey(column) })} /> : <div className="parking-empty">Chưa có dữ liệu SAP của tháng</div>}
+        data={(row) => ({ ...subscriptionRow(row.group, row.items), ...(split ? { "Công ty PnL": estateName(row.estate) } : {}) })} /> : <div className="parking-empty">Chưa có dữ liệu SAP của tháng</div>}
       <div className="parking-banner">Tổng doanh thu bãi xe {money(monthlyOperating(month) + Number(monthTotal["Doanh thu (₫)"]))}{!subsDetail.length && " · chưa gồm thuê bao"}</div></>
   }
 
@@ -458,8 +468,8 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
     </div>}
     <div className="parking-kpis revenue-kpis">{kpis.map((item) => <button type="button" key={item.label}
       className={`summary-card ${item.warning && total.lost ? "parking-kpi-warning" : ""}`}
-      disabled={!revenueAccess(access, "revenue-lookup") || item.amount === null}
-      title={item.target === "debt" ? "Xem tại Công nợ voucher" : item.target === "close" ? "Xem tại Doanh thu tổng hợp" : "Xem tại Tra cứu lượt xe"}
+      disabled={(!revenueAccess(access, "revenue-lookup") && item.target !== "close") || item.amount === null}
+      title={item.target === "debt" ? "Xem tại Công nợ voucher" : item.target === "close" ? "Xem chi tiết thuê bao tháng" : "Xem tại Tra cứu lượt xe"}
       onClick={() => go({ label: item.label, ...item.drill })}>
       <div className="summary-top">{item.label} (₫)</div><div className="summary-value">{item.amount === null ? "—" : fmt(item.amount)}</div><div className="summary-sub">{item.hint}</div>
     </button>)}</div>
@@ -493,7 +503,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
           {reviews > 0 && <> <TextLink onClick={() => go({ label: "VinFast cần kiểm tra", policy: "CS-01", review: "1", amount: "reduction" })}>{reviews} lượt VinFast cần kiểm tra</TextLink></>}</>}>
         <RevenueDonut label="Miễn / giảm" action={() => go({ label: "Miễn / giảm", policy: "*", amount: "reduction" })}
           items={visibleDiscounts.map((row, index) => ({ id: row.key, label: row.label, value: row.value,
-            color: row.key === "other" ? "#9ba8b9" : paymentColors[index % paymentColors.length],
+            color: row.key === "other" ? "var(--muted-foreground)" : paymentColors[index % paymentColors.length],
             detail: row.key === "other" ? `${row.codes.length} mã chính sách / voucher` : `${fmt(row.count)} lượt${row.codes.length > 1 ? ` · ${row.codes.length} mã` : ""}`,
             action: () => go({ label: row.label, policy: row.codes.join("|"), amount: "reduction" }) }))} />
       </CardChart>
@@ -527,7 +537,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
           title={`Tổng doanh thu bãi xe tháng ${reportMonth.split("-").reverse().join("/")}`}
           badge={reportMonthSub > 0 ? `Đã thu TB ${percentage(reportMonthSubPaid, reportMonthSub)}` : undefined}
           parts={[
-            { label: "Theo lượt & khoản thu", value: reportMonthOperating, color: "#586a82" },
+            { label: "Theo lượt & khoản thu", value: reportMonthOperating, color: "var(--muted-foreground)" },
             { label: "Thuê bao (SAP)", value: reportMonthSub, color: blue, action: subs.length ? () => go({ label: "Thuê bao", month: reportMonth, amount: "revenue" }) : undefined },
           ]}
         />

@@ -21,10 +21,11 @@ export default function ColumnSettingsDrawer({
   columns: Record<string, string>
   selected: string[]
   defaults: string[]
-  required?: string
+  required?: string | string[]
   onClose: () => void
   onSave: (selection: string[]) => void
 }) {
+  const requiredKeys = Array.isArray(required) ? required : required ? [required] : []
   const [draft, setDraft] = useState(selected)
   function move(index: number, direction: number) {
     const next = [...draft]
@@ -45,7 +46,7 @@ export default function ColumnSettingsDrawer({
         return (
           <div className="parking-column-setting" key={key}>
             <Label className="op-check">
-              <Input type="checkbox" checked={index >= 0} disabled={key === required}
+              <Input type="checkbox" checked={index >= 0} disabled={requiredKeys.includes(key)}
                 onChange={() => setDraft(index >= 0 ? draft.filter((item) => item !== key) : [...draft, key])} />
               {label}
             </Label>

@@ -157,7 +157,13 @@ test("the five original screens retain their original fields and shared design-s
   const merchant = render({ voucherTab: "units", merchantEdit: state.merchants[0].id })
   for (const label of ["Thông tin gian hàng", "Danh sách mẫu voucher", "Thêm mẫu voucher", "Đặt làm mặc định", "Chế độ sử dụng"]) assert.ok(merchant.includes(label), label)
   const history = render({ voucherTab: "history" })
-  for (const label of ["Trạng thái mã", "Trạng thái sử dụng", "Ngày phát hành", "Thời gian hiệu lực", "Bill ID", "Biển số", "ID lượt gửi", "Khấu trừ"]) assert.ok(history.includes(label), label)
+  for (const label of ["Biển số", "ID lượt gửi", "Khấu trừ"]) assert.ok(history.includes(label), label)
+  const { VoucherFilters } = load("VoucherUI")
+  const historySheet = renderToStaticMarkup(React.createElement(VoucherFilters, {
+    state, page: "history", access: { ...access, role: "admin" },
+    params: new URLSearchParams({ vbFrom: "2026-11-19", vbTo: "2026-11-25" }), update() {}, defaultOpen: true,
+  }))
+  for (const label of ["Trạng thái mã", "Trạng thái sử dụng", "Ngày phát hành", "Thời gian hiệu lực", "Bill ID"]) assert.ok(historySheet.includes(label), label)
   const overview = render({ voucherTab: "report" })
   for (const label of ["Tổng quan", "Theo gian hàng", "Theo loại voucher", "Tổng voucher phát hành", "Tổng quyền ưu đãi", "Hết hạn chưa dùng", "Biến động voucher theo ngày"]) assert.ok(overview.includes(label), label)
   assert.ok(render({ voucherTab: "report", vbReport: "merchant" }).includes("Phân bố theo gian hàng"))
@@ -165,7 +171,7 @@ test("the five original screens retain their original fields and shared design-s
   assert.ok(!render({ voucherTab: "units" }, "finance").includes("Tạo gian hàng"))
   assert.ok(!render({ voucherTab: "sources" }, "finance").includes("Tạo voucher"))
   assert.ok(!render({ voucherEdit: "new" }, "finance").includes("Số lượng voucher phát hành"))
-  assert.ok(create.includes("parking-form-grid") && history.includes("lookup-filter-panel"), "existing design-system form and filter classes are reused")
+  assert.ok(create.includes("parking-form-grid") && history.includes("vp-toolbar") && history.includes("vp-filter-trigger"), "existing design-system form and production filter toolbar are reused")
 })
 test("Voucher has four sidebar entries and keeps creation in the invoice list; debt links stay separate", () => {
   const Navigation = load("VoucherNavigation").default
