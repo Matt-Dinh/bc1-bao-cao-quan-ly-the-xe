@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import CardLookupFilterPanel from "./CardLookupFilterPanel"
+import type { CardGeography } from "./card-regions"
 import {
   VPActiveFilters,
   VPChipSingleSelect,
@@ -201,6 +202,7 @@ export default function Operations({
   initialImportsTab,
   lookupResult,
   lookupFilters,
+  cardGeography,
   onLookupFilters,
   onBackToReport,
   focusCardId,
@@ -216,6 +218,7 @@ export default function Operations({
   initialImportsTab?: "lots" | "handoffs"
   lookupResult: ReportLookupResult | null
   lookupFilters: CardLookupFilters | null
+  cardGeography?: CardGeography
   onLookupFilters: (filters: CardLookupFilters) => void
   onBackToReport?: () => void
   focusCardId: string | null
@@ -1554,6 +1557,7 @@ export default function Operations({
               <>
                 <CardLookupFilterPanel
                   filters={lookupFilters}
+                  geography={cardGeography}
                   onApply={(filters) => {
                     setPage(1)
                     setDetailId(null)

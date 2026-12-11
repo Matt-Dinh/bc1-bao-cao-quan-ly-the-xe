@@ -12,7 +12,8 @@ import {
   TriangleAlert,
 } from "lucide-react"
 import { Button, Heading, Overlay, Select } from "./ui"
-import { date, estates, fmt, percent } from "./data"
+import { date, estates, fmt, percent, splitFilter } from "./data"
+import { regionName } from "./card-regions"
 import type { Filters } from "./data"
 import { circulationGroupings, openingSnapshotLabel, stockMetricLabels } from "./report-model"
 import type { CirculationGrouping, managementReport, ReportLookupSelection } from "./report-model"
@@ -104,6 +105,7 @@ export default function ReportDashboard({
   onSettings,
   stockDetails,
   circulationDetails,
+  warningDetails,
 }: {
   data: Report
   filters: Filters
@@ -114,6 +116,7 @@ export default function ReportDashboard({
   onSettings: () => void
   stockDetails: ReactNode
   circulationDetails: ReactNode
+  warningDetails: ReactNode
 }) {
   const movements = data.metrics.slice(2, 6)
   const ceiling = Math.max(4, Math.ceil(Math.max(...movements) / 4) * 4)
@@ -123,9 +126,10 @@ export default function ReportDashboard({
   const alertMax = Math.max(1, ...data.alerts.map((a) => a.cards.length))
   const scopeLabel = [
     filters.estate
-      ? estates.find((estate) => estate.id === filters.estate)?.short
+      ? splitFilter(filters.estate).map((id) => estates.find((estate) => estate.id === id)?.short ?? id).join(", ")
       : "Tất cả công ty PnL",
-    filters.park || "Tất cả bãi xe",
+    filters.regionCodes ? splitFilter(filters.regionCodes).map(regionName).join(", ") : "Tất cả vùng",
+    filters.park ? splitFilter(filters.park).map((key) => key.replace(/^[^:]+::/, "")).join(", ") : "Tất cả TTTM/bãi xe",
     filters.type,
     filters.vehicle,
   ]
@@ -483,40 +487,7 @@ export default function ReportDashboard({
           nhất.
         </p>
         <Details title="Chi tiết cảnh báo thẻ" subtitle={snapshotLabel}>
-          <div className="table-scroll">
-            <table className="data-table report-alert-summary">
-              <thead>
-                <tr>
-                  <th>Nhóm cảnh báo</th>
-                  <th>Số thẻ</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {data.alerts.map((alert) => (
-                  <tr key={alert.label}>
-                    <td>{alert.label}</td>
-                    <td>
-                      <Button variant="link" className="number-link" disabled={!alert.cards.length}
-                        aria-label={`${alert.label}: ${fmt(alert.cards.length)} thẻ. Tra cứu thẻ`}
-                        onClick={() => onLookup({ kind: "alert", id: alert.id })}>{fmt(alert.cards.length)}</Button>
-                    </td>
-                    <td>
-                      <Button
-                        variant="link"
-                        disabled={!alert.cards.length}
-                        onClick={() =>
-                          onLookup({ kind: "alert", id: alert.id })
-                        }
-                      >
-                        Xem danh sách <ArrowUpRight size={13} />
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {warningDetails}
         </Details>
       </section>
     </div>

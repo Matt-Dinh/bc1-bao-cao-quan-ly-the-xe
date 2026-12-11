@@ -4,6 +4,9 @@ import { ArrowLeft, Info } from "lucide-react"
 import { cardTypes, customerGroups, date, estates, maxDate, today, vehicles } from "./data"
 import ReportPeriodFields from "./ReportPeriodFields"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
+import CardGeographyFields from "./CardGeographyFields"
+import { defaultCardGeography, regionName } from "./card-regions"
+import type { CardGeography } from "./card-regions"
 import { cardTechnologies, unknownTechnology } from "./vehicle-energy"
 import {
   lookupAlerts,
@@ -11,7 +14,6 @@ import {
   normalizeLookupStatuses,
   defaultCardLookupFilters,
   lookupDateError,
-  lookupParkOptions,
   lookupSelectionError,
   movementKinds,
   stockMetricLabels,
@@ -34,11 +36,13 @@ const movementLabelMap = Object.fromEntries(
 
 export default function CardLookupFilterPanel({
   filters,
+  geography = defaultCardGeography,
   onApply,
   onBack,
   rightExtra,
 }: {
   filters: CardLookupFilters
+  geography?: CardGeography
   onApply: (filters: CardLookupFilters) => void
   onBack?: () => void
   rightExtra?: ReactNode
@@ -56,14 +60,11 @@ export default function CardLookupFilterPanel({
     setDraft((current) => ({ ...current, ...patch }))
   const error = lookupDateError(draft)
   const selectionError = lookupSelectionError(draft)
-  const parks = lookupParkOptions.filter(
-    (option) => !draft.estate.length || draft.estate.includes(option.estate),
-  )
 
   const estateLabel = (id: string) =>
     estates.find((e) => e.id === id)?.name || id
   const parkLabel = (key: string) =>
-    lookupParkOptions.find((option) => option.value === key)?.label || key
+    geography.parks.find((option) => option.value === key)?.label || key
 
   const isDefaultPeriod =
     filters.mode === "current" &&
@@ -100,11 +101,14 @@ export default function CardLookupFilterPanel({
           },
         ]
       : []),
+    ...(filters.regionCodes?.length
+      ? [{ key: "regionCodes", label: "Vùng", values: filters.regionCodes.map(regionName) }]
+      : []),
     ...(filters.park.length
       ? [
           {
             key: "park",
-            label: "Bãi xe",
+            label: "TTTM/Bãi xe",
             values: filters.park.map(parkLabel),
           },
         ]
@@ -177,6 +181,8 @@ export default function CardLookupFilterPanel({
       })
     } else if (key === "estate") {
       onApply({ ...filters, estate: [], park: [] })
+    } else if (key === "regionCodes") {
+      onApply({ ...filters, regionCodes: [] })
     } else if (key === "park") {
       onApply({ ...filters, park: [] })
     } else if (key === "type") {
@@ -262,37 +268,17 @@ export default function CardLookupFilterPanel({
                   </span>
                 </p>
               </div>
-              <CardLookupMultiFilter
-                label="Công ty PnL"
-                value={draft.estate}
-                allLabel="Tất cả công ty PnL"
-                options={estates.map(({ id, name }) => ({
-                  value: id,
-                  label: name,
-                }))}
-                onChange={(estate) => {
-                  const park = draft.park.filter((key) =>
-                    lookupParkOptions.some(
-                      (option) =>
-                        option.value === key &&
-                        (!estate.length || estate.includes(option.estate)),
-                    ),
-                  )
+              <CardGeographyFields
+                geography={geography}
+                value={{ ...draft, regionCodes: draft.regionCodes ?? [] }}
+                onChange={(selection) => {
                   setScopeNotice(
-                    park.length !== draft.park.length
-                      ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn."
+                    selection.park.length < draft.park.length
+                      ? "Đã bỏ các TTTM/bãi xe ngoài phạm vi vừa chọn."
                       : "",
                   )
-                  update({ estate, park })
+                  update(selection)
                 }}
-              />
-              <CardLookupMultiFilter
-                label="Bãi xe"
-                value={draft.park}
-                onChange={(park) => update({ park })}
-                allLabel="Tất cả bãi xe"
-                options={parks}
-                note="Tên công ty PnL đi kèm giúp phân biệt các bãi xe trùng tên."
               />
               {scopeNotice ? (
                 <p className="lookup-multi-notice" role="status">

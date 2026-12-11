@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
+import { regionName, regionOptions } from "./card-regions"
 import QRCode from "react-qr-code"
 import {
   ArrowDown,
@@ -164,6 +165,7 @@ const lotColumns: Record<string, string> = {
   code: "Mã bãi xe",
   name: "Tên bãi xe",
   estate: "Công ty PnL",
+  region: "Vùng",
   area: "Khu đô thị",
   block: "Phân khu/Toà",
   floor: "Tầng/Đường",
@@ -180,6 +182,7 @@ const defaultLotColumns = [
   "code",
   "name",
   "estate",
+  "region",
   "totalSlots",
   "totalOtherSlots",
   "shifts",
@@ -187,12 +190,13 @@ const defaultLotColumns = [
   "updatedAt",
 ]
 
-const columnsStorageKey = "vparking:infra-parking-lots:columns:v3"
+const columnsStorageKey = "vparking:infra-parking-lots:columns:v4"
 
 function emptyLotInput(defaultEstate = ""): ParkingLotInput {
   return {
     name: "",
     estateId: defaultEstate,
+    regionCode: "",
     state: "ACTIVE",
     areaId: "",
     blockCode: "",
@@ -219,6 +223,7 @@ function lotToInput(lot: ParkingLotRecord): ParkingLotInput {
     id: lot.id,
     name: lot.name,
     estateId: lot.estateId,
+    regionCode: lot.regionCode ?? "",
     state: lot.state,
     areaId: lot.areaId ?? "",
     blockCode: lot.blockCode ?? "",
@@ -450,7 +455,8 @@ export default function InfraParkingLots({
   const [pageSize, setPageSize] = useState(20)
   const [showColumns, setShowColumns] = useState(false)
   const [shownColumns, setShownColumns] = useState<string[]>(() => {
-    const saved = readColumnSelection(columnsStorageKey)
+    const previous = readColumnSelection("vparking:infra-parking-lots:columns:v3")
+    const saved = readColumnSelection(columnsStorageKey) ?? (previous ? [...previous, "region"] : null)
     const valid = saved?.filter((k) => Object.keys(lotColumns).includes(k))
     return valid?.length
       ? [...new Set(["code", ...valid])]
@@ -1514,7 +1520,7 @@ export default function InfraParkingLots({
               </span>
               <Heading level={3}>Thông tin chung</Heading>
               <p>
-                Tên, công ty PnL quản lý, trạng thái và vị trí hành chính (Khu
+                Tên, công ty PnL quản lý, vùng vận hành, trạng thái và vị trí hành chính (Khu
                 đô thị tuỳ chọn) của bãi xe.
               </p>
             </div>
@@ -1557,6 +1563,18 @@ export default function InfraParkingLots({
                   onChange={(e) =>
                     setLotForm({ ...lotForm, estateId: e.target.value })
                   }
+                />
+              </Field>
+              <Field label="Vùng" error={lotSubmitted ? lotErrors.regionCode : undefined}>
+                <Select
+                  aria-label="Vùng"
+                  value={lotForm.regionCode ?? ""}
+                  disabled={readOnly}
+                  options={[
+                    { value: "", label: "Chưa phân loại" },
+                    ...regionOptions,
+                  ]}
+                  onChange={(e) => setLotForm({ ...lotForm, regionCode: e.target.value })}
                 />
               </Field>
               <Field label="Trạng thái" required>
@@ -2880,6 +2898,8 @@ export default function InfraParkingLots({
         )
       case "estate":
         return estateNameOf(lot.estateId)
+      case "region":
+        return regionName(lot.regionCode)
       case "area":
         return areaByAreaId(state, lot.areaId)?.areaName ?? lot.areaId ?? "—"
       case "block":

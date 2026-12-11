@@ -97,7 +97,11 @@ import {
   standardPeriodPresets,
 } from "./FilterUI"
 import type { VPActiveFilterChip } from "./FilterUI"
+import CardGeographyFields from "./CardGeographyFields"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
+import { cardRegionOptions, createCardGeography, regionName, unclassifiedRegion } from "./card-regions"
+import { circulationCounts, createCardReportTree, unitExportFields, warningCounts, warningHeaders } from "./card-report-tree"
+import type { CardReportUnit } from "./card-report-tree"
 import CardTripHistory, { useCardTripEvents } from "./CardTripHistory"
 import type { CardTripSource } from "./CardTripHistory"
 import type { Card, Filters, Screen, Threshold } from "./data"
@@ -126,7 +130,6 @@ import type { OperationScreen } from "./operations-model"
 import {
   cardHistory,
   circulationGroups,
-  circulationStatus,
   circulationStatuses,
   daysBetween,
   defaultCardLookupFilters,
@@ -134,7 +137,6 @@ import {
   isReportCardLookup,
   lossBreakdown,
   lookupParkKey,
-  lookupParkOptions,
   lookupSnapshotDay,
   lookupCards,
   managementReport,
@@ -142,7 +144,6 @@ import {
   reportLookupFilters,
   setCardLookupParams,
   snapshot,
-  stockMetrics,
 } from "./report-model"
 import type { CardLookupFilters, CirculationGrouping, ReportLookupSelection } from "./report-model"
 import HandoffModeSelector from "./HandoffModeSelector"
@@ -207,7 +208,9 @@ const getInitial = () => {
     requested === "circulation" || requested === "alerts" ? "stock" : requested
   const f = { ...defaults }
   for (const key of Object.keys(f) as Array<keyof Filters>)
-    if (p.has(key)) f[key] = p.get(key)!.slice(0, 100)
+    if (p.has(key)) f[key] = key === "park" ? p.get(key)! : p.get(key)!.slice(0, 100)
+  f.regionCodes = cardRegionOptions.filter(({ value }) => splitFilter(f.regionCodes ?? "").includes(value))
+    .map(({ value }) => value).join("|")
   if (f.estate)
     f.estate = splitFilter(f.estate)
       .filter((id) => estates.some((e) => e.id === id))
@@ -235,6 +238,7 @@ const getInitial = () => {
     const allowedEstates = splitFilter(f.estate)
     f.park = splitFilter(f.park)
       .filter((item) =>
+        item.includes("::") ||
         estates.some(
           (e) =>
             (!allowedEstates.length || allowedEstates.includes(e.id)) &&
@@ -295,7 +299,7 @@ function App() {
   const [ready, setReady] = useState(true)
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const [expanded, setExpanded] = useState<string[]>(["A"])
+  const [expanded, setExpanded] = useState<string[]>(["KEY-VMM-VCC", "KEY-VMM-VCC-VCP"])
   const [sort, setSort] = useState(false)
   const [search, setSearch] = useState(() =>
     initial.screen === "cards"
@@ -311,7 +315,7 @@ function App() {
     const value = new URLSearchParams(startupParams).get("reportGroupBy")
     return value === "Loại phương tiện" || value === "Nhóm khách hàng" ? value : "Loại thẻ"
   })
-  const [split, setSplit] = useState(() => new URLSearchParams(startupParams).get("splitByEstate") === "1")
+  const [split, setSplit] = useState(() => (startupParams.get("splitByRegion") ?? startupParams.get("splitByEstate")) === "1")
   const [lookupFilters, setLookupFilters] = useState(() =>
     operation === "lookup" ? readCardLookupParams(new URLSearchParams(startupParams), initial.f) : null,
   )
@@ -431,7 +435,7 @@ function App() {
     for (const [key, value] of Object.entries(applied))
       if (value && value !== defaults[(key as keyof Filters)]) p.set(key, value)
     if (groupBy !== "Loại thẻ") p.set("reportGroupBy", groupBy)
-    if (split) p.set("splitByEstate", "1")
+    if (split) p.set("splitByRegion", "1")
     if (operation === "lookup" && lookupFilters) {
       setCardLookupParams(p, lookupFilters)
       if (lookupFromReport) p.set("lookupFrom", "report")
@@ -477,20 +481,32 @@ function App() {
     () => snapshot(applied.end, currentThreshold),
     [applied.end, thresholds],
   )
+  const cardGeography = useMemo(
+    () => createCardGeography(infraState.parkingLots, parkingAccess.estate),
+    [infraState.parkingLots, parkingAccess.estate],
+  )
   const dashboard = useMemo(
-    () => managementReport(applied, currentThreshold, groupBy),
-    [applied, thresholds, groupBy],
+    () => managementReport(applied, currentThreshold, groupBy, cardGeography),
+    [applied, thresholds, groupBy, cardGeography],
+  )
+  const reportTree = useMemo(
+    () => createCardReportTree(applied, cardGeography, dashboard.closing, dashboard.metrics),
+    [applied, cardGeography, dashboard],
   )
   const warningCount = dashboard.warned
   const lookupResult = useMemo(
     () => operation === "lookup" && lookupFilters
-      ? lookupCards(lookupFilters, (estate) => currentThreshold(estate, lookupSnapshotDay(lookupFilters)), sharedCards.cards)
+      ? lookupCards(lookupFilters, (estate) => currentThreshold(estate, lookupSnapshotDay(lookupFilters)), sharedCards.cards, cardGeography)
       : null,
-    [operation, lookupFilters, thresholds, sharedCards.cards],
+    [operation, lookupFilters, thresholds, sharedCards.cards, cardGeography],
   )
   const baseCards = useMemo(
-    () => filterCards(reportCards, applied, query, screen === "stock"),
-    [applied, query, reportCards, screen],
+    () => {
+      const regions = splitFilter(applied.regionCodes ?? "")
+      return filterCards(reportCards, applied, query, screen === "stock",
+        (card) => cardGeography.matches(card.estate, card.park, regions))
+    },
+    [applied, query, reportCards, screen, cardGeography],
   )
   const listCards = useMemo(() => {
     return [...baseCards].sort((a, b) => {
@@ -502,7 +518,8 @@ function App() {
   const selectedEstates = estates.filter(
     (e) =>
       matchFilter(applied.estate, e.id) &&
-      e.parks.some((p) => matchParkFilter(applied.park, e.id, p)),
+      cardGeography.parks.some((p) => p.estate === e.id &&
+        matchParkFilter(applied.park, e.id, p.park) && matchFilter(applied.regionCodes ?? "", p.region)),
   )
   const circulating = baseCards.filter(
     (c) => c.status === "Đang hoạt động" || c.status === "Khóa",
@@ -683,13 +700,9 @@ function App() {
     chooseOperation(id)
     if (focus) setOperationFocus(focus)
   }
-  function stockValues(e: typeof estates[number]) {
-    return stockMetrics({ ...applied, estate: e.id })
-  }
-  const sumValues = selectedEstates.reduce(
-    (a, e) => a.map((v, i) => v + stockValues(e)[i]),
-    Array(8).fill(0) as number[],
-  )
+  const sumValues = reportTree.metrics
+  const parkFilterLabel = (key: string) =>
+    cardGeography.parks.find((park) => park.value === key)?.label ?? key
   function closeEdit() {
     if (JSON.stringify(edit) !== originalEdit) setDiscard(true)
     else setEditing(null)
@@ -760,7 +773,8 @@ function App() {
             Object.entries(row).map(([k, v]) => [k, sanitize(v)]),
           ),
         )
-        const ws = XLSX.utils.json_to_sheet(clean)
+        const header = [...new Set(clean.flatMap((row) => Object.keys(row)))]
+        const ws = XLSX.utils.json_to_sheet(clean, { header })
         for (const key of Object.keys(ws)) {
           const cell = ws[key]
           if (cell?.v instanceof Date)
@@ -769,32 +783,32 @@ function App() {
                 ? "dd/mm/yyyy hh:mm"
                 : "dd/mm/yyyy"
         }
-        ws["!cols"] = Object.keys(clean[0] || {}).map(() => ({ wch: 24 }))
+        ws["!cols"] = header.map(() => ({ wch: 24 }))
         XLSX.utils.book_append_sheet(wb, ws, name)
       }
-      const cardRows = (items: Card[]) =>
-        items.map((c) =>
-          Object.fromEntries(
-            Object.keys(columnNames).map((key) => [
-              columnNames[key],
-              key === "estate"
-                ? estateName(c.estate)
-                : key === "alerts"
-                  ? c.alerts.map((i) => alertNames[i]).join(", ") || "—"
-                  : key === "expiry" || key === "issued" || key === "lastTrip"
-                    ? c[key]
-                      ? new Date(`${c[key]}T00:00:00`)
-                      : "—"
-                    : c[(key as keyof Card)],
-            ]),
-          ),
+      const cardRow = (c: Card) =>
+        Object.fromEntries(
+          Object.keys(columnNames).map((key) => [
+            columnNames[key],
+            key === "estate"
+              ? estateName(c.estate)
+              : key === "alerts"
+                ? c.alerts.map((i) => alertNames[i]).join(", ") || "—"
+                : key === "expiry" || key === "issued" || key === "lastTrip"
+                  ? c[key]
+                    ? new Date(`${c[key]}T00:00:00`)
+                    : "—"
+                  : c[(key as keyof Card)],
+          ]),
         )
+      const cardRows = (items: Card[]) => items.map(cardRow)
       const formatParkFilter = (value: string) =>
-        value
-          ? splitFilter(value)
-              .map((item) => lookupParkOptions.find((o) => o.value === item)?.label ?? item)
-              .join(", ")
-          : "Tất cả"
+        value ? splitFilter(value).map(parkFilterLabel).join(", ") : "Tất cả"
+      const regions = splitFilter(applied.regionCodes ?? "")
+      const exportUnits = [
+        reportTree,
+        ...reportTree.children.flatMap((unit) => [unit, ...unit.children]),
+      ]
       const formatEstateFilter = (value: string) =>
         value ? splitFilter(value).map(estateName).join(", ") : "Tất cả"
       if (screen !== "stock")
@@ -804,6 +818,7 @@ function App() {
             "Ngày chốt": new Date(applied.end),
             "Dữ liệu chốt đến": new Date(maxDate),
             "Công ty PnL": formatEstateFilter(applied.estate),
+            "Vùng": regions.length ? regions.map(regionName).join(", ") : "Tất cả",
             "Bãi xe": formatParkFilter(applied.park),
             "Loại thẻ": applied.type ? splitFilter(applied.type).join(", ") : "Tất cả",
             "Phương tiện": applied.vehicle ? splitFilter(applied.vehicle).join(", ") : "Tất cả",
@@ -821,6 +836,7 @@ function App() {
             "Đến ngày": new Date(applied.end),
             "Dữ liệu chốt đến": new Date(maxDate),
             "Công ty PnL": formatEstateFilter(applied.estate),
+            "Vùng": regions.length ? regions.map(regionName).join(", ") : "Tất cả",
             "Bãi xe": formatParkFilter(applied.park),
             "Loại thẻ": applied.type ? splitFilter(applied.type).join(", ") : "Tất cả",
             "Phương tiện": applied.vehicle ? splitFilter(applied.vehicle).join(", ") : "Tất cả",
@@ -840,91 +856,73 @@ function App() {
             "Thu về": sumValues[4],
             "Mất / hỏng": sumValues[5],
             "Tỷ lệ sử dụng (%)":
-              (active / (stockCount + circulating.length)) * 100,
+              stockCount + circulating.length ? (active / (stockCount + circulating.length)) * 100 : "—",
             "Tỷ lệ mất / hỏng (%)":
-              (sumValues[5] / (sumValues[0] + sumValues[1])) * 100,
+              Number.isFinite(lossRate(sumValues)) ? lossRate(sumValues) : "—",
           },
         ])
-        add(
-          "2-BienDongKho",
-          selectedEstates.flatMap((e) =>
-            e.parks
-              .filter((p) => matchParkFilter(applied.park, e.id, p))
-              .map((p) => {
-                const v = stockMetrics({ ...applied, estate: e.id, park: p })
-                const losses = lossBreakdown({
-                  ...applied,
-                  estate: e.id,
-                  park: p,
-                })
-                return {
-                  "Công ty PnL": e.name,
-                  "Kho bãi": p,
-                  "Khu đô thị (metadata)": parkUrbanArea(e.id, p) || "—",
-                  "Tồn kho đầu kỳ": v[0],
-                  "Lưu hành đầu kỳ": v[1],
-                  "Nhập mới": v[2],
-                  "Cấp ra": v[3],
-                  "Thu về": v[4],
-                  "Mất / hỏng": v[5],
-                  "Mất trong kho": losses.warehouseLost,
-                  "Hỏng trong kho": losses.warehouseDamaged,
-                  "Mất khi lưu hành": losses.circulatingLost,
-                  "Hỏng khi lưu hành": losses.circulatingDamaged,
-                  "Tồn kho cuối kỳ": v[6],
-                  "Lưu hành cuối kỳ": v[7],
-                }
-              }),
-          ),
-        )
-        add(
-          "3-LuuHanh",
-          selectedEstates.flatMap((e) =>
-            dashboard.groups.map((group) => ({
-              "Công ty PnL": e.name,
-              [groupBy]: group.label,
-              "Đang lưu hành": group.cards.filter((c) => c.estate === e.id)
-                .length,
-              "Đang hoạt động": group.cards.filter(
-                (c) =>
-                  c.estate === e.id &&
-                  c.status === "Đang hoạt động" &&
-                  (!c.expiry || c.expiry >= applied.end),
-              ).length,
-              Khóa: group.cards.filter(
-                (c) => c.estate === e.id && c.status === "Khóa",
-              ).length,
-              "Hết hạn": group.cards.filter(
-                (c) =>
-                  c.estate === e.id &&
-                  c.status === "Đang hoạt động" &&
-                  c.expiry &&
-                  c.expiry < applied.end,
-              ).length,
+        add("2-BienDongKho", exportUnits.map((unit) => {
+          const values = unit.metrics
+          const losses = lossBreakdown(unit.filters, cardGeography)
+          return {
+            ...unitExportFields(unit),
+            "Khu đô thị (metadata)": unit.park ? parkUrbanArea(unit.park.estate, unit.park.park) || "—" : "—",
+            "Tồn kho đầu kỳ": values[0],
+            "Lưu hành đầu kỳ": values[1],
+            "Nhập mới": values[2],
+            "Cấp ra": values[3],
+            "Thu về": values[4],
+            "Mất / hỏng": values[5],
+            "Mất trong kho": losses.warehouseLost,
+            "Hỏng trong kho": losses.warehouseDamaged,
+            "Mất khi lưu hành": losses.circulatingLost,
+            "Hỏng khi lưu hành": losses.circulatingDamaged,
+            "Tồn kho cuối kỳ": values[6],
+            "Lưu hành cuối kỳ": values[7],
+            "Tỷ lệ mất / hỏng (%)": Number.isFinite(lossRate(values)) ? lossRate(values) : "—",
+            "Định mức (%)": unit.park ? currentThreshold(unit.park.estate).loss : "—",
+          }
+        }))
+        add("3-LuuHanh", exportUnits.flatMap((unit) => {
+          const cells = (cards: Card[]) => {
+            const [total, activeCount, lockedCount, expiredCount] = circulationCounts(cards, applied.end)
+            return {
+              "Đang lưu hành": total,
+              "Đang hoạt động": activeCount,
+              Khóa: lockedCount,
+              "Hết hạn": expiredCount,
+              "Tỷ lệ hoạt động (%)": total ? (100 * activeCount) / total : "—",
+            }
+          }
+          const fields = unitExportFields(unit)
+          return [
+            { ...fields, [groupBy]: "Tất cả", ...cells(unit.closing) },
+            ...circulationGroups(groupBy).map((category) => ({
+              ...fields,
+              "Dòng": "Phân loại",
+              [groupBy]: category,
+              ...cells(unit.closing.filter((card) => inCirculationGroup(card, groupBy, category))),
             })),
-          ),
-        )
-        add(
-          "4-CanhBao",
-          selectedEstates.map((e) => ({
-            "Công ty PnL": e.name,
-            ...Object.fromEntries(
-              cardAlertIds.map((id) => [
-                alertNames[id],
-                baseCards.filter(
-                  (c) => c.estate === e.id && c.alerts.includes(id),
-                ).length,
-              ]),
-            ),
-            "Tổng số thẻ có cảnh báo": baseCards.filter(
-              (c) => c.estate === e.id && c.alerts.length,
-            ).length,
-          })),
-        )
-        add(
-          "5-ChiTiet",
-          cardRows(filterCards(reportCards, applied, query, true)),
-        )
+          ]
+        }))
+        add("4-CanhBao", exportUnits.map((unit) => {
+          const counts = warningCounts(unit.closing)
+          return {
+            ...unitExportFields(unit),
+            ...Object.fromEntries(warningHeaders.map((label, index) => [label, counts[index]])),
+          }
+        }))
+        const parkNames = new Map(cardGeography.parks.map((park) => [park.value, park.name]))
+        add("5-ChiTiet", exportUnits.flatMap((unit) => [
+          { ...unitExportFields(unit), "Số thẻ": unit.closing.length },
+          ...(unit.park || unit.regionCode === unclassifiedRegion ? unit.closing.map((card) => ({
+            "Dòng": "Thẻ",
+            "Công ty PnL": estateName(card.estate),
+            "Vùng": regionName(unit.regionCode),
+            "Kho bãi": parkNames.get(lookupParkKey(card.estate, card.park)) ?? (card.park || "—"),
+            ...cardRow(card),
+          })) : []),
+        ]))
       } else if (screen === "alerts") {
         cardAlertIds.forEach((id, i) =>
           add(
@@ -997,49 +995,25 @@ function App() {
   }
 
   const renderFilterFields = (extra = false) => {
-    const draftEstates = splitFilter(draft.estate)
-    const parkChoices = lookupParkOptions.filter(
-      (option) => !draftEstates.length || draftEstates.includes(option.estate),
-    )
-    const rawDraftParks = splitFilter(draft.park)
-    const draftParks = parkChoices
-      .filter(
-        (option) =>
-          rawDraftParks.includes(option.value) ||
-          rawDraftParks.includes(option.value.split("::")[1]),
-      )
-      .map((option) => option.value)
     return (
       <>
         {!extra && (
           <>
-            <CardLookupMultiFilter
-              label="Công ty PnL"
-              value={draftEstates}
-              allLabel="Tất cả công ty PnL"
-              options={estates.map(({ id, name }) => ({ value: id, label: name }))}
-              onChange={(selectedEstates) => {
-                const keptParks = draftParks.filter((key) =>
-                  lookupParkOptions.some(
-                    (option) =>
-                      option.value === key &&
-                      (!selectedEstates.length || selectedEstates.includes(option.estate)),
-                  ),
-                )
+            <CardGeographyFields
+              geography={cardGeography}
+              value={{
+                estate: splitFilter(draft.estate),
+                regionCodes: splitFilter(draft.regionCodes ?? ""),
+                park: splitFilter(draft.park),
+              }}
+              onChange={({ estate, regionCodes, park }) =>
                 setDraft((old) => ({
                   ...old,
-                  estate: selectedEstates.join("|"),
-                  park: keptParks.join("|"),
+                  estate: estate.join("|"),
+                  regionCodes: regionCodes.join("|"),
+                  park: park.join("|"),
                 }))
-              }}
-            />
-            <CardLookupMultiFilter
-              label="Bãi xe"
-              value={draftParks}
-              allLabel="Tất cả bãi xe"
-              options={parkChoices}
-              note="Tên công ty PnL đi kèm giúp phân biệt các bãi xe trùng tên."
-              onChange={(selectedParks) => update("park", selectedParks.join("|"))}
+              }
             />
             <VPChipMultiSelect
               label="Loại thẻ"
@@ -1102,17 +1076,65 @@ function App() {
     </Button>
   )
 
+  function lookupScope(unit: CardReportUnit) {
+    return { regionCode: unit.regionCode, parkKey: unit.park?.value }
+  }
+
+  function unitClass(unit: CardReportUnit) {
+    return unit === reportTree ? "total-row" : unit.park ? "child-row" : "parent-row"
+  }
+
+  function visibleUnits(regions = reportTree.children) {
+    return [reportTree, ...regions.flatMap((region) =>
+      expanded.includes(region.id) ? [region, ...region.children] : [region],
+    )]
+  }
+
+  function renderTreeControl() {
+    const branches = reportTree.children.filter((region) => region.children.length)
+    const allExpanded = branches.every((region) => expanded.includes(region.id))
+    return (
+      <Button
+        variant="ghost"
+        disabled={!branches.length}
+        onClick={() => setExpanded(allExpanded ? [] : branches.map((region) => region.id))}
+      >
+        <ChevronsRight size={15} />
+        {branches.length && allExpanded ? "Thu gọn tất cả" : "Mở rộng tất cả"}
+      </Button>
+    )
+  }
+
+  function renderUnitLabel(unit: CardReportUnit) {
+    const isExpanded = expanded.includes(unit.id)
+    return (
+      <>
+        {unit.children.length && unit !== reportTree ? (
+          <Button
+            variant="ghost"
+            className="estate-toggle"
+            aria-expanded={isExpanded}
+            onClick={() => toggleExpanded(unit.id)}
+          >
+            {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+            <MapPin size={15} /> {unit.label}
+          </Button>
+        ) : (
+          <span className={unit.park ? "indent-label" : "category-label"}>
+            {unit === reportTree ? <ChartNoAxesCombined size={16} /> : unit.park ? <CarFront size={14} /> : <MapPin size={15} />}
+            {unit.label}
+          </span>
+        )}
+        {unit.partial && <span className="row-count">(trong phạm vi quyền)</span>}
+      </>
+    )
+  }
+
+  const lossRate = (metrics: number[]) => 100 * metrics[5] / (metrics[0] + metrics[1])
   function renderStock() {
-    const rows = sort
-      ? [...selectedEstates].sort((a, b) => {
-          const av = stockValues(a),
-            bv = stockValues(b)
-          return (
-            bv[5] / Math.max(1, bv[0] + bv[1]) -
-            av[5] / Math.max(1, av[0] + av[1])
-          )
-        })
-      : selectedEstates
+    const regions = sort
+      ? [...reportTree.children].sort((a, b) => (lossRate(b.metrics) || 0) - (lossRate(a.metrics) || 0))
+      : reportTree.children
     return (
       <>
         <section className="panel report-panel">
@@ -1122,21 +1144,7 @@ function App() {
             </div>
             <div className="panel-tools">
               <span className="unit-label">Đơn vị: thẻ / lần</span>
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  setExpanded(
-                    expanded.length === estates.length
-                      ? []
-                      : estates.map((e) => e.id),
-                  )
-                }
-              >
-                <ChevronsRight size={15} />
-                {expanded.length === estates.length
-                  ? "Thu gọn tất cả"
-                  : "Mở rộng tất cả"}
-              </Button>
+              {renderTreeControl()}
             </div>
           </div>
           <div className="table-scroll">
@@ -1181,126 +1189,32 @@ function App() {
                 </tr>
               </thead>
               <tbody>
-                <tr className="total-row">
-                  <td>
-                    <span className="total-symbol">
-                      <ChartNoAxesCombined size={16} />
-                    </span>
-                    Tổng cộng{" "}
-                    <span className="row-count">
-                      {selectedEstates.length} công ty PnL
-                    </span>
-                  </td>
-                  {sumValues.map((n, i) => (
-                    <td key={i}>
-                      {cellNumber(
-                        n,
-                        () => openReportLookup({ kind: "metric", index: i }),
-                        i >= 6 ? "strong-number" : "",
-                      )}
-                    </td>
-                  ))}
-                  <td>
-                    {percent(
-                      (sumValues[5] / (sumValues[0] + sumValues[1])) * 100,
-                    )}
-                  </td>
-                  <td>—</td>
-                </tr>
-                {rows.map((e) => {
-                  const v = stockValues(e),
-                    rate = (v[5] / (v[0] + v[1])) * 100,
-                    over = rate > currentThreshold(e.id).loss
+                {visibleUnits(regions).map((unit) => {
+                  const rate = lossRate(unit.metrics)
+                  const limit = unit.park ? currentThreshold(unit.park.estate).loss : undefined
+                  const over = limit !== undefined && rate > limit
                   return (
-                    <FragmentRows key={e.id}>
-                      <tr
-                        className={
-                          (previewState === "mismatch" && e.id === "B"
-                            ? "mismatch-row "
-                            : "") +
-                          (expanded.includes(e.id)
-                            ? "parent-row is-expanded"
-                            : "parent-row")
-                        }
-                      >
-                        <td>
-                          <Button
-                            variant="ghost"
-                            className="estate-toggle"
-                            onClick={() => toggleExpanded(e.id)}
-                            aria-expanded={expanded.includes(e.id)}
-                          >
-                            {expanded.includes(e.id) ? (
-                              <ChevronDown size={14} />
-                            ) : (
-                              <ChevronRight size={14} />
-                            )}
-                            <span className="estate-icon">
-                              <Building2 size={16} />
-                            </span>
-                            <span>
-                              {e.name}
-                              <span className="estate-code">
-                                {e.code} · 3 bãi xe
-                              </span>
-                            </span>
-                          </Button>
+                    <tr key={unit.id} className={unitClass(unit) +
+                      (previewState === "mismatch" && unit.regionCode && !unit.park &&
+                        unit.closing.some((card) => card.estate === "B") ? " mismatch-row" : "")}>
+                      <td>{renderUnitLabel(unit)}</td>
+                      {unit.metrics.map((number, index) => (
+                        <td key={index}>
+                          {cellNumber(number, () => openReportLookup({
+                            kind: "metric",
+                            index,
+                            ...lookupScope(unit),
+                          }), index >= 6 ? "strong-number" : "")}
                         </td>
-                        {v.map((n, i) => (
-                          <td key={i}>
-                            {cellNumber(
-                              n,
-                              () => openReportLookup({ kind: "metric", index: i, estate: e.id }),
-                              i >= 6 ? "strong-number" : "",
-                            )}
-                          </td>
-                        ))}
-                        <td>
-                          <span className={over ? "exceeded" : ""}>
-                            {
-                              <>
-                                {over && <TriangleAlert size={12} />}
-                                {percent(rate)}
-                              </>
-                            }
-                          </span>
-                        </td>
-                        <td className="muted">
-                          {percent(currentThreshold(e.id).loss)}
-                        </td>
-                      </tr>
-                      {expanded.includes(e.id) &&
-                        e.parks
-                          .filter((p) => matchParkFilter(applied.park, e.id, p))
-                          .map((p) => {
-                            const values = stockMetrics({
-                              ...applied,
-                              estate: e.id,
-                              park: p,
-                            })
-                            const vals = values
-                            return (
-                              <tr className="child-row" key={p}>
-                                <td>
-                                  <span className="tree-line" />
-                                  <CarFront size={14} />
-                                  <span>{p}</span>
-                                </td>
-                                {vals.map((n, i) => (
-                                  <td key={i}>
-                                    {n === null ? (
-                                      <span className="dash">—</span>
-                                    ) : (
-                                      cellNumber(n, () => openReportLookup({ kind: "metric", index: i, estate: e.id, park: p }))
-                                    )}
-                                  </td>
-                                ))}
-                                <td className="dash">—</td>
-                                <td className="dash">—</td>
-                              </tr>
-                            )
-                          })}
-                    </FragmentRows>
+                      ))}
+                      <td>
+                        <span className={over ? "exceeded" : undefined}>
+                          {over && <TriangleAlert size={12} />}
+                          {percent(rate)}
+                        </span>
+                      </td>
+                      <td className="muted">{limit === undefined ? "—" : percent(limit)}</td>
+                    </tr>
                   )
                 })}
               </tbody>
@@ -1309,15 +1223,9 @@ function App() {
           <div className="table-bottom">
             <span>
               <span className="table-dot" />
-              {selectedEstates.length} công ty PnL{" "}
+              {reportTree.children.filter((unit) => unit.children.length).length} vùng
               <span className="sub-divider" />
-              {selectedEstates.reduce(
-                (count, e) =>
-                  count +
-                  e.parks.filter((p) => matchParkFilter(applied.park, e.id, p)).length,
-                0,
-              )}{" "}
-              bãi xe
+              {reportTree.children.reduce((count, unit) => count + unit.children.length, 0)} TTTM/bãi xe đã phân vùng
             </span>
             <span>
               <Info size={13} />
@@ -1351,8 +1259,7 @@ function App() {
             <div>
               <Heading level={3}>Cách đọc báo cáo</Heading>
               <div>
-                Tồn kho được quản lý riêng tại từng bãi xe và tổng hợp lên công
-                ty PnL. Các chỉ tiêu cấp ra, thu về và mất / hỏng được tính theo{" "}
+                Tồn kho được quản lý tại từng TTTM/bãi xe và cộng tổng theo vùng. Các chỉ tiêu cấp ra, thu về và mất / hỏng được tính theo{" "}
                 <strong>số lần phát sinh</strong>.
               </div>
             </div>
@@ -1378,89 +1285,34 @@ function App() {
   }
   function renderCirculation() {
     const categories = circulationGroups(groupBy)
-    const byCategory = (rows: Card[], cat: string) =>
-      rows.filter((c) => inCirculationGroup(c, groupBy, cat))
-    const row = (
-      label: string,
-      items: Card[],
-      parent: number,
-      child = false,
-      estateId = "",
-    ) => {
-      const estateRow = estateId && !child
-      const category = label === "Tổng cộng" || estateRow ? undefined : label
-      const statusRows = circulationStatuses.map((status) =>
-        items.filter((c) => circulationStatus(c, applied.end) === status),
-      )
+    const row = (unit: CardReportUnit, category?: string) => {
+      const items = category
+        ? unit.closing.filter((card) => inCirculationGroup(card, groupBy, category))
+        : unit.closing
+      const counts = circulationCounts(items, applied.end)
+      const total = dashboard.circulation.length
+      const share = total ? (counts[0] / total) * 100 : 0
       return (
-        <tr
-          key={label}
-          className={
-            label === "Tổng cộng"
-              ? "total-row"
-              : child
-                ? "child-row"
-                : "parent-row"
-          }
-        >
-          <td>
-            {estateRow ? (
-              <Button
-                variant="ghost"
-                className="estate-toggle"
-                onClick={() => toggleExpanded(estateId)}
-              >
-                {expanded.includes(estateId) ? (
-                  <ChevronDown size={14} />
-                ) : (
-                  <ChevronRight size={14} />
-                )}
-                <Building2 size={16} />
-                {label}
-              </Button>
-            ) : (
-              <span className={child ? "indent-label" : "category-label"}>
-                {label === "Tổng cộng" ? (
-                  <ChartNoAxesCombined size={16} />
-                ) : (
-                  <CreditCard size={15} />
-                )}
-                {label}
-              </span>
-            )}
-          </td>
-          {[items, ...statusRows].map((rs, i) => (
-            <td key={i}>
-              {cellNumber(
-                rs.length,
-                () =>
-                  openReportLookup({
-                    kind: "circulation",
-                    groupBy,
-                    group: category,
-                    status: i ? circulationStatuses[i - 1] : undefined,
-                    estate: estateId,
-                  }),
-                i === 0 ? "strong-number" : "",
-              )}
+        <tr key={category ?? unit.id} className={category ? "parent-row" : unitClass(unit)}>
+          <td>{category ? <span className="category-label"><CreditCard size={15} />{category}</span> : renderUnitLabel(unit)}</td>
+          {counts.map((count, index) => (
+            <td key={index}>
+              {cellNumber(count, () => openReportLookup({
+                kind: "circulation",
+                ...lookupScope(unit),
+                groupBy,
+                group: category,
+                status: index ? circulationStatuses[index - 1] : undefined,
+              }), index === 0 ? "strong-number" : "")}
             </td>
           ))}
           <td>
-            <span className="activity-rate">
-              {items.length
-                ? percent((statusRows[0].length / items.length) * 100)
-                : "—"}
-            </span>
+            <span className="activity-rate">{percent((counts[1] / counts[0]) * 100)}</span>
           </td>
           <td>
             <div className="share-cell">
-              <span>
-                {parent ? percent((items.length / parent) * 100) : "—"}
-              </span>
-              <progress
-                max="100"
-                value={parent ? (items.length / parent) * 100 : 0}
-              />
+              <span>{total ? percent(share) : "—"}</span>
+              <progress max="100" value={share} />
             </div>
           </td>
         </tr>
@@ -1485,18 +1337,16 @@ function App() {
                   onChange={(e) => setSplit(e.target.checked)}
                 />
                 <span className="switch-track" />
-                Tách theo công ty PnL
+                Tách theo Vùng → TTTM/Bãi xe
               </Label>
+              {split && renderTreeControl()}
             </div>
           </div>
           <div className="table-scroll">
             <table className="data-table circulation-table">
               <thead>
                 <tr>
-                  <th>
-                    {split ? "Công ty PnL / " : ""}
-                    {groupBy}
-                  </th>
+                  <th>{split ? "Đơn vị quản lý" : groupBy}</th>
                   {[
                     "Đang lưu hành",
                     "Đang hoạt động",
@@ -1510,45 +1360,18 @@ function App() {
                 </tr>
               </thead>
               <tbody>
-                {row("Tổng cộng", circulating, circulating.length)}
-                {split
-                  ? selectedEstates.map((e) => (
-                      <FragmentRows key={e.id}>
-                        {row(
-                          e.name,
-                          circulating.filter((c) => c.estate === e.id),
-                          circulating.length,
-                          false,
-                          e.id,
-                        )}
-                        {expanded.includes(e.id) &&
-                          categories.map((cat) => {
-                            const rs = circulating.filter(
-                              (c) => c.estate === e.id,
-                            )
-                            return row(
-                              cat,
-                              byCategory(rs, cat),
-                              rs.length,
-                              true,
-                              e.id,
-                            )
-                          })}
-                      </FragmentRows>
-                    ))
-                  : categories.map((cat) =>
-                      row(
-                        cat,
-                        byCategory(circulating, cat),
-                        circulating.length,
-                      ),
-                    )}
+                {split ? visibleUnits().map((unit) => row(unit)) : (
+                  <>
+                    {row(reportTree)}
+                    {categories.map((category) => row(reportTree, category))}
+                  </>
+                )}
               </tbody>
             </table>
           </div>
           <div className="table-bottom">
             <span>
-              {split ? selectedEstates.length : categories.length} phân loại
+              {split ? "Cộng theo Vùng → TTTM/Bãi xe" : `${categories.length} phân loại`}
             </span>
             <span>
               <Info size={13} />
@@ -1559,6 +1382,42 @@ function App() {
       </>
     )
   }
+  function renderWarnings() {
+    return (
+      <section className="panel">
+        <div className="panel-heading">
+          {renderTreeControl()}
+        </div>
+        <div className="table-scroll">
+          <table className="data-table circulation-table">
+            <thead>
+              <tr>
+                <th>Đơn vị quản lý</th>
+                {warningHeaders.map((label) => <th key={label}>{label}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {visibleUnits().map((unit) => (
+                <tr key={unit.id} className={unitClass(unit)}>
+                  <td>{renderUnitLabel(unit)}</td>
+                  {warningCounts(unit.closing).map((count, index) => (
+                    <td key={index}>
+                      {cellNumber(count, () => openReportLookup({
+                        kind: "alert",
+                        id: cardAlertIds[index] ?? "all",
+                        ...lookupScope(unit),
+                      }))}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    )
+  }
+
   function tableFooter(count: number) {
     return (
       <div className="pagination">
@@ -2612,6 +2471,7 @@ function App() {
             initialImportsTab={initialImportsTab}
             lookupResult={lookupResult}
             lookupFilters={lookupFilters}
+            cardGeography={cardGeography}
             onLookupFilters={setLookupFilters}
             onBackToReport={lookupFromReport ? () => navigate("stock") : undefined}
             focusCardId={operationFocus}
@@ -2720,16 +2580,15 @@ function App() {
                       },
                     ]
                   : []),
+                ...(applied.regionCodes
+                  ? [{ key: "regionCodes", label: "Vùng", values: splitFilter(applied.regionCodes).map(regionName) }]
+                  : []),
                 ...(applied.park
                   ? [
                       {
                         key: "park",
-                        label: "Bãi xe",
-                        values: splitFilter(applied.park).map(
-                          (item) =>
-                            lookupParkOptions.find((o) => o.value === item)
-                              ?.label ?? item,
-                        ),
+                        label: "TTTM/Bãi xe",
+                        values: splitFilter(applied.park).map(parkFilterLabel),
                       },
                     ]
                   : []),
@@ -2978,6 +2837,7 @@ function App() {
                 onSettings={() => navigate("settings")}
                 stockDetails={renderStock()}
                 circulationDetails={renderCirculation()}
+                warningDetails={renderWarnings()}
               />
             ) : null}
             <footer className="page-footer">
@@ -3578,8 +3438,5 @@ function App() {
       )}
     </div>
   )
-}
-function FragmentRows({ children }: { children: ReactNode }) {
-  return <>{children}</>
 }
 export default App

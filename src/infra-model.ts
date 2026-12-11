@@ -1,4 +1,5 @@
 import { estates } from "./data"
+import { demoRegionCodes, regionName, regionOptions } from "./card-regions"
 import type { ParkingAccess } from "./parking-model"
 import { parkingRoles } from "./parking-model"
 
@@ -207,6 +208,7 @@ export interface ParkingLotRecord {
   code: string
   name: string
   estateId: string
+  regionCode?: string
   state: ParkingLotState
   areaId?: string
   blockCode?: string
@@ -901,6 +903,7 @@ export function seedInfraState(): InfraState {
         code: cfg.code,
         name: park,
         estateId: estate.id,
+        regionCode: demoRegionCodes[id],
         state: cfg.state ?? "ACTIVE",
         areaId: cfg.areaId,
         blockCode: cfg.blockCode,
@@ -1436,6 +1439,7 @@ export interface ParkingLotInput {
   id?: string
   name: string
   estateId: string
+  regionCode?: string
   state: ParkingLotState
   areaId: string
   blockCode: string
@@ -1460,6 +1464,7 @@ export type ParkingLotValidationErrors = Partial<
   Record<
     | "name"
     | "estateId"
+    | "regionCode"
     | "totalSlots"
     | "totalOtherSlots"
     | "latitude"
@@ -1496,6 +1501,9 @@ export function validateParkingLotInput(
   input: ParkingLotInput,
 ): ParkingLotValidationErrors {
   const errors: ParkingLotValidationErrors = {}
+  if (input.regionCode && !regionOptions.some((region) => region.value === input.regionCode)) {
+    errors.regionCode = "Vui lòng chọn vùng trong danh mục."
+  }
   const name = input.name.trim()
   if (!name) errors.name = "Vui lòng nhập tên bãi xe"
   else if (name.length > INFRA_FIELD_LIMITS.name) {
@@ -1604,6 +1612,7 @@ export function saveParkingLot(
     const updated: ParkingLotRecord = {
       ...existing,
       name: input.name.trim(),
+      regionCode: input.regionCode === undefined ? existing.regionCode : input.regionCode || undefined,
       state: input.state,
       areaId,
       blockCode,
@@ -1624,6 +1633,7 @@ export function saveParkingLot(
       if (before !== after) changes.push({ field, before, after })
     }
     diff("Tên bãi xe", existing.name, updated.name)
+    diff("Vùng", regionName(existing.regionCode), regionName(updated.regionCode))
     diff(
       "Trạng thái",
       parkingLotStateLabels[existing.state],
@@ -1728,6 +1738,7 @@ export function saveParkingLot(
     code,
     name: input.name.trim(),
     estateId: input.estateId,
+    regionCode: input.regionCode || undefined,
     state: input.state,
     areaId,
     blockCode,
@@ -1763,6 +1774,9 @@ export function saveParkingLot(
       { field: "Mã bãi xe", before: "—", after: createdRecord.code },
       { field: "Tên bãi xe", before: "—", after: createdRecord.name },
       { field: "Công ty PnL", before: "—", after: estateNameOf(createdRecord.estateId) },
+      ...(createdRecord.regionCode
+        ? [{ field: "Vùng", before: "—", after: regionName(createdRecord.regionCode) }]
+        : []),
       ...createdSapChanges,
     ],
   }

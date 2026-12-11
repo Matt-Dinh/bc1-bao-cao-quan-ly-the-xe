@@ -102,6 +102,7 @@ export const alertNames: Record<number, string> = {
 export const cardAlertIds = Object.keys(alertNames).map(Number)
 export type Filters = {
   estate: string
+  regionCodes?: string
   park: string
   type: string
   vehicle: string
@@ -113,6 +114,7 @@ export type Filters = {
 }
 export const defaults: Filters = {
   estate: "",
+  regionCodes: "",
   park: "",
   type: "",
   vehicle: "",
@@ -281,12 +283,14 @@ export function filterCards(
   f: Filters,
   search = "",
   includeLost = false,
+  matchesLocation: (card: Card) => boolean = () => true,
 ) {
   const q = normalize(search.trim())
   return items.filter(
     (c) =>
       matchFilter(f.estate, c.estate) &&
       matchParkFilter(f.park, c.estate, c.park) &&
+      matchesLocation(c) &&
       matchFilter(f.type, c.type) &&
       matchFilter(f.vehicle, c.vehicle) &&
       (f.status

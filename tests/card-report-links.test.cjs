@@ -82,6 +82,8 @@ test("rendered card report KPI, chart, estate/parking table and popup links reco
     { start: "2026-10-05", end: "2026-10-20", vehicle: "Xe đạp" },
     { start: "2026-09-01", end: "2026-09-01", estate: "B" },
     { estate: "A", park: estates[1].parks[0] },
+    { regionCodes: "KEY-VMM-VCC-VCP", estate: "B" },
+    { regionCodes: "KEY-VMM-VCC|UNCLASSIFIED", type: "Thuê bao tháng" },
   ]
   let checked = 0, repeated = 0, keyboard = 0
   const resultsByFilter = new Map()
@@ -135,4 +137,47 @@ test("rendered card report KPI, chart, estate/parking table and popup links reco
   } finally {
     for (const [key, value] of Object.entries(previous)) value === undefined ? delete global[key] : global[key] = value
   }
+})
+
+test("region subtotals retain unclassified cards and recalculate after a lot changes region", () => {
+  const { defaults, estates } = load("data")
+  const { createCardGeography, unclassifiedRegion } = load("card-regions")
+  const { createCardReportTree } = load("card-report-tree")
+  const { seedInfraState, saveParkingLot } = load("infra-model")
+  const { lookupCards, lookupParkKey, managementReport, metricCards, reportLookupFilters } = load("report-model")
+  const initial = seedInfraState()
+  const lot = initial.parkingLots.find(({ id }) => id === "B:0")
+  const assignments = (state, access = "") => createCardGeography(state.parkingLots, access)
+  function build(geography) {
+    const { closing, metrics } = managementReport(defaults, undefined, undefined, geography)
+    return createCardReportTree(defaults, geography, closing, metrics)
+  }
+  const before = build(assignments(initial))
+  assert.ok(before.children.some(({ regionCode }) => regionCode === unclassifiedRegion))
+  for (let index = 0; index < before.metrics.length; index++) {
+    assert.equal(before.children.reduce((sum, unit) => sum + unit.metrics[index], 0), before.metrics[index])
+  }
+  const input = {
+    ...lot,
+    areaId: lot.areaId || "", blockCode: lot.blockCode || "", floorId: lot.floorId || "",
+    totalSlots: String(lot.totalSlots), totalOtherSlots: String(lot.totalOtherSlots),
+    latitude: String(lot.latitude || ""), longitude: String(lot.longitude || ""),
+  }
+  assert.throws(() => saveParkingLot(initial, { ...input, regionCode: "unknown" }, "Test"))
+  const { state, record } = saveParkingLot(initial, { ...input, regionCode: "V1" }, "Test")
+  assert.equal(record.regionCode, "V1")
+  assert.ok(state.audits[0].changes.some(({ field, after }) => field === "Vùng" && after === "Vùng 1"))
+  const cut = assignments(state)
+  const after = build(cut)
+  const region = after.children.find(({ regionCode }) => regionCode === "V1")
+  assert.deepEqual(after.metrics, before.metrics)
+  assert.deepEqual(region.metrics, before.children.find(({ regionCode }) => regionCode === "KEY-VMM-VCC-VCP").metrics)
+  const key = lookupParkKey("B", estates[1].parks[0])
+  const selected = reportLookupFilters(defaults, { kind: "metric", index: 3, regionCode: "V1", parkKey: key })
+  assert.equal(lookupCards(selected, undefined, [], cut).events.length, region.metrics[3])
+  assert.equal(lookupCards(selected, undefined, [], assignments(state, "A")).events.length, 0)
+  assert.equal(build(assignments(state, "A")).partial, true)
+
+  assert.ok(cut.matches("B", "", [unclassifiedRegion]))
+  assert.equal(metricCards({ ...defaults, regionCodes: "V1" }, 3, undefined, cut).count, region.metrics[3])
 })
