@@ -12,6 +12,7 @@ import {
   shiftIntervals,
   siteById,
   statusAt,
+  supportsCharging,
   tripAlerts,
   tripOpenModeLabels,
   tripVehicleDisplay,
@@ -26,6 +27,7 @@ import type {
   ParkingFilters,
   ParkingSettings,
   Trip,
+  Vehicle,
 } from "./parking-model"
 import { excelDate } from "./parking-ui"
 import type { ExportRow, Workbook } from "./parking-ui"
@@ -117,16 +119,17 @@ export const adjustmentExport = (changes: Adjustment[]): ExportRow[] =>
 export function utilizationExport(
   label: string,
   row: Aggregate,
-  vehicle: string,
+  vehicle: Vehicle,
   additional = false,
 ): ExportRow {
+  const hasCharging = supportsCharging(vehicle)
   return {
     "Đơn vị": label,
     "Loại xe": vehicle,
     "Quy hoạch": row.design,
     "Thực tế": row.actual,
-    ...(vehicle === "Ô tô" || additional
-      ? { "Chỗ sạc": vehicle === "Ô tô" ? row.charging : null }
+    ...(hasCharging || additional
+      ? { "Chỗ sạc": hasCharging ? row.charging : null }
       : {}),
     "Tồn đầu kỳ": row.opening,
     Vào: row.incoming,

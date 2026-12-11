@@ -142,6 +142,8 @@ export type ParkingScreen = typeof parkingMenus[number]["id"]
 export const isParkingScreen = (value: string | null): value is ParkingScreen =>
   parkingMenus.some((menu) => menu.id === value)
 export type Vehicle = typeof parkingVehicles[number]
+export const supportsCharging = (vehicle: Vehicle) =>
+  vehicle === "Ô tô" || vehicle === "Xe máy"
 export type Guest = typeof parkingGroups[number]
 export type Role = "admin" | "manager" | "operations" | "finance" | "reviewer" | "it" | "security" | "customer"
 export const parkingRoles: Record<Role, string> = {

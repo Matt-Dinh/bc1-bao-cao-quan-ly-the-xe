@@ -9,6 +9,7 @@ import {
   keyFor,
   parkingVehicles,
   shiftDay,
+  supportsCharging,
   timeSpan,
   vnToday,
 } from "./parking-model"
@@ -124,8 +125,9 @@ export function validateDeclaration(
       errors.vehicle = "Vui lòng chọn loại xe."
   }
   if (kind === "capacities") {
+    const hasCharging = supportsCharging(draft.vehicle)
     const fields =
-      draft.vehicle === "Ô tô"
+      hasCharging
         ? ["design", "planned", "actual", "charging"] as const
         : ["design", "planned", "actual"] as const
     for (const key of fields)
@@ -143,7 +145,7 @@ export function validateDeclaration(
     )
       errors.actual = `Số chỗ thực tế không được vượt số chỗ quy hoạch (${draft.design}).`
     if (
-      draft.vehicle === "Ô tô" &&
+      hasCharging &&
       !errors.charging &&
       !errors.actual &&
       Number(draft.charging) > Number(draft.actual)
@@ -227,7 +229,7 @@ export function fromDraft(
         design: Number(draft.design),
         actual: Number(draft.actual),
         planned: Number(draft.planned),
-        charging: draft.vehicle === "Ô tô" ? Number(draft.charging) : 0,
+        charging: supportsCharging(draft.vehicle) ? Number(draft.charging) : 0,
       }
     case "plans":
       return {

@@ -46,6 +46,7 @@ import {
   parkingVehicles,
   shiftDay,
   siteById,
+  supportsCharging,
   vnNow,
   vnToday,
 } from "./parking-model"
@@ -418,7 +419,7 @@ export default function ParkingDeclarations({
           {textField("design", "Chỗ quy hoạch", "number")}
           {textField("planned", "Chỗ kế hoạch", "number")}
           {textField("actual", "Chỗ thực tế", "number")}
-          {draft.vehicle === "Ô tô" &&
+          {supportsCharging(draft.vehicle) &&
             textField("charging", "Trong đó chỗ sạc", "number")}
         </>
       )}
@@ -690,7 +691,7 @@ export default function ParkingDeclarations({
           label,
           numeric: true,
           cell: (row: Declaration) =>
-            "design" in row && (key !== "charging" || row.vehicle === "Ô tô")
+            "design" in row && (key !== "charging" || supportsCharging(row.vehicle))
               ? fmt(row[key])
               : "—",
         }))

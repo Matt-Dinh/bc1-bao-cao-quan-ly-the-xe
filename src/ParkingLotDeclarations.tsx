@@ -28,6 +28,7 @@ import {
   minuteIso,
   parkingVehicles,
   shiftDay,
+  supportsCharging,
   timeSpan,
   vnNow,
   vnToday,
@@ -135,18 +136,19 @@ export function validateCreateLotDeclarations(
 
   for (const vehicle of parkingVehicles) {
     const row = draft.capacities[vehicle]
+    const hasCharging = supportsCharging(vehicle)
     const hasAny =
       row.design.trim() !== "" ||
       row.planned.trim() !== "" ||
       row.actual.trim() !== "" ||
-      (vehicle === "Ô tô" &&
+      (hasCharging &&
         row.charging.trim() !== "" &&
         row.charging.trim() !== "0")
     if (!hasAny) continue
 
     const rowErrors: Partial<Record<keyof CreateLotCapacityRow, string>> = {}
     const fields =
-      vehicle === "Ô tô"
+      hasCharging
         ? (["design", "planned", "actual", "charging"] as const)
         : (["design", "planned", "actual"] as const)
     for (const key of fields) {
@@ -167,7 +169,7 @@ export function validateCreateLotDeclarations(
       rowErrors.actual = "Không vượt quy hoạch."
     }
     if (
-      vehicle === "Ô tô" &&
+      hasCharging &&
       !rowErrors.actual &&
       !rowErrors.charging &&
       Number(row.charging) > Number(row.actual)
@@ -252,7 +254,7 @@ export function commitCreateLotDeclarations(
       design: Number(row.design),
       planned: Number(row.planned),
       actual: Number(row.actual),
-      charging: vehicle === "Ô tô" ? Number(row.charging || "0") : 0,
+      charging: supportsCharging(vehicle) ? Number(row.charging || "0") : 0,
       effective: today,
       actor,
       updated,
@@ -431,7 +433,7 @@ export function CreateLotCapacityBlock({
                     </td>
                   ))}
                   <td>
-                    {vehicle === "Ô tô" ? (
+                    {supportsCharging(vehicle) ? (
                       <>
                         <Input
                           type="number"
@@ -439,7 +441,7 @@ export function CreateLotCapacityBlock({
                           step={1}
                           disabled={readOnly}
                           placeholder="0"
-                          aria-label="Ô tô chỗ sạc"
+                          aria-label={`${vehicle} chỗ sạc`}
                           value={row.charging}
                           onChange={(e) =>
                             updateCapacity(vehicle, "charging", e.target.value)
@@ -890,7 +892,7 @@ export function LotCapacityVersionsBlock({
                     <td className="infra-table-num">{fmt(row.planned)}</td>
                     <td className="infra-table-num">{fmt(row.actual)}</td>
                     <td className="infra-table-num">
-                      {row.vehicle === "Ô tô" ? fmt(row.charging) : "—"}
+                      {supportsCharging(row.vehicle) ? fmt(row.charging) : "—"}
                     </td>
                     <td>
                       <div className="infra-date-cell">
@@ -1293,8 +1295,9 @@ export function LotDeclarationModals({
       errs.effective = `Ngày áp dụng phải từ ${date(tomorrow)} trở đi.`
 
     if (d.kind === "capacities") {
+      const hasCharging = supportsCharging(d.vehicle)
       const fields =
-        d.vehicle === "Ô tô"
+        hasCharging
           ? (["design", "planned", "actual", "charging"] as const)
           : (["design", "planned", "actual"] as const)
       for (const k of fields)
@@ -1304,7 +1307,7 @@ export function LotDeclarationModals({
       if (!errs.design && !errs.actual && Number(d.actual) > Number(d.design))
         errs.actual = `Không được vượt số chỗ quy hoạch (${d.design}).`
       if (
-        d.vehicle === "Ô tô" &&
+        hasCharging &&
         !errs.actual &&
         !errs.charging &&
         Number(d.charging) > Number(d.actual)
@@ -1418,8 +1421,9 @@ export function LotDeclarationModals({
           design: Number(modalDraft.design),
           planned: Number(modalDraft.planned),
           actual: Number(modalDraft.actual),
-          charging:
-            modalDraft.vehicle === "Ô tô" ? Number(modalDraft.charging) : 0,
+          charging: supportsCharging(modalDraft.vehicle)
+            ? Number(modalDraft.charging)
+            : 0,
           effective: modalDraft.effective,
           actor,
           updated,
@@ -1601,7 +1605,7 @@ export function LotDeclarationModals({
                       }
                     />
                   </Field>
-                  {modalDraft.vehicle === "Ô tô" && (
+                  {supportsCharging(modalDraft.vehicle) && (
                     <Field
                       label="Trong đó chỗ sạc"
                       required

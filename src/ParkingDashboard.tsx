@@ -31,6 +31,7 @@ import {
   shiftDay,
   shiftIntervals,
   siteById,
+  supportsCharging,
 } from "./parking-model"
 import type {
   Interval,
@@ -663,7 +664,7 @@ export default function ParkingDashboard({
             numeric: true,
             cell: (row) => numberText(row.total.actual),
           },
-          ...(filters.vehicle === "Ô tô"
+          ...(supportsCharging(filters.vehicle)
             ? [
                 {
                   label: "Chỗ sạc",

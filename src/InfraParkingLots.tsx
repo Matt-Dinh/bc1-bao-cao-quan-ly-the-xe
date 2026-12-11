@@ -56,7 +56,7 @@ import {
 import ColumnSettingsDrawer, { readColumnSelection } from "./ColumnSettingsDrawer"
 import { date, estates, fmt } from "./data"
 import type { OperationState } from "./operations-model"
-import { canOpen } from "./parking-model"
+import { canOpen, supportsCharging } from "./parking-model"
 import type { Declaration, ParkingAccess } from "./parking-model"
 import {
   CreateLotCapacityBlock,
@@ -373,7 +373,7 @@ function declarationHistorySummary(row: Declaration): string {
   if (row.canceled) return "Đã hủy"
   const eff = date(row.effective)
   if ("design" in row) {
-    return `${row.vehicle} · QH ${fmt(row.design)} · KH ${fmt(row.planned)} · TT ${fmt(row.actual)}${row.vehicle === "Ô tô" ? ` · Sạc ${fmt(row.charging)}` : ""} · Từ ${eff}`
+    return `${row.vehicle} · QH ${fmt(row.design)} · KH ${fmt(row.planned)} · TT ${fmt(row.actual)}${supportsCharging(row.vehicle) ? ` · Sạc ${fmt(row.charging)}` : ""} · Từ ${eff}`
   }
   if ("month" in row) {
     return `${row.vehicle} · Tháng ${row.month.split("-").reverse().join("/")} · ${fmt(row.hours)} giờ · Từ ${eff}`
@@ -1656,7 +1656,7 @@ export default function InfraParkingLots({
               <Heading level={3}>Sức chứa</Heading>
               <p>
                 {declarationsEnabled
-                  ? "Khai báo sức chứa quy hoạch, kế hoạch, thực tế ban đầu (hoặc điều chỉnh theo thực tế khi cần) và chỗ sạc theo loại xe."
+                  ? "Khai báo sức chứa quy hoạch, kế hoạch và thực tế theo loại xe, cùng số chỗ sạc cho ô tô và xe máy."
                   : "Tổng chỗ đỗ ô tô và xe khác của bãi xe."}
               </p>
             </div>
@@ -1738,6 +1738,54 @@ export default function InfraParkingLots({
                   </Field>
                 </div>
               )}
+
+              <div
+                role="group"
+                aria-labelledby="lot-entry-controls-title"
+                aria-describedby="lot-entry-controls-help"
+                className="grid gap-2 border-t border-[var(--border)] pt-3"
+              >
+                <div>
+                  <h4
+                    id="lot-entry-controls-title"
+                    className="text-sm font-semibold"
+                  >
+                    Kiểm soát xe vào bãi
+                  </h4>
+                  <p id="lot-entry-controls-help" className="muted text-sm">
+                    {declarationsEnabled
+                      ? "Số chỗ thực tế của từng nhóm là căn cứ kiểm tra sức chứa khi xe vãng lai vào bãi."
+                      : "Tổng số chỗ của từng nhóm là căn cứ kiểm tra sức chứa khi xe vãng lai vào bãi."}
+                  </p>
+                </div>
+                <div className="op-field-grid">
+                  {(
+                    [
+                      ["limitCarSlotEnabled", "Giới hạn số chỗ ô tô"],
+                      ["limitOtherSlotEnabled", "Giới hạn số chỗ xe khác"],
+                    ] as const
+                  ).map(([field, label]) => (
+                    <div className="infra-switch-row" key={field}>
+                      <Label
+                        className={`switch-label${readOnly ? " is-disabled" : ""}`}
+                      >
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          name={field}
+                          checked={lotForm[field]}
+                          disabled={readOnly}
+                          onChange={(e) =>
+                            setLotForm({ ...lotForm, [field]: e.target.checked })
+                          }
+                        />
+                        <span className="switch-track" aria-hidden="true" />
+                        <span>{label}</span>
+                      </Label>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </section>
 

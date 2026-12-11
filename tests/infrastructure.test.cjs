@@ -127,6 +127,8 @@ test("parking lot validation, immutable company on edit, audit trail, and in-use
   )
   assert.equal(created.created, true)
   assert.match(created.record.code, /^BX-VEC-\d+$/)
+  assert.equal(created.record.limitCarSlotEnabled, true)
+  assert.equal(created.record.limitOtherSlotEnabled, false)
 
   // Update keeps estateId immutable and records audit diff
   const updated = infra.saveParkingLot(
@@ -140,9 +142,9 @@ test("parking lot validation, immutable company on edit, audit trail, and in-use
       blockCode: "D01",
       floorId: "FL-SYS-D01-01",
       totalSlots: "150",
-      limitCarSlotEnabled: true,
+      limitCarSlotEnabled: false,
       totalOtherSlots: "80",
-      limitOtherSlotEnabled: false,
+      limitOtherSlotEnabled: true,
       latitude: "21.02",
       longitude: "105.91",
       description: "Cập nhật sức chứa",
@@ -151,6 +153,8 @@ test("parking lot validation, immutable company on edit, audit trail, and in-use
   )
   assert.equal(updated.record.estateId, "C")
   assert.equal(updated.record.totalSlots, 150)
+  assert.equal(updated.record.limitCarSlotEnabled, false)
+  assert.equal(updated.record.limitOtherSlotEnabled, true)
   assert.equal(updated.state.audits[0].entityId, created.record.id)
   assert.ok(updated.state.audits[0].changes.some((c) => c.field === "Tổng chỗ đỗ ô tô"))
 
@@ -555,16 +559,19 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.equal(validDraft.scheduleFrom, "00:00")
   assert.equal(validDraft.scheduleTo, "00:00")
   validDraft.capacities["Ô tô"] = { design: "300", planned: "280", actual: "260", charging: "20" }
+  validDraft.capacities["Xe máy"] = { design: "90", planned: "80", actual: "70", charging: "12" }
   validDraft.plans = [{ id: "p-1", vehicle: "Ô tô", month: "2027-01", hours: "95000" }]
   assert.equal(lotDecl.hasCreateLotDeclarationErrors(lotDecl.validateCreateLotDeclarations(validDraft)), false)
 
   const badDraft = lotDecl.emptyCreateLotDeclarations()
   badDraft.capacities["Ô tô"] = { design: "100", planned: "120", actual: "80", charging: "90" }
+  badDraft.capacities["Xe máy"] = { design: "90", planned: "80", actual: "70", charging: "71" }
   badDraft.shifts = [{ name: "Ca 1", from: "07:00", to: "15:00" }]
   const badErrors = lotDecl.validateCreateLotDeclarations(badDraft)
   assert.equal(lotDecl.hasCreateLotDeclarationErrors(badErrors), true)
   assert.ok(badErrors.capacities["Ô tô"].planned)
   assert.ok(badErrors.capacities["Ô tô"].charging)
+  assert.ok(badErrors.capacities["Xe máy"].charging)
   assert.ok(badErrors.shifts)
 
   const baseSettings = readSettings()
@@ -578,9 +585,11 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
     "2026-12-10",
   )
   assert.ok(committed.capacities.some((c) => c.site === "C:99" && c.vehicle === "Ô tô" && c.design === 300 && c.charging === 20))
+  const motorcycleCapacity = committed.capacities.find((c) => c.site === "C:99" && c.vehicle === "Xe máy")
+  assert.equal(motorcycleCapacity?.charging, 12)
   assert.ok(committed.schedules.some((s) => s.site === "C:99" && s.shifts.length === 3))
   assert.ok(committed.plans.some((p) => p.site === "C:99" && p.month === "2027-01" && p.hours === 95000))
-  assert.equal(committed.history.length, baseSettings.history.length + 3)
+  assert.equal(committed.history.length, baseSettings.history.length + 4)
 
   // SSR: Danh sách bãi xe is ONE single screen (no top-level tablist) with Ca trực column
   const state = infra.seedInfraState()
@@ -627,7 +636,34 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   )
   assert.ok(createCapHtml.includes("Quy hoạch") && createCapHtml.includes("Thực tế") && createCapHtml.includes("Trong đó chỗ sạc"))
   assert.ok(createCapHtml.includes("Ô tô") && createCapHtml.includes("Xe máy") && createCapHtml.includes("Xe đạp"))
-  assert.deepEqual(lotDecl.effectiveLotTotals(committed, "C:99", 0, 0, "2026-12-10"), { car: 260, other: 0 })
+  assert.match(createCapHtml, /aria-label="Ô tô chỗ sạc"/)
+  assert.match(createCapHtml, /aria-label="Xe máy chỗ sạc"/)
+  assert.doesNotMatch(createCapHtml, /aria-label="Xe đạp chỗ sạc"/)
+  assert.deepEqual(lotDecl.effectiveLotTotals(committed, "C:99", 0, 0, "2026-12-10"), { car: 260, other: 70 })
+
+  const motorbikeModal = lotDecl.buildLotDeclModalState("capacities", "C:99", committed, motorcycleCapacity)
+  assert.equal(motorbikeModal.charging, "12")
+  const motorcycleEditHtml = renderToStaticMarkup(
+    React.createElement(lotDecl.LotDeclarationModals, {
+      lotId: "C:99",
+      lotLabel: "Bãi mới · VEC",
+      estateId: "C",
+      settings: committed,
+      actor: "Admin Local",
+      modalDraft: motorbikeModal,
+      onChangeModal: () => {},
+      cancelTarget: null,
+      onChangeCancel: () => {},
+      save: () => true,
+      notify: () => {},
+    }),
+  )
+  assert.match(motorcycleEditHtml, /Trong đó chỗ sạc.*value="12"/)
+
+  const { aggregateDays } = load("parking-model")
+  const { utilizationExport } = load("parking-export")
+  const total = { ...aggregateDays([]), charging: motorcycleCapacity.charging }
+  assert.equal(utilizationExport("Bãi mới · VEC", total, "Xe máy")["Chỗ sạc"], 12)
 
   const createSchedHtml = renderToStaticMarkup(
     React.createElement(lotDecl.CreateLotScheduleSection, {
@@ -673,9 +709,13 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.equal(editHtml.includes('role="tablist"'), false, "Edit lot should split into separate sections, not a bundled tablist")
   assert.equal(editHtml.includes("Tổng chỗ đỗ ô tô"), false, "Redundant Tổng chỗ đỗ ô tô input should be omitted when Sức chứa theo loại xe is active")
   assert.equal(editHtml.includes("Tổng chỗ đỗ xe khác"), false, "Redundant Tổng chỗ đỗ xe khác input should be omitted when Sức chứa theo loại xe is active")
-  assert.equal(editHtml.includes("Giới hạn số chỗ ô tô"), false, "Unneeded Giới hạn số chỗ ô tô toggle should be removed")
-  assert.equal(editHtml.includes("Giới hạn số chỗ xe khác"), false, "Unneeded Giới hạn số chỗ xe khác toggle should be removed")
   assert.ok(editHtml.includes("Sức chứa theo loại xe"))
+  assert.match(
+    editHtml,
+    /Sức chứa theo loại xe.*Kiểm soát xe vào bãi.*Giới hạn số chỗ ô tô.*Giới hạn số chỗ xe khác/,
+  )
+  assert.match(editHtml, /role="switch" name="limitCarSlotEnabled"[^>]*checked=""/)
+  assert.match(editHtml, /role="switch" name="limitOtherSlotEnabled"[^>]*checked=""/)
   assert.ok(editHtml.includes("Khai báo sức chứa"))
   assert.ok(editHtml.includes("Giờ khai thác &amp; Ca trực"))
   assert.ok(editHtml.includes("Cập nhật ca trực"))
