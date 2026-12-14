@@ -25,6 +25,15 @@ export const demoRegionCodes: Readonly<Record<string, string>> = {
   "B:1": "KEY-VMM-VCC",
 }
 
+export function siteRegionCode(
+  siteId: string,
+  parkingLots?: readonly { id: string; regionCode?: string }[],
+): string {
+  const lot = parkingLots?.find((item) => item.id === siteId)
+  if (lot) return lot.regionCode || unclassifiedRegion
+  return demoRegionCodes[siteId] ?? unclassifiedRegion
+}
+
 export const lookupParkKey = (estate: string, park: string) => `${estate}::${park}`
 
 type Lot = { id: string; name: string; estateId: string; regionCode?: string }

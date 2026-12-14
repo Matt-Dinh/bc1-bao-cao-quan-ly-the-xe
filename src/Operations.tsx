@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react"
+import CardGeographyFields from "./CardGeographyFields"
 import CardLookupFilterPanel from "./CardLookupFilterPanel"
+import ReportPeriodFields from "./ReportPeriodFields"
+import { defaultCardGeography, regionName } from "./card-regions"
 import type { CardGeography } from "./card-regions"
 import {
   VPActiveFilters,
@@ -7,6 +10,7 @@ import {
   VPFilterSheet,
   VPSearchInput,
   VPToolbar,
+  standardPeriodPresets,
 } from "./FilterUI"
 import type { VPActiveFilterChip } from "./FilterUI"
 import CardImportRows from "./CardImportRows"
@@ -80,6 +84,7 @@ import {
   estates,
   parkUrbanArea,
   fmt,
+  maxDate,
   normalize,
   today,
   vehicles,
@@ -101,16 +106,25 @@ import type { CardEvent, CardLookupFilters, LookupSort, ReportLookupResult } fro
 import {
   applyOperation,
   cardStatuses,
+  inventoryFirstDate,
+  inventoryPeriodError,
+  inventorySourceCards,
+  isInventoryLivePeriod,
   lotSummary,
+  matchesOperationDateRange,
+  matchesOperationGeography,
+  operationDateRangeError,
   operationMenus,
   seedOperations,
 } from "./operations-model"
 import type {
+  CardOperationGeoFilter,
   Handoff,
   ImportAction,
   Incident,
   Lot,
   OperationAction,
+  OperationDateRange,
   OperationScreen,
   Subscription,
 } from "./operations-model"
@@ -238,18 +252,34 @@ export default function Operations({
   useEffect(() => {
     if (initialImportsTab) setImportsTab(initialImportsTab)
   }, [initialImportsTab])
+  const activeGeography = cardGeography ?? defaultCardGeography
   const [search, setSearch] = useState("")
   const [query, setQuery] = useState("")
-  const [parkFilter, setParkFilter] = useState("")
+  const [estateFilter, setEstateFilter] = useState<string[]>([])
+  const [regionFilter, setRegionFilter] = useState<string[]>([])
+  const [parkFilter, setParkFilter] = useState<string[]>([])
   const [statusFilter, setStatusFilter] = useState("")
   const [typeFilter, setTypeFilter] = useState("")
   const [vehicleFilter, setVehicleFilter] = useState("")
+  const [inventoryPeriod, setInventoryPeriod] = useState<OperationDateRange>({
+    start: today,
+    end: today,
+  })
+  const [recordDateRange, setRecordDateRange] = useState<OperationDateRange>({
+    start: "",
+    end: "",
+  })
+  const [opScopeNotice, setOpScopeNotice] = useState("")
   const [opFilterOpen, setOpFilterOpen] = useState(false)
   const [opFilterDraft, setOpFilterDraft] = useState({
-    park: "",
+    estate: [] as string[],
+    regionCodes: [] as string[],
+    park: [] as string[],
     status: "",
     type: "",
     vehicle: "",
+    dateStart: "",
+    dateEnd: "",
   })
   const [page, setPage] = useState(1)
   const [showColumnSettings, setShowColumnSettings] = useState(false)
@@ -335,9 +365,15 @@ export default function Operations({
       if (!fromWarehouse) {
         setSearch("")
         setQuery("")
+        setEstateFilter([])
+        setRegionFilter([])
+        setParkFilter([])
         setTypeFilter("")
         setVehicleFilter("")
         setStatusFilter("")
+        setInventoryPeriod({ start: today, end: today })
+        setRecordDateRange({ start: "", end: "" })
+        setOpScopeNotice("")
       }
       setPage(1)
       lastScreen.current = screen
@@ -347,7 +383,9 @@ export default function Operations({
     if (screen === "lookup" && focusCardId) {
       setDetailId(focusCardId)
       setDetailTab("Thông tin thẻ")
-      setParkFilter("")
+      setEstateFilter([])
+      setRegionFilter([])
+      setParkFilter([])
       setTypeFilter("")
       setVehicleFilter("")
       setStatusFilter("")
@@ -357,11 +395,18 @@ export default function Operations({
   const section = operationMenus.find((m) => m.id === screen)
   const isCardList = screen === "inventory" || screen === "lookup"
   const park = parks.find((p) => p.key === editor?.parkKey)
-  const filteredPark = parks.find((p) => p.key === parkFilter)
-  const scope = state.cards.filter(
-    (c) =>
-      !filteredPark ||
-      (c.estate === filteredPark.estate && c.park === filteredPark.park),
+  const opGeo: CardOperationGeoFilter = {
+    estate: estateFilter,
+    regionCodes: regionFilter,
+    park: parkFilter,
+  }
+  const inventoryData =
+    screen === "inventory"
+      ? inventorySourceCards(state.cards, inventoryPeriod)
+      : { cards: state.cards, isSnapshot: false, asOf: today }
+  const baseOpCards = screen === "inventory" ? inventoryData.cards : state.cards
+  const scope = baseOpCards.filter((c) =>
+    matchesOperationGeography(c.estate, c.park, opGeo, activeGeography),
   )
   const actCard = state.cards.find((c) => c.id === action?.cardId)
   const editingCard = state.cards.find(c=>c.id===cardEdit?.id)
@@ -497,7 +542,9 @@ export default function Operations({
           const c = state.cards.find((c) => c.id === replace.cardId)
           return p.estate === c?.estate && p.park === c?.park
         })
-      : parks.find((p) => p.key === parkFilter)
+      : parkFilter.length === 1
+        ? parks.find((p) => lookupParkKey(p.estate, p.park) === parkFilter[0])
+        : undefined
     const c = replace ? state.cards.find((c) => c.id === replace.cardId) : null
     setEditor({
       kind,
@@ -916,8 +963,8 @@ export default function Operations({
   const scopedRecords = (list: (Lot | Handoff)[]) =>
     list.filter(
       (r) =>
-        (!filteredPark ||
-          (r.estate === filteredPark.estate && r.park === filteredPark.park)) &&
+        matchesOperationGeography(r.estate, r.park, opGeo, activeGeography) &&
+        matchesOperationDateRange(r.date, recordDateRange) &&
         (!q ||
           normalize(
             [
@@ -932,20 +979,29 @@ export default function Operations({
   const incidentRows = state.incidents.filter(
     (r) =>
       scope.some((c) => c.id === r.cardId) &&
+      matchesOperationDateRange(r.date, recordDateRange) &&
       (!q || normalize(`${r.id} ${r.cardId} ${r.reason}`).includes(q)),
   )
   const overviewCards = visibleCards
-  const warehouseRows = parks
-    .filter((park) => !parkFilter || park.key === parkFilter)
+  const warehouseRows = activeGeography.parks
+    .filter((park) =>
+      matchesOperationGeography(park.estate, park.park, opGeo, activeGeography),
+    )
     .map((park) => {
-      const cards = overviewCards.filter(
+      const matchedCards = overviewCards.filter(
         (card) => card.estate === park.estate && card.park === park.park,
       )
       return {
-        ...park,
-        total: cards.length,
+        key: park.value,
+        value: park.value,
+        estate: park.estate,
+        region: park.region,
+        park: park.park,
+        name: park.name,
+        label: park.label,
+        total: matchedCards.length,
         counts: cardStatuses.map(
-          (status) => cards.filter((card) => card.status === status).length,
+          (status) => matchedCards.filter((card) => card.status === status).length,
         ),
       }
     })
@@ -1082,6 +1138,20 @@ export default function Operations({
       <span className="character-count">{editor?.note.length || 0}/500</span>
     </Field>
   )
+  const clearOpFilters = () => {
+    setSearch("")
+    setQuery("")
+    setEstateFilter([])
+    setRegionFilter([])
+    setParkFilter([])
+    setStatusFilter("")
+    setTypeFilter("")
+    setVehicleFilter("")
+    setInventoryPeriod({ start: today, end: today })
+    setRecordDateRange({ start: "", end: "" })
+    setOpScopeNotice("")
+    setPage(1)
+  }
   const empty = (
     <div className="empty-state">
       <div className="empty-icon">
@@ -1089,25 +1159,108 @@ export default function Operations({
       </div>
       <Heading level={3}>Không có kết quả phù hợp</Heading>
       <span className="muted">Thử thay đổi từ khóa hoặc điều kiện lọc.</span>
-      {screen !== "lookup" && <Button
-        onClick={() => {
-          setSearch("")
-          setParkFilter("")
-          setStatusFilter("")
-          setTypeFilter("")
-          setVehicleFilter("")
-        }}
-      >
-        Xóa bộ lọc
-      </Button>}
+      {screen !== "lookup" && (
+        <Button onClick={clearOpFilters}>
+          Xóa bộ lọc
+        </Button>
+      )}
     </div>
   )
+  const recordDateLabel =
+    screen === "incidents"
+      ? "Ngày lập"
+      : showingHandoffs
+        ? "Ngày giao"
+        : "Ngày nhập"
+  const formatRecordDateChip = (label: string, range: OperationDateRange) => {
+    if (range.start && range.end) {
+      return range.start === range.end
+        ? `${label}: ${date(range.end)}`
+        : `${label}: ${date(range.start)} – ${date(range.end)}`
+    }
+    if (range.start) return `${label}: từ ${date(range.start)}`
+    return `${label}: đến ${date(range.end)}`
+  }
+  const syncOpFilterDraft = () => {
+    setOpFilterDraft({
+      estate: estateFilter,
+      regionCodes: regionFilter,
+      park: parkFilter,
+      status: statusFilter,
+      type: typeFilter,
+      vehicle: vehicleFilter,
+      dateStart:
+        screen === "inventory" ? inventoryPeriod.start : recordDateRange.start,
+      dateEnd: screen === "inventory" ? inventoryPeriod.end : recordDateRange.end,
+    })
+    setOpScopeNotice("")
+  }
+  const opDraftRange: OperationDateRange = {
+    start: opFilterDraft.dateStart,
+    end: opFilterDraft.dateEnd,
+  }
+  const opDateError =
+    screen === "inventory"
+      ? inventoryPeriodError(opDraftRange)
+      : operationDateRangeError(opDraftRange)
+  const inventoryPresets = [
+    { key: "today", label: "Hôm nay", start: today, end: today, live: true },
+    ...standardPeriodPresets(maxDate),
+  ]
+  const recordDatePresets = [
+    { key: "today", label: "Hôm nay", start: today, end: today },
+    ...standardPeriodPresets(today),
+  ]
   const opFilterChips: VPActiveFilterChip[] = [
-    ...(parkFilter
+    ...(screen === "inventory" && !isInventoryLivePeriod(inventoryPeriod)
+      ? [
+          {
+            key: "dateRange",
+            label:
+              inventoryPeriod.start === inventoryPeriod.end
+                ? `Ngày: ${date(inventoryPeriod.end)}`
+                : `Kỳ: ${date(inventoryPeriod.start)} – ${date(inventoryPeriod.end)}`,
+          },
+        ]
+      : []),
+    ...((screen === "imports" || screen === "incidents") &&
+    (recordDateRange.start || recordDateRange.end)
+      ? [
+          {
+            key: "dateRange",
+            label: formatRecordDateChip(recordDateLabel, recordDateRange),
+          },
+        ]
+      : []),
+    ...(estateFilter.length
+      ? [
+          {
+            key: "estate",
+            label: "Công ty PnL",
+            values: estateFilter.map(
+              (id) => estates.find((e) => e.id === id)?.name || id,
+            ),
+          },
+        ]
+      : []),
+    ...(regionFilter.length
+      ? [
+          {
+            key: "regionCodes",
+            label: "Vùng",
+            values: regionFilter.map(regionName),
+          },
+        ]
+      : []),
+    ...(parkFilter.length
       ? [
           {
             key: "park",
-            label: `Kho bãi: ${parks.find((p) => p.key === parkFilter)?.label || parkFilter}`,
+            label: "TTTM/Bãi xe",
+            values: parkFilter.map(
+              (key) =>
+                activeGeography.parks.find((p) => p.value === key)?.label || key,
+            ),
           },
         ]
       : []),
@@ -1121,15 +1274,6 @@ export default function Operations({
       ? [{ key: "vehicle", label: `Phương tiện: ${vehicleFilter}` }]
       : []),
   ]
-  const clearOpFilters = () => {
-    setSearch("")
-    setQuery("")
-    setParkFilter("")
-    setStatusFilter("")
-    setTypeFilter("")
-    setVehicleFilter("")
-    setPage(1)
-  }
   const listToolbar = (
     <>
       <VPToolbar
@@ -1153,41 +1297,125 @@ export default function Operations({
           <VPFilterSheet
             open={opFilterOpen}
             onOpenChange={(next) => {
-              if (next) {
-                setOpFilterDraft({
-                  park: parkFilter,
-                  status: statusFilter,
-                  type: typeFilter,
-                  vehicle: vehicleFilter,
-                })
-              }
+              if (next) syncOpFilterDraft()
               setOpFilterOpen(next)
             }}
             activeCount={opFilterChips.length}
-            onReset={() =>
-              setOpFilterDraft({ park: "", status: "", type: "", vehicle: "" })
-            }
+            disabled={!!opDateError}
+            onReset={() => {
+              setOpFilterDraft({
+                estate: [],
+                regionCodes: [],
+                park: [],
+                status: "",
+                type: "",
+                vehicle: "",
+                dateStart: screen === "inventory" ? today : "",
+                dateEnd: screen === "inventory" ? today : "",
+              })
+              setOpScopeNotice("")
+            }}
             onApply={() => {
+              setEstateFilter(opFilterDraft.estate)
+              setRegionFilter(opFilterDraft.regionCodes)
               setParkFilter(opFilterDraft.park)
               setStatusFilter(opFilterDraft.status)
               setTypeFilter(opFilterDraft.type)
               setVehicleFilter(opFilterDraft.vehicle)
+              if (screen === "inventory") {
+                setInventoryPeriod({
+                  start: opFilterDraft.dateStart,
+                  end: opFilterDraft.dateEnd,
+                })
+              } else {
+                setRecordDateRange({
+                  start: opFilterDraft.dateStart,
+                  end: opFilterDraft.dateEnd,
+                })
+              }
               setPage(1)
             }}
           >
-            <Field label="Kho bãi">
-              <Select
-                aria-label="Lọc kho bãi"
-                value={opFilterDraft.park}
-                onChange={(e) =>
-                  setOpFilterDraft((prev) => ({ ...prev, park: e.target.value }))
-                }
-                options={[
-                  { value: "", label: "Tất cả kho bãi" },
-                  ...parks.map((p) => ({ value: p.key, label: p.label })),
-                ]}
-              />
-            </Field>
+            {screen !== "subscriptions" ? (
+              screen === "inventory" ? (
+                <div>
+                  <ReportPeriodFields
+                    label="Thời gian"
+                    period={opDraftRange}
+                    min={inventoryFirstDate}
+                    max={maxDate}
+                    inputMax={today}
+                    presets={inventoryPresets}
+                    error={opDateError}
+                    onChange={(period) =>
+                      setOpFilterDraft((prev) => ({
+                        ...prev,
+                        dateStart: period.start,
+                        dateEnd: period.end,
+                      }))
+                    }
+                  />
+                  <p className="lookup-time-hint">
+                    <Info size={13} />
+                    <span>
+                      {opDateError
+                        ? "Chọn khoảng ngày hợp lệ hoặc chọn Hôm nay."
+                        : isInventoryLivePeriod(opDraftRange)
+                          ? "Hai ngày cùng là hôm nay: xem trạng thái tồn kho hiện tại."
+                          : `Số liệu tồn kho xét tại hết ngày ${date(opDraftRange.end)}.`}
+                    </span>
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <ReportPeriodFields
+                    label={recordDateLabel}
+                    required={false}
+                    period={opDraftRange}
+                    max={today}
+                    presets={recordDatePresets}
+                    error={opDateError}
+                    onChange={(period) =>
+                      setOpFilterDraft((prev) => ({
+                        ...prev,
+                        dateStart: period.start,
+                        dateEnd: period.end,
+                      }))
+                    }
+                  />
+                  <p className="lookup-time-hint">
+                    <Info size={13} />
+                    <span>Để trống để xem toàn bộ thời gian.</span>
+                  </p>
+                </div>
+              )
+            ) : null}
+            <CardGeographyFields
+              geography={activeGeography}
+              value={{
+                estate: opFilterDraft.estate,
+                regionCodes: opFilterDraft.regionCodes,
+                park: opFilterDraft.park,
+              }}
+              onChange={(selection) => {
+                setOpScopeNotice(
+                  selection.park.length < opFilterDraft.park.length
+                    ? "Đã bỏ các TTTM/bãi xe ngoài phạm vi vừa chọn."
+                    : "",
+                )
+                setOpFilterDraft((prev) => ({
+                  ...prev,
+                  estate: selection.estate,
+                  regionCodes: selection.regionCodes,
+                  park: selection.park,
+                }))
+              }}
+            />
+            {opScopeNotice ? (
+              <p className="lookup-multi-notice" role="status">
+                {opScopeNotice}
+              </p>
+            ) : null}
             {isCardList ? (
               <VPChipSingleSelect
                 label="Trạng thái thẻ"
@@ -1227,20 +1455,27 @@ export default function Operations({
         keyword={query}
         chips={opFilterChips}
         onEditFilters={() => {
-          setOpFilterDraft({
-            park: parkFilter,
-            status: statusFilter,
-            type: typeFilter,
-            vehicle: vehicleFilter,
-          })
+          syncOpFilterDraft()
           setOpFilterOpen(true)
         }}
         onRemove={(key) => {
           if (key === "keyword") {
             setSearch("")
             setQuery("")
-          } else if (key === "park") setParkFilter("")
-          else if (key === "status") setStatusFilter("")
+          } else if (key === "dateRange") {
+            if (screen === "inventory") {
+              setInventoryPeriod({ start: today, end: today })
+            } else {
+              setRecordDateRange({ start: "", end: "" })
+            }
+          } else if (key === "estate") {
+            setEstateFilter([])
+            setParkFilter([])
+          } else if (key === "regionCodes") {
+            setRegionFilter([])
+          } else if (key === "park") {
+            setParkFilter([])
+          } else if (key === "status") setStatusFilter("")
           else if (key === "type") setTypeFilter("")
           else if (key === "vehicle") setVehicleFilter("")
           setPage(1)
@@ -1366,7 +1601,11 @@ export default function Operations({
                         "Ngày tạo": c.createdAt ? new Date(c.createdAt).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}) : "",
                         "Người cập nhật": c.updatedBy || "",
                         "Cập nhật cuối": c.updatedAt ? new Date(c.updatedAt).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}) : "",
+                        "Vùng": regionName(activeGeography.regionOf(c.estate, event?.park ?? c.park)),
                         "Kho bãi": event?.park ?? c.park,
+                        ...(screen === "inventory" ? {
+                          "Mốc tính": inventoryData.isSnapshot ? `Chốt hết ngày ${date(inventoryData.asOf)}` : "Hiện tại",
+                        } : {}),
                         "Loại thẻ": c.type,
                         "Loại phương tiện": c.vehicle,
                         "Chủ thẻ": c.owner,
@@ -1390,14 +1629,19 @@ export default function Operations({
                         } : {}),
                       }))
                     : screen === "incidents"
-                      ? incidentRows.map((i) => ({
-                          "Số biên bản": i.id,
-                          "Mã thẻ": i.cardId,
-                          Loại: i.kind,
-                          "Số tiền": i.fee,
-                          "Lý do": i.reason,
-                          Ngày: date(i.date),
-                        }))
+                      ? incidentRows.map((i) => {
+                          const card = state.cards.find((c) => c.id === i.cardId)
+                          return {
+                            "Số biên bản": i.id,
+                            "Mã thẻ": i.cardId,
+                            "Vùng": card ? regionName(activeGeography.regionOf(card.estate, card.park)) : "—",
+                            "Kho bãi": card?.park || "—",
+                            Loại: i.kind,
+                            "Số tiền": i.fee,
+                            "Lý do": i.reason,
+                            Ngày: date(i.date),
+                          }
+                        })
                       : screen === "subscriptions"
                         ? subRows.map((s) => ({
                             "Mã thuê bao": s.id,
@@ -1407,10 +1651,12 @@ export default function Operations({
                             "Biển số": s.plate,
                           }))
                         : (showingHandoffs ? handoffRecords : lotRecords).map((r) => {
+                            const regionLabel = regionName(activeGeography.regionOf(r.estate, r.park))
                             if ("supplier" in r) {
                               const summary = lotSummary(state, r)
                               return {
                                 "Mã lô": r.id,
+                                "Vùng": regionLabel,
                                 "Kho bãi": r.park,
                                 "Loại thẻ": summary.type,
                                 "Nhà cung cấp": r.supplier,
@@ -1423,6 +1669,7 @@ export default function Operations({
                             }
                             return {
                               "Mã phiếu giao": r.id,
+                              "Vùng": regionLabel,
                               "Bãi nhận": r.park,
                               "Từ lô": r.lotId || "—",
                               "Người nhận": r.recipient,
@@ -1473,10 +1720,22 @@ export default function Operations({
               <div className="settings-info">
                 <Warehouse size={17} />
                 <span>
-                  Trạng thái vận hành hiện tại theo bộ lọc. Chỉ thẻ{" "}
-                  <strong>Trong kho</strong> sẵn sàng cấp phát; thẻ đang hoạt
-                  động, khóa và mất / hỏng không được tính vào tồn kho. Số liệu
-                  này không phải số chốt cuối kỳ báo cáo.
+                  {inventoryData.isSnapshot ? (
+                    <>
+                      Số liệu tồn kho chốt hết ngày{" "}
+                      <strong>{date(inventoryData.asOf)}</strong> theo bộ lọc
+                      thời gian (không bao gồm thao tác trong phiên hôm nay).
+                      Chọn về hôm nay ({date(today)}) để xem trạng thái vận
+                      hành hiện tại.
+                    </>
+                  ) : (
+                    <>
+                      Trạng thái vận hành hiện tại theo bộ lọc. Chỉ thẻ{" "}
+                      <strong>Trong kho</strong> sẵn sàng cấp phát; thẻ đang
+                      hoạt động, khóa và mất / hỏng không được tính vào tồn
+                      kho. Số liệu này không phải số chốt cuối kỳ báo cáo.
+                    </>
+                  )}
                 </span>
               </div>
               <div className="summary-grid warehouse-summary">
@@ -1546,7 +1805,7 @@ export default function Operations({
               <ParkingTabs
                 options={["Lô nhập kho", "Phiếu giao bàn thẻ"]}
                 value={showingHandoffs ? "Phiếu giao bàn thẻ" : "Lô nhập kho"}
-                counts={[state.lots.length, state.handoffs.length]}
+                counts={[lotRecords.length, handoffRecords.length]}
                 change={(label) => {
                   setImportsTab(label === "Phiếu giao bàn thẻ" ? "handoffs" : "lots")
                   setPage(1)
@@ -1587,76 +1846,88 @@ export default function Operations({
                   <div>
                     <Heading>Tổng quan theo kho bãi</Heading>
                     <span className="muted">
-                      Số thẻ theo bộ lọc hiện tại · Bao gồm bãi chưa có thẻ
+                      {inventoryData.isSnapshot
+                        ? `Số thẻ chốt hết ngày ${date(inventoryData.asOf)} · Bao gồm bãi chưa có thẻ`
+                        : "Số thẻ theo bộ lọc hiện tại · Bao gồm bãi chưa có thẻ"}
                     </span>
                   </div>
                   <span className="unit-label">Đơn vị: thẻ</span>
                 </div>
-                <div className="table-scroll">
-                  <table className="data-table op-table warehouse-table">
-                    <thead>
-                      <tr>
-                        {[
-                          "Kho bãi",
-                          "Tổng số thẻ",
-                          ...cardStatuses,
-                          "Thao tác",
-                        ].map((label) => (
-                          <th key={label}>{label}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {warehouseRows.map((row) => (
-                        <tr key={row.key}>
-                          <td>
-                            {row.park}
-                            <span className="estate-code">
-                              {
-                                estates.find(
-                                  (estate) => estate.id === row.estate,
-                                )?.short
-                              }
-                            </span>
-                          </td>
-                          <td>
-                            <strong>{fmt(row.total)}</strong>
-                          </td>
-                          {row.counts.map((count, index) => (
-                            <td
-                              key={index}
-                              className={index === 0 ? "warehouse-ready" : ""}
-                            >
-                              {fmt(count)}
-                            </td>
+                {warehouseRows.length ? (
+                  <div className="table-scroll">
+                    <table className="data-table op-table warehouse-table">
+                      <thead>
+                        <tr>
+                          {[
+                            "Kho bãi",
+                            "Tổng số thẻ",
+                            ...cardStatuses,
+                            "Thao tác",
+                          ].map((label) => (
+                            <th key={label}>{label}</th>
                           ))}
-                          <td>
-                            <Button
-                              variant="link"
-                              aria-label={`Xem thẻ tại ${row.label}`}
-                              onClick={() => {
-                                setParkFilter(row.key)
-                                setPage(1)
-                                onLookup({
-                                  ...defaultCardLookupFilters,
-                                  estate: [row.estate],
-                                  park: [lookupParkKey(row.estate, row.park)],
-                                  keyword: search.trim(),
-                                  type: lookupSelection(typeFilter),
-                                  vehicle: lookupSelection(vehicleFilter),
-                                  statuses: lookupStatusesForLifecycle(statusFilter),
-                                })
-                                window.scrollTo({ top: 0 })
-                              }}
-                            >
-                              Xem thẻ <ArrowRight size={13} />
-                            </Button>
-                          </td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {warehouseRows.map((row) => (
+                          <tr key={row.key}>
+                            <td>
+                              {row.name}
+                              <span className="estate-code">
+                                {
+                                  estates.find(
+                                    (estate) => estate.id === row.estate,
+                                  )?.short
+                                }{" "}
+                                · {regionName(row.region)}
+                              </span>
+                            </td>
+                            <td>
+                              <strong>{fmt(row.total)}</strong>
+                            </td>
+                            {row.counts.map((count, index) => (
+                              <td
+                                key={index}
+                                className={index === 0 ? "warehouse-ready" : ""}
+                              >
+                                {fmt(count)}
+                              </td>
+                            ))}
+                            <td>
+                              <Button
+                                variant="link"
+                                aria-label={`Xem thẻ tại ${row.label}`}
+                                onClick={() => {
+                                  setPage(1)
+                                  onLookup({
+                                    ...defaultCardLookupFilters,
+                                    mode: inventoryData.isSnapshot
+                                      ? "snapshot"
+                                      : "current",
+                                    start: inventoryPeriod.start,
+                                    end: inventoryPeriod.end,
+                                    estate: [row.estate],
+                                    regionCodes: [row.region],
+                                    park: [row.value],
+                                    keyword: search.trim(),
+                                    type: lookupSelection(typeFilter),
+                                    vehicle: lookupSelection(vehicleFilter),
+                                    statuses: lookupStatusesForLifecycle(statusFilter),
+                                  })
+                                  window.scrollTo({ top: 0 })
+                                }}
+                              >
+                                Xem thẻ <ArrowRight size={13} />
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  empty
+                )}
               </>
             )}
             {screen !== "inventory" &&

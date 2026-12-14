@@ -1,5 +1,6 @@
 import { customerGroups, estates, normalize, today, vehicles } from "./data"
 import type { Card } from "./data"
+import { siteRegionCode } from "./card-regions"
 import type { OperationState, Subscription } from "./operations-model"
 import { validateFacePhotos, faceAngleLabel } from "./customer-faces"
 import type { FacePhoto } from "./customer-faces"
@@ -738,13 +739,19 @@ export function serviceMatchesScope(
   service: ManagedService,
   estate: string | readonly string[] = "",
   parkId: string | readonly string[] = "",
+  regionCodes: string | readonly string[] = "",
+  parkingLots?: readonly { id: string; regionCode?: string }[],
 ) {
   const estates = typeof estate === "string" ? (estate ? [estate] : []) : estate
   const parks = typeof parkId === "string" ? (parkId ? [parkId] : []) : parkId
+  const regions = typeof regionCodes === "string" ? (regionCodes ? [regionCodes] : []) : regionCodes
   return service.parkIds.some((id) => {
     const park = managementParks.find((row) => row.id === id)
     return (
-      !!park && (!estates.length || estates.includes(park.estate)) && (!parks.length || parks.includes(id))
+      !!park &&
+      (!estates.length || estates.includes(park.estate)) &&
+      (!regions.length || regions.includes(siteRegionCode(id, parkingLots))) &&
+      (!parks.length || parks.includes(id))
     )
   })
 }
