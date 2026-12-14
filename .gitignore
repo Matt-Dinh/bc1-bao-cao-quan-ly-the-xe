@@ -24,3 +24,6 @@ logs/
 *.docx
 data-import-*/
 plans/
+
+# Local Antigravity plugins
+.agents/plugins/ak-engineer-local/
