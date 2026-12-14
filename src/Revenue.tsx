@@ -16,6 +16,7 @@ import { RevenueClose, RevenueDebt } from "./RevenueOperations"
 import VoucherManagement from "./VoucherManagement"
 import { voucherPage } from "./voucher-navigation"
 import { revenueMatches, revenueValues } from "./revenue-filter-values"
+import { siteRegionCode } from "./card-regions"
 import { RevenueConfiguration } from "./RevenueConfiguration"
 import type useParking from "./useParking"
 import type { RevenueSave } from "./revenue-operations"
@@ -39,6 +40,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
       navigate(
         {
           estate: params.get("estate"),
+          region: params.get("region"),
           site: params.get("site"),
           start: params.get("start"),
           end: params.get("end"),
@@ -49,48 +51,36 @@ export default function Revenue({ screen, params, access, model, state, save, up
       return
     }
     if (screen === "revenue-lookup") {
-      const next: Record<string, string | null> = Object.fromEntries(params)
-      delete next.module
-      const detailId = params.get("detail")
-      if (params.get("month") || isNonTripSourceFilter(params.get("source") ?? "")) {
-        navigate(
-          {
-            estate: params.get("estate"),
-            site: params.get("site"),
-            start: params.get("start"),
-            end: params.get("end"),
-            month: params.get("month"),
-            origin: params.get("origin"),
-          },
-          "revenue-close",
-          false,
-        )
-      } else {
-        navigate(
-          {
-            ...next,
-            revView: "1",
-            ...(detailId ? { trip: detailId, detail: null } : {}),
-          },
-          "parking-trips",
-          false,
-        )
-      }
+      navigate(
+        {
+          estate: params.get("estate"),
+          region: params.get("region"),
+          site: params.get("site"),
+          start: params.get("start"),
+          end: params.get("end"),
+          month: params.get("month"),
+          origin: params.get("origin"),
+        },
+        "revenue-close",
+        false,
+      )
     }
   }, [screen, params, access, navigate])
   const estate = params.get("estate") ?? ""
+  const region = params.get("region") ?? ""
   const site = params.get("site") ?? ""
   const cutoff = revenueCutoff(model.settings, estate)
   const filterCutoff = screen === "revenue-voucher" && (!params.get("voucherTab") || params.get("voucherTab") === "sources") ? vnToday() : cutoff
   const filter = useMemo<RevenueFilter>(
     () => ({
       estate,
+      region,
       site,
       vehicle: params.get("vehicle") ?? "",
       start: params.get("start") ?? shiftDay(filterCutoff, -6),
       end: params.get("end") ?? filterCutoff,
     }),
-    [estate, site, filterCutoff, params],
+    [estate, region, site, filterCutoff, params],
   )
   const [reportActions, setReportActions] = useState<HTMLDivElement | null>(null)
   const [closeActions, setCloseActions] = useState<HTMLDivElement | null>(null)
@@ -134,7 +124,13 @@ export default function Revenue({ screen, params, access, model, state, save, up
   if (denied) return <div className="panel parking-forbidden"><ShieldAlert size={34} /><span>403</span>
     <Heading level={1}>Bạn không có quyền truy cập</Heading><Button variant="primary" onClick={home}>Về trang chủ</Button></div>
   const reportMonth = filter.end.slice(0, 7)
-  const estateOptions = estates.filter((item) => accessible.some((site) => site.estate === item.id) && revenueMatches(item.id, estate))
+  const reportScopedSites = accessible.filter(
+    (item) =>
+      revenueMatches(item.estate, estate) &&
+      (!region || revenueMatches(siteRegionCode(item.id, parkingLots), region)) &&
+      revenueMatches(item.id, site),
+  )
+  const estateOptions = estates.filter((item) => reportScopedSites.some((s) => s.estate === item.id))
   const closedEstatesCount = estateOptions.filter((item) => isPeriodClosed(state, item.id, reportMonth, cutoff)).length
   const ready = !needsLedger || loaded
   const isSingleLotSummary = screen === "revenue-close" && (revenueValues(filter.site).length === 1 || accessible.length === 1)
@@ -176,14 +172,14 @@ export default function Revenue({ screen, params, access, model, state, save, up
         const old = new URLSearchParams(origin)
         const target = old.get("module")
         old.delete("module")
-        navigate(Object.fromEntries(old), isRevenueScreen(target) ? target : target === "parking-trips" ? "parking-trips" : "revenue-report", false)
-      }}><ArrowLeft size={15} />{new URLSearchParams(origin).get("module") === "revenue-voucher" ? "Quay lại Voucher" : new URLSearchParams(origin).get("module") === "parking-trips" ? "Quay lại tra cứu" : "Quay lại báo cáo"}</Button>}
+        navigate(Object.fromEntries(old), isRevenueScreen(target) ? target : "revenue-report", false)
+      }}><ArrowLeft size={15} />{new URLSearchParams(origin).get("module") === "revenue-voucher" ? "Quay lại Voucher" : "Quay lại báo cáo"}</Button>}
     </div>
     {limited && !params.get("voucherEdit") && <>
-      <RevenueFilters key={screen} screen={screen} filter={filter} cutoff={filterCutoff} access={access} params={params} state={state} ledger={ledger} update={update} />
+      <RevenueFilters key={screen} screen={screen} filter={filter} cutoff={filterCutoff} access={access} params={params} state={state} ledger={ledger} parkingLots={parkingLots} update={update} />
       {screen === "revenue-report" && <div className="revenue-period-status">Kỳ {reportMonth.split("-").reverse().join("/")} ·
         {estateOptions.length > 0 && closedEstatesCount === estateOptions.length ? " Đã tự động chốt kỳ" :
-          closedEstatesCount > 0 ? ` ${closedEstatesCount}/${estateOptions.length} công ty PnL đã chốt kỳ` : " Đang mở"}</div>}
+          closedEstatesCount > 0 ? ` ${closedEstatesCount}/${estateOptions.length} công ty đã chốt kỳ` : " Đang mở"}</div>}
     </>}
     {needsLedger && loaded?.error && <div className="parking-banner error"><TriangleAlert size={16} />Không tải được dữ liệu <Button onClick={() => setAttempt((n) => n + 1)}>Thử lại</Button></div>}
     {!ready && (!limited || !error) && <div className="panel parking-empty" role="status"><LoaderCircle className="animate-spin" size={20} />Đang tải dữ liệu…</div>}

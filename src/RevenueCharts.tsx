@@ -2,7 +2,7 @@ import { useState } from "react"
 import { fmt } from "./data"
 import { money, percentage } from "./revenue-tables"
 
-type Item = { id?: string; label: string; value: number; color: string; action: () => void; detail?: string }
+type Item = { id?: string; label: string; value: number; color: string; action?: () => void; detail?: string }
 const compact = (value: number) => Math.abs(value) >= 1e6 ? `${(value / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} tr` : fmt(value)
 const axisTick = (value: number) => {
   if (value === 0) return "0"
@@ -71,7 +71,7 @@ export type DailyTrendMethod = {
   color: string
   total: number
   cashless?: boolean
-  onDrill: () => void
+  onDrill?: () => void
 }
 
 export type DailyTrendPoint = {
@@ -81,7 +81,7 @@ export type DailyTrendPoint = {
   weekend?: boolean
   total: number
   values: Record<string, number>
-  onSelectDay: (methodKey?: string) => void
+  onSelectDay?: (methodKey?: string) => void
 }
 
 export function RevenueDailyTrend({
@@ -198,9 +198,9 @@ export function RevenueDailyTrend({
               <circle cx={pt.x} cy={pt.y} r={isHovered ? 6 : dense ? 3.2 : 4.6}
                 fill="var(--background)" stroke={seriesColor} strokeWidth={isHovered ? 2.8 : 2.2} />
               <rect x={hitX} y={padT - 6} width={Math.max(8, hitRight - hitX)} height={plotH + 10}
-                fill="transparent" style={{ cursor: pt.value > 0 ? "pointer" : "default" }}
+                fill="transparent" style={{ cursor: pt.item.onSelectDay && pt.value > 0 ? "pointer" : "default" }}
                 onMouseEnter={() => setHovered(index)}
-                onClick={() => pt.value > 0 && pt.item.onSelectDay(activeMethod?.key)} />
+                onClick={pt.item.onSelectDay ? () => pt.value > 0 && pt.item.onSelectDay!(activeMethod?.key) : undefined} />
             </g>
           })}
         </svg>
@@ -220,32 +220,41 @@ export function RevenueDailyTrend({
               </div>
             })}
           </div>
-          {hoveredPoint.value > 0 && <div className="revenue-tooltip-hint">Nhấn để tra cứu {activeMethod ? `${activeMethod.label} ` : ""}ngày {hoveredPoint.item.label}</div>}
+          {hoveredPoint.item.onSelectDay && hoveredPoint.value > 0 && <div className="revenue-tooltip-hint">Nhấn để tra cứu {activeMethod ? `${activeMethod.label} ` : ""}ngày {hoveredPoint.item.label}</div>}
         </div>}
 
         <div className="revenue-daily-xaxis">
           {points.map((pt, index) => {
             const visible = !dense || index === 0 || index === points.length - 1 || index % labelStep === 0 || hovered === index
-            return <button key={pt.item.day} type="button"
-              className={`revenue-daily-day${pt.item.weekend ? " is-weekend" : ""}${hovered === index ? " is-hovered" : ""}${!visible ? " is-subtle" : ""}`}
+            const cls = `revenue-daily-day${pt.item.weekend ? " is-weekend" : ""}${hovered === index ? " is-hovered" : ""}${!visible ? " is-subtle" : ""}`
+            return pt.item.onSelectDay ? <button key={pt.item.day} type="button"
+              className={cls}
               style={{ left: `${(pt.x / W) * 100}%` }}
               disabled={pt.value <= 0}
               aria-label={`${pt.item.label} · ${activeMethod ? activeMethod.label : "Tổng"} ${money(pt.value)}`}
               title={`${pt.item.label}${pt.item.subLabel ? ` (${pt.item.subLabel})` : ""} · ${money(pt.value)}`}
               onMouseEnter={() => setHovered(index)}
               onMouseLeave={() => setHovered(null)}
-              onClick={() => pt.item.onSelectDay(activeMethod?.key)}>
+              onClick={() => pt.item.onSelectDay!(activeMethod?.key)}>
               <span>{pt.item.label}</span>
               {pt.item.subLabel && <small>{pt.item.subLabel}</small>}
-            </button>
+            </button> : <div key={pt.item.day}
+              className={cls}
+              style={{ left: `${(pt.x / W) * 100}%` }}
+              title={`${pt.item.label}${pt.item.subLabel ? ` (${pt.item.subLabel})` : ""} · ${money(pt.value)}`}
+              onMouseEnter={() => setHovered(index)}
+              onMouseLeave={() => setHovered(null)}>
+              <span>{pt.item.label}</span>
+              {pt.item.subLabel && <small>{pt.item.subLabel}</small>}
+            </div>
           })}
         </div>
       </div>
     </div>
 
-    <aside className="revenue-mix-panel" aria-label="Cơ cấu theo phương thức trong kỳ">
+    <aside className="revenue-mix-panel" aria-label="Cơ cấu theo hình thức thanh toán trong kỳ">
       <div className="revenue-mix-head">
-        <span>Cơ cấu theo phương thức</span>
+        <span>Cơ cấu theo hình thức thanh toán</span>
         <strong>{money(grandTotal)}</strong>
       </div>
       <div className="revenue-mix-list">
@@ -261,13 +270,16 @@ export function RevenueDailyTrend({
                 <span>{method.label}</span>
                 {isActive && <em>Đang xem</em>}
               </button>
-              <button type="button" className="revenue-mix-amount" disabled={method.total <= 0}
-                aria-label={`Phương thức · ${method.label} · ${money(method.total)}`}
+              {method.onDrill ? <button type="button" className="revenue-mix-amount" disabled={method.total <= 0}
+                aria-label={`Hình thức thanh toán · ${method.label} · ${money(method.total)}`}
                 title={`Tra cứu ${method.label} trong kỳ · ${money(method.total)} (${percentage(method.total, grandTotal)})`}
                 onClick={method.onDrill}>
                 <strong>{fmt(method.total)}</strong>
                 <small>{percentage(method.total, grandTotal)}</small>
-              </button>
+              </button> : <span className="revenue-mix-amount">
+                <strong>{fmt(method.total)}</strong>
+                <small>{percentage(method.total, grandTotal)}</small>
+              </span>}
             </div>
             <button type="button" className="revenue-mix-track" tabIndex={-1} aria-hidden="true"
               onClick={() => setFocus((prev) => (prev === method.key ? null : method.key))}>
@@ -277,14 +289,14 @@ export function RevenueDailyTrend({
         })}
       </div>
       <div className="revenue-mix-foot">
-        <span>Không tiền mặt (QR, Ví, VinClub)</span>
+        <span>Không tiền mặt (Chuyển khoản, Payoo, Vpoint)</span>
         <strong>{percentage(cashlessTotal, grandTotal)} · {compact(cashlessTotal)}</strong>
       </div>
     </aside>
   </div>
 }
 
-export function RevenueDonut({ items, label, action }: { items: Item[]; label: string; action: () => void }) {
+export function RevenueDonut({ items, label, action }: { items: Item[]; label: string; action?: () => void }) {
   const total = items.reduce((sum, item) => sum + item.value, 0)
   const circumference = 2 * Math.PI * 58
   let offset = 0
@@ -298,22 +310,30 @@ export function RevenueDonut({ items, label, action }: { items: Item[]; label: s
           offset += length
           return length > 0 && <circle key={item.id ?? item.label} cx="72" cy="72" r="58" fill="none" stroke={item.color} strokeWidth="17"
             strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={-start} transform="rotate(-90 72 72)"
-            role="button" tabIndex={0} aria-label={`${item.label} · ${money(item.value)} · ${percentage(item.value, total)}`}
-            onClick={item.action} onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") { event.preventDefault(); item.action() }
-            }}><title>{`${item.label} · ${money(item.value)}`}</title></circle>
+            role={item.action ? "button" : undefined} tabIndex={item.action ? 0 : undefined}
+            aria-label={item.action ? `${item.label} · ${money(item.value)} · ${percentage(item.value, total)}` : undefined}
+            onClick={item.action} onKeyDown={item.action ? (event) => {
+              if (event.key === "Enter" || event.key === " ") { event.preventDefault(); item.action!() }
+            } : undefined}><title>{`${item.label} · ${money(item.value)}`}</title></circle>
         })}
       </svg>
-      <button type="button" className="revenue-donut-total" disabled={!total} onClick={action} title={money(total)} aria-label={`${label} · Tổng ${money(total)}`}>
+      {action ? <button type="button" className="revenue-donut-total" disabled={!total} onClick={action} title={money(total)} aria-label={`${label} · Tổng ${money(total)}`}>
         <strong>{compact(total)}</strong><span>{label} (₫)</span>
-      </button>
+      </button> : <div className="revenue-donut-total" title={money(total)} aria-label={`${label} · Tổng ${money(total)}`}>
+        <strong>{compact(total)}</strong><span>{label} (₫)</span>
+      </div>}
     </div>
-    <div className="revenue-donut-legend">{items.length ? items.map((item) => <button type="button" key={item.id ?? item.label}
+    <div className="revenue-donut-legend">{items.length ? items.map((item) => item.action ? <button type="button" key={item.id ?? item.label}
       className="revenue-donut-row" onClick={item.action} title={`${item.label} · ${money(item.value)} · ${percentage(item.value, total)}`}>
       <i style={{ backgroundColor: item.color }} />
       <span className="revenue-donut-label"><span>{item.label}</span>{item.detail && <small>{item.detail}</small>}</span>
       <span className="revenue-donut-amount"><strong>{fmt(item.value)}</strong><small>{percentage(item.value, total)}</small></span>
-    </button>) : <p className="parking-empty">Chưa phát sinh miễn / giảm</p>}</div>
+    </button> : <div key={item.id ?? item.label}
+      className="revenue-donut-row" title={`${item.label} · ${money(item.value)} · ${percentage(item.value, total)}`}>
+      <i style={{ backgroundColor: item.color }} />
+      <span className="revenue-donut-label"><span>{item.label}</span>{item.detail && <small>{item.detail}</small>}</span>
+      <span className="revenue-donut-amount"><strong>{fmt(item.value)}</strong><small>{percentage(item.value, total)}</small></span>
+    </div>) : <p className="parking-empty">Chưa phát sinh miễn / giảm</p>}</div>
   </div>
 }
 
@@ -325,7 +345,7 @@ export type UnitRevenueItem = {
   paid: number
   debt: number
   lost: number
-  onDrill: (amount: "revenue" | "paid" | "debt" | "lost") => void
+  onDrill?: (amount: "revenue" | "paid" | "debt" | "lost") => void
 }
 
 export type TopSiteItem = {
@@ -333,7 +353,7 @@ export type TopSiteItem = {
   label: string
   parent: string
   revenue: number
-  onDrill: () => void
+  onDrill?: () => void
 }
 
 export function RevenueUnitRanking({
@@ -367,26 +387,32 @@ export function RevenueUnitRanking({
         return <div className="revenue-unit-row" key={item.id} title={tooltip}>
           <div className="revenue-unit-top">
             <div className="revenue-unit-name-wrap">
-              <button type="button" className="revenue-bar-name revenue-unit-name" disabled={!item.revenue}
-                onClick={() => item.onDrill("revenue")}>
+              {item.onDrill ? <button type="button" className="revenue-bar-name revenue-unit-name" disabled={!item.revenue}
+                onClick={() => item.onDrill!("revenue")}>
                 {item.label}
-              </button>
+              </button> : <span className="revenue-bar-name revenue-unit-name">{item.label}</span>}
               <small className="muted">{item.subLabel}</small>
             </div>
-            <button type="button" className="revenue-bar-value revenue-unit-amount" disabled={!item.revenue}
-              onClick={() => item.onDrill("revenue")}
+            {item.onDrill ? <button type="button" className="revenue-bar-value revenue-unit-amount" disabled={!item.revenue}
+              onClick={() => item.onDrill!("revenue")}
               aria-label={`${item.label} · Tổng ${money(item.revenue)}`}>
               <span>{fmt(item.revenue)}</span>
               <small>{share}</small>
-            </button>
+            </button> : <span className="revenue-bar-value revenue-unit-amount"
+              aria-label={`${item.label} · Tổng ${money(item.revenue)}`}>
+              <span>{fmt(item.revenue)}</span>
+              <small>{share}</small>
+            </span>}
           </div>
           <div className="revenue-unit-track">
             <div className="revenue-unit-bar" style={{ width: `${rowWidth}%` }}>
-              {segs.map((seg) => seg.value > 0 && <button key={seg.key} type="button"
+              {segs.map((seg) => seg.value > 0 && (item.onDrill ? <button key={seg.key} type="button"
                 style={{ width: `${Math.max(1.5, (seg.value / denom) * 100)}%`, backgroundColor: seg.color }}
                 title={`${item.label} · ${seg.label} ${money(seg.value)} (${percentage(seg.value, item.revenue)})`}
                 aria-label={`${item.label} · ${seg.label} · ${money(seg.value)}`}
-                onClick={() => item.onDrill(seg.key)} />)}
+                onClick={() => item.onDrill!(seg.key)} /> : <span key={seg.key}
+                style={{ width: `${Math.max(1.5, (seg.value / denom) * 100)}%`, backgroundColor: seg.color }}
+                title={`${item.label} · ${seg.label} ${money(seg.value)} (${percentage(seg.value, item.revenue)})`} />))}
             </div>
           </div>
         </div>
@@ -395,15 +421,22 @@ export function RevenueUnitRanking({
     {topSites && topSites.length > 0 && <div className="revenue-top-debt revenue-top-sites">
       <div className="revenue-top-debt-head"><span>BÃI XE DOANH THU CAO NHẤT</span><span>DOANH THU / TỶ TRỌNG</span></div>
       {topSites.map((site) => <div key={site.id}>
-        <button type="button" className="revenue-top-site-name" onClick={site.onDrill} title={`${site.label} · ${site.parent}`}>
+        {site.onDrill ? <button type="button" className="revenue-top-site-name" onClick={site.onDrill} title={`${site.label} · ${site.parent}`}>
           <span>{site.label}</span>
           <small>{site.parent}</small>
-        </button>
-        <button type="button" className="revenue-bar-value revenue-top-site-amount" onClick={site.onDrill}
+        </button> : <div className="revenue-top-site-name" title={`${site.label} · ${site.parent}`}>
+          <span>{site.label}</span>
+          <small>{site.parent}</small>
+        </div>}
+        {site.onDrill ? <button type="button" className="revenue-bar-value revenue-top-site-amount" onClick={site.onDrill}
           aria-label={`${site.label} · Tổng ${money(site.revenue)}`}>
           <span>{fmt(site.revenue)} ₫</span>
           <small>{percentage(site.revenue, totalRevenue)}</small>
-        </button>
+        </button> : <div className="revenue-bar-value revenue-top-site-amount"
+          aria-label={`${site.label} · Tổng ${money(site.revenue)}`}>
+          <span>{fmt(site.revenue)} ₫</span>
+          <small>{percentage(site.revenue, totalRevenue)}</small>
+        </div>}
       </div>)}
     </div>}
   </div>
@@ -411,7 +444,7 @@ export function RevenueUnitRanking({
 
 export type SourceBarItem = {
   code: string; label: string; revenue: number; countText: string; color: string
-  missing?: string; action: () => void
+  missing?: string; action?: () => void
 }
 
 export function RevenueSourceList({ items, totalRevenue }: { items: SourceBarItem[]; totalRevenue: number }) {
@@ -423,20 +456,26 @@ export function RevenueSourceList({ items, totalRevenue }: { items: SourceBarIte
       const pctWidth = item.revenue > 0 ? Math.max(2, item.revenue / max * 100) : 0
       return <div className="revenue-source-row" key={item.code} title={item.missing ? `${item.label} · ${item.missing}` : `${item.label} · ${money(item.revenue)} · ${share}`}>
         <div className="revenue-source-meta">
-          <button type="button" className="revenue-bar-name" disabled={!!item.missing || !item.revenue} onClick={item.action}>{item.label}</button>
+          {item.action ? <button type="button" className="revenue-bar-name" disabled={!!item.missing || !item.revenue} onClick={item.action}>{item.label}</button>
+            : <span className="revenue-bar-name">{item.label}</span>}
           {item.missing ? <em className="muted">{item.missing}</em> : <small className="muted">{item.countText}</small>}
         </div>
         {item.missing ? <div className="revenue-source-missing">—</div> : <>
           <div className="revenue-source-track">
-            <button type="button" disabled={!item.revenue} onClick={item.action}
+            {item.action ? <button type="button" disabled={!item.revenue} onClick={item.action}
               aria-label={`${item.label} · Doanh thu · ${money(item.revenue)}`}
               style={{ width: `${pctWidth}%`, backgroundColor: item.color }} />
+              : <span style={{ width: `${pctWidth}%`, backgroundColor: item.color }} />}
           </div>
-          <button type="button" className="revenue-bar-value revenue-source-amount" disabled={!item.revenue} onClick={item.action}
+          {item.action ? <button type="button" className="revenue-bar-value revenue-source-amount" disabled={!item.revenue} onClick={item.action}
             aria-label={`${item.label} · Tổng ${money(item.revenue)}`}>
             <span>{fmt(item.revenue)}</span>
             <small>{share}</small>
-          </button>
+          </button> : <span className="revenue-bar-value revenue-source-amount"
+            aria-label={`${item.label} · Tổng ${money(item.revenue)}`}>
+            <span>{fmt(item.revenue)}</span>
+            <small>{share}</small>
+          </span>}
         </>}
       </div>
     })}

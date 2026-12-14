@@ -2,24 +2,25 @@ import { Component, useEffect, useMemo, useState } from "react"
 import type { ReactNode } from "react"
 import { ArrowUpRight, Building2, CreditCard, Download, LoaderCircle, PieChart, Table2, TrendingUp, TriangleAlert } from "lucide-react"
 import { Button, Field, Heading, Input, Overlay, Select } from "./ui"
-import { date, fmt } from "./data"
+import { date, estates, fmt } from "./data"
 import { allowedSites, siteById } from "./parking-model"
 import type { ParkingAccess, ParkingSettings } from "./parking-model"
 import { ExportButton, ParkingTable, ParkingTabs, TextLink, allOption } from "./parking-ui"
 import type { ExportParking, ExportRow, TableColumn } from "./parking-ui"
-import { amountKeys, amountLabels, dateCell, daysFor, estateName, estateStartHour, methods, monthEnd, revenueAccess, revenueShifts, scopeRows, sources, subscriptionGroups, subscriptionRevenue, totals } from "./revenue-model"
-import type { AmountKey, LedgerRow, RevenueFilter, RevenueState } from "./revenue-model"
+import { amountKeys, amountLabels, dateCell, daysFor, estateName, estateStartHour, methodDisplayName, methods, monthEnd, revenueAccess, revenueShifts, scopeRows, sources, subscriptionGroups, subscriptionRevenue, totals } from "./revenue-model"
+import type { AmountKey, LedgerRow, Method, RevenueFilter, RevenueState } from "./revenue-model"
 import { balances, changeRow, dateSpan, dayRow, dayStatus, debtRow, discountRows, formatCell, groupRows, ledgerRow, lossRow, money, percentage, sourceRow, subscriptionRow } from "./revenue-tables"
-import { revenueDebtPatch, revenueDrillTarget, revenueLookupPatch } from "./revenue-lookup"
+import { revenueDebtPatch } from "./revenue-lookup"
 import type { RevenueDrill } from "./revenue-lookup"
 import { revenueMatches, revenueSelectionLabel } from "./revenue-filter-values"
+import { regionName, siteRegionCode } from "./card-regions"
 import { discountChartGroups, topDiscountGroups } from "./revenue-charts"
 import { RevenueDailyTrend, RevenueDebtDonut, RevenueDonut, RevenueShareSummary, RevenueSourceList, RevenueSubDumbbell, RevenueUnitRanking } from "./RevenueCharts"
 
-export type RevenueNavigate = (patch: Record<string, string | null>, screen?: import("./revenue-model").RevenueScreen | import("./parking-model").ParkingScreen, preserve?: boolean) => void
+export type RevenueNavigate = (patch: Record<string, string | null>, screen?: import("./revenue-model").RevenueScreen | import("./parking-model").ParkingScreen | import("./vehicle-history-model").VehicleHistoryScreen, preserve?: boolean) => void
 export type Drill = RevenueDrill
 const names = [
-  "Tiền thu theo ngày và phương thức",
+  "Tiền thu theo ngày và hình thức thanh toán",
   "Doanh thu theo đơn vị & nguồn thu",
   "Miễn / giảm theo chính sách",
   "Công nợ voucher theo loại đơn vị",
@@ -87,8 +88,9 @@ export function DataTable<T>({ rows, data, rowKey, link, empty, columns, rowClas
 interface Props {
   ledger: LedgerRow[]; state: RevenueState; parking: ParkingSettings; filter: RevenueFilter; access: ParkingAccess
   cutoff: string; actor: string; exportFile: ExportParking; navigate: RevenueNavigate
+  parkingLots?: readonly { id: string; name?: string; regionCode?: string }[]
 }
-export default function RevenueDashboard({ ledger, state, parking, filter, access, cutoff, actor, exportFile, navigate, exportAction }: Props & {
+export default function RevenueDashboard({ ledger, state, parking, filter, access, cutoff, actor, exportFile, navigate, parkingLots, exportAction }: Props & {
   exportAction?: (action: ReactNode) => ReactNode
 }) {
   const [popup, setPopup] = useState<number | null>(null)
@@ -97,10 +99,24 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   const [unitFilter, setUnitFilter] = useState("")
   const [month, setMonth] = useState(filter.end.slice(0, 7))
   const [unitView, setUnitView] = useState<"unit" | "source">("unit")
-  const [sourceTab, setSourceTab] = useState<"Theo công ty PnL" | "Theo nguồn thu">("Theo công ty PnL")
-  const selected = useMemo(() => scopeRows(ledger, filter, access), [ledger, filter, access])
-  const allVehicles = useMemo(() => scopeRows(ledger, filter, access, false), [ledger, filter, access])
-  const sites = allowedSites(access).filter((site) => revenueMatches(site.estate, filter.estate))
+  const [sourceTab, setSourceTab] = useState<"Theo công ty" | "Theo nguồn thu">("Theo công ty")
+  const siteNameOf = (id: string) => parkingLots?.find((lot) => lot.id === id)?.name?.trim() || siteById(id)?.name || siteById(id)?.label || id
+  const siteLabelOf = (id: string) => {
+    const info = siteById(id)
+    const lotName = parkingLots?.find((lot) => lot.id === id)?.name?.trim()
+    if (lotName && info) {
+      const short = estates.find((item) => item.id === info.estate)?.short ?? info.estate
+      return `${lotName} · ${short}`
+    }
+    return info?.label ?? id
+  }
+  const selected = useMemo(() => scopeRows(ledger, filter, access, true, parkingLots), [ledger, filter, access, parkingLots])
+  const allVehicles = useMemo(() => scopeRows(ledger, filter, access, false, parkingLots), [ledger, filter, access, parkingLots])
+  const sites = allowedSites(access).filter(
+    (site) =>
+      revenueMatches(site.estate, filter.estate) &&
+      (!filter.region || revenueMatches(siteRegionCode(site.id, parkingLots), filter.region)),
+  )
   const total = totals(selected)
   const mismatches = selected.filter((row) => row.revenue !== row.collected + row.debt + row.lost - row.excess ||
     row.revenue !== row.net + row.vat)
@@ -124,55 +140,36 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   const totalDebtPaid = debt.reduce((n, row) => n + row.paid, 0)
   const unpaidUnits = debt.filter((row) => row.remaining > 0).length
   const reportMonth = filter.end.slice(0, 7)
-  const subs = subscriptionRevenue(reportMonth, filter, access)
+  const subs = subscriptionRevenue(reportMonth, filter, access, parkingLots)
   const subTotal = subscriptionRow("Tổng cộng", subs)
-  const subsDetail = popup === 4 && month !== reportMonth ? subscriptionRevenue(month, filter, access) : subs
-  const adjustments = state.changes.filter((row) => sites.some((site) => site.estate === row.estate) && revenueMatches(row.site, filter.site) && row.recorded >= filter.start && row.recorded <= filter.end)
+  const subsDetail = popup === 4 && month !== reportMonth ? subscriptionRevenue(month, filter, access, parkingLots) : subs
+  const adjustments = state.changes.filter(
+    (row) =>
+      sites.some((site) => site.estate === row.estate) &&
+      (!row.site || sites.some((site) => site.id === row.site)) &&
+      revenueMatches(row.site, filter.site) &&
+      row.recorded >= filter.start &&
+      row.recorded <= filter.end,
+  )
   const go = (drill: Drill) => {
     if (drill.month) {
       open(4)
       return
     }
-    if (!revenueAccess(access, "revenue-lookup")) return
-    const current = window.location.search
+    if (!revenueAccess(access, "revenue-debt")) return
+    const debtPatch = revenueDebtPatch(filter, drill, cutoff)
+    if (!debtPatch) return
     setPopup(null)
-    const debtPatch = revenueAccess(access, "revenue-debt") ? revenueDebtPatch(filter, drill, cutoff) : null
-    if (debtPatch) {
-      navigate({ ...debtPatch, origin: current }, "revenue-debt", false)
-      return
-    }
-    const target = revenueDrillTarget(drill)
-    const patch = revenueLookupPatch(filter, drill)
-    if (target === "revenue-close") {
-      navigate(
-        {
-          estate: patch.estate,
-          site: patch.site,
-          start: patch.start,
-          end: patch.end,
-          origin: current,
-        },
-        "revenue-close",
-        false,
-      )
-      return
-    }
-    navigate({ ...patch, revView: "1", origin: current, originScreen: "revenue-report" }, "parking-trips", false)
+    navigate({ ...debtPatch, origin: window.location.search }, "revenue-debt", false)
   }
   const open = (index: number, focus?: string) => {
     setPopup(index); setExpanded(focus ? [focus] : []); setSplit(false); setUnitFilter(""); setMonth(reportMonth)
-    setSourceTab(unitView === "source" ? "Theo nguồn thu" : "Theo công ty PnL")
+    setSourceTab(unitView === "source" ? "Theo nguồn thu" : "Theo công ty")
   }
   const toggle = (key: string) => setExpanded((old) => old.includes(key) ? old.filter((value) => value !== key) : [...old, key])
   const toggleLink = (key: string, label: string) => <TextLink onClick={() => toggle(key)}>{expanded.includes(key) ? "▾" : "▸"} {label}</TextLink>
   const link = (value: ExportRow[string], drill: Drill) => typeof value === "number" && value !== 0 && !["gross", "net", "vat"].includes(drill.amount || "")
     ? <TextLink onClick={() => go(drill)}>{fmt(value)}</TextLink> : undefined
-  const moneyKey = (column: string) => amountKeys.find((key) => `${amountLabels[key]} (₫)` === column)
-  const context = (label: string, column: string, extra: Omit<Drill, "label"> = {}): Drill => ({
-    ...extra, label: `${label} · ${column.replace(" (₫)", "")}`,
-    amount: column === "Còn phải thu (₫)" ? "receivable" : column === "Voucher (₫)" ? "debt"
-      : methods.some((method) => `${method} (₫)` === column) ? column : moneyKey(column),
-  })
   const totalName = access.estate ? "Tổng trong phạm vi quyền" : "Tổng cộng"
   const revenueSources = Object.entries(sources)
   const estateGroups = groupRows(selected, (row) => row.estate)
@@ -181,7 +178,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   const subGroups = (rows: typeof subs, separated = false) =>
     (separated ? [...groupRows(rows, (row) => row.estate)] : [["", rows] as const]).flatMap(([estate, items]) =>
       subscriptionGroups.map((group) => ({ estate, group, items: items.filter((row) => row.group === group) })))
-  const monthlyOperating = (value: string) => totals(scopeRows(ledger, { ...filter, start: `${value}-01`, end: monthEnd(value) < cutoff ? monthEnd(value) : cutoff }, access)).revenue
+  const monthlyOperating = (value: string) => totals(scopeRows(ledger, { ...filter, start: `${value}-01`, end: monthEnd(value) < cutoff ? monthEnd(value) : cutoff }, access, true, parkingLots)).revenue
   const sourceLines = (includeVehicles: boolean) => [
     { name: totalName, rows: regularRows, source: "", vehicle: "" },
     ...revenueSources.flatMap(([source, label]) => {
@@ -201,7 +198,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       status: activeEstates.map((id) => `${activeEstates.length > 1 ? estateName(id) + ": " : ""}${status(id, entry.day)}`).join(" · "),
     }, ...(includeShifts ? sites.filter((site) => revenueMatches(site.id, filter.site)).flatMap((site) =>
       revenueShifts(site.id, entry.day, parking, state).map((shift) => ({
-        label: `${site.label} · ${shift.name}`, day: entry.day, shift: shift.id, estate: site.estate,
+        label: `${siteLabelOf(site.id)} · ${shift.name}`, day: entry.day, shift: shift.id, estate: site.estate,
         rows: entry.rows.filter((row) => row.shiftId === shift.id),
         status: state.closes[shift.id] ? `Đã chốt · ${state.closes[shift.id].actor}` : "Chưa chốt",
       }))) : [])]),
@@ -210,7 +207,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
     { label: totalName, rows: selected, estate: "", site: "" },
     ...[...estateGroups].flatMap(([estate, rows]) => [
       { label: estateName(estate), rows, estate, site: "" },
-      ...[...groupRows(rows, (row) => row.site)].map(([site, items]) => ({ label: siteById(site)?.label ?? site, rows: items, estate, site })),
+      ...[...groupRows(rows, (row) => row.site)].map(([site, items]) => ({ label: siteLabelOf(site), rows: items, estate, site })),
     ]),
   ]
   const discountExport = (rows: ReturnType<typeof discountRows>) => [
@@ -221,10 +218,11 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   const exportReport = () => exportFile("BaoCaoDoanhThu", () => ({
     "Thông tin": [{
       "Từ ngày": dateCell(filter.start), "Đến ngày": dateCell(filter.end), "Số liệu đến": dateCell(cutoff),
-      "Công ty PnL": filter.estate ? revenueSelectionLabel(filter.estate, estateName) : "Tất cả trong phạm vi quyền",
-      "Bãi xe": filter.site ? revenueSelectionLabel(filter.site, (id) => siteById(id)?.label ?? id) : "Tất cả", "Loại xe": filter.vehicle.split("|").join(", ") || "Tất cả",
+      "Công ty": filter.estate ? revenueSelectionLabel(filter.estate, estateName) : "Tất cả trong phạm vi quyền",
+      "Vùng": filter.region ? revenueSelectionLabel(filter.region, regionName) : "Tất cả",
+      "Bãi xe": filter.site ? revenueSelectionLabel(filter.site, siteLabelOf) : "Tất cả", "Loại xe": filter.vehicle.split("|").join(", ") || "Tất cả",
       "Người xuất": actor, "Giờ xuất": new Date(Date.now() + 7 * 3600000),
-    }, ...activeEstates.flatMap((estate) => days.map((day) => ({ "Công ty PnL": estateName(estate), "Ngày doanh thu": dateCell(day),
+    }, ...activeEstates.flatMap((estate) => days.map((day) => ({ "Công ty": estateName(estate), "Ngày doanh thu": dateCell(day),
       "Trạng thái chốt": status(estate, day), "Giờ bắt đầu ngày doanh thu": estateStartHour(estate, day, parking) })))],
     "1-TongHop": sourceLines(true).map(sourceData),
     "2-ThuTienTheoNgay": dayBreakdown(true).map((row) => dayRow(row.label, row.rows, row.status)),
@@ -243,37 +241,35 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
     const rows = dayBreakdown(true)
     exportRows = () => rows.map((row) => dayRow(row.label, row.rows, row.status))
     table = <><DataTable rows={rows.filter((row) => !row.shift || expanded.includes(row.day))} rowKey={(row) => row.shift || row.label}
-      data={(row) => dayRow(row.label, row.rows, row.status)} link={(row, column, value) =>
-        column === "Ngày doanh thu / ca" && row.day && !row.shift ? toggleLink(row.day, row.label)
-          : link(value, context(row.label, column, { day: row.day, shift: row.shift, source: "included", vehicle: "*" }))} />
+      data={(row) => dayRow(row.label, row.rows, row.status)} link={(row, column) =>
+        column === "Ngày doanh thu / ca" && row.day && !row.shift ? toggleLink(row.day, row.label) : undefined} />
       {adjustments.length > 0 && <div className="parking-banner">{fmt(adjustments.length)} khoản điều chỉnh sau chốt trong kỳ</div>}</>
   }
   if (popup === 1) {
     const srcRows = sourceLines(true)
     const pnlRows = [{ label: totalName, rows: regularRows, estate: "", site: "" }, ...[...estateGroups].flatMap(([estate, rows]) =>
       [{ label: estateName(estate), rows: rows.filter((row) => row.source !== "FREE" && row.source !== "SUB"), estate, site: "" },
-        ...[...groupRows(rows, (row) => row.site)].map(([site, items]) => ({ label: siteById(site)?.label ?? site, rows: items.filter((row) => row.source !== "FREE" && row.source !== "SUB"), estate, site }))])]
+        ...[...groupRows(rows, (row) => row.site)].map(([site, items]) => ({ label: siteLabelOf(site), rows: items.filter((row) => row.source !== "FREE" && row.source !== "SUB"), estate, site }))])]
     exportRows = () => sourceTab === "Theo nguồn thu" ? srcRows.map(sourceData) : pnlRows.map((row) => sourceRow(row.label, row.rows))
     table = <>
       <div className="revenue-popup-controls">
-        <ParkingTabs options={["Theo công ty PnL", "Theo nguồn thu"]} value={sourceTab} change={(value) => { setSourceTab(value as typeof sourceTab); setExpanded([]) }} />
+        <ParkingTabs options={["Theo công ty", "Theo nguồn thu"]} value={sourceTab} change={(value) => { setSourceTab(value as typeof sourceTab); setExpanded([]) }} />
       </div>
       {sourceTab === "Theo nguồn thu"
         ? <DataTable rows={srcRows.filter((row) => !row.vehicle || expanded.includes(row.source))} rowKey={(row) => `${row.source}/${row.vehicle}`}
-            data={sourceData} link={(row, column, value) => column === "Đơn vị / nguồn thu" && row.source && !row.vehicle && srcRows.some((item) => item.source === row.source && item.vehicle)
-              ? toggleLink(row.source, row.name) : link(value, context(row.name, column, { source: row.source || "included", vehicle: row.vehicle }))} />
+            data={sourceData} link={(row, column) => column === "Đơn vị / nguồn thu" && row.source && !row.vehicle && srcRows.some((item) => item.source === row.source && item.vehicle)
+              ? toggleLink(row.source, row.name) : undefined} />
         : <DataTable rows={pnlRows.filter((row) => !row.site || expanded.includes(row.estate))} rowKey={(row) => row.label}
-            data={(row) => sourceRow(row.label, row.rows)} link={(row, column, value) => column === "Đơn vị / nguồn thu" && row.estate && !row.site
-              ? toggleLink(row.estate, row.label) : link(value, context(row.label, column, { estate: row.estate, site: row.site, source: "included" }))} />}
+            data={(row) => sourceRow(row.label, row.rows)} link={(row, column) => column === "Đơn vị / nguồn thu" && row.estate && !row.site
+              ? toggleLink(row.estate, row.label) : undefined} />}
     </>
   }
   if (popup === 2) {
     const rows = discountRows(selected, state, split)
     const items = [{ code: "", estate: "", label: totalName, data: discountExport([])[0] }, ...rows]
     exportRows = () => discountExport(rows)
-    table = <><label className="revenue-toggle"><input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />Tách theo công ty PnL</label>
-      <DataTable rows={items} rowKey={(row) => `${row.code}/${row.estate}`} data={(row) => row.data}
-        link={(row, column, value) => link(value, context(row.label, column, { estate: row.estate, policy: row.code || "*", review: column === "Cần kiểm tra" ? "1" : undefined }))} /></>
+    table = <><label className="revenue-toggle"><input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />Tách theo công ty</label>
+      <DataTable rows={items} rowKey={(row) => `${row.code}/${row.estate}`} data={(row) => row.data} /></>
   }
   if (popup === 3) {
     const rows = debt.filter((row) => !unitFilter || row.type === unitFilter)
@@ -287,19 +283,19 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   if (popup === 4) {
     const monthTotal = subscriptionRow(totalName, subsDetail)
     const rows = [{ estate: "", group: totalName, items: subsDetail }, ...subGroups(subsDetail, split)]
-    exportRows = () => rows.map((row) => ({ ...subscriptionRow(row.group, row.items), ...(split ? { "Công ty PnL": estateName(row.estate) } : {}) }))
+    exportRows = () => rows.map((row) => ({ ...subscriptionRow(row.group, row.items), ...(split ? { "Công ty": estateName(row.estate) } : {}) }))
     table = <><div className="revenue-popup-controls">
       <Field label="Tháng dịch vụ"><Input type="month" max={cutoff.slice(0, 7)} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></Field>
-      <label className="revenue-toggle"><input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />Tách theo công ty PnL</label>
+      <label className="revenue-toggle"><input type="checkbox" checked={split} onChange={(e) => setSplit(e.target.checked)} />Tách theo công ty</label>
     </div>
       {month === cutoff.slice(0, 7) && <div className="parking-banner warning">Tháng chưa kết thúc</div>}
       {subsDetail.length ? <DataTable rows={rows} rowKey={(row) => `${row.group}/${row.estate}`}
-        data={(row) => ({ ...subscriptionRow(row.group, row.items), ...(split ? { "Công ty PnL": estateName(row.estate) } : {}) })} /> : <div className="parking-empty">Chưa có dữ liệu SAP của tháng</div>}
+        data={(row) => ({ ...subscriptionRow(row.group, row.items), ...(split ? { "Công ty": estateName(row.estate) } : {}) })} /> : <div className="parking-empty">Chưa có dữ liệu SAP của tháng</div>}
       <div className="parking-banner">Tổng doanh thu bãi xe {money(monthlyOperating(month) + Number(monthTotal["Doanh thu (₫)"]))}{!subsDetail.length && " · chưa gồm thuê bao"}</div></>
   }
 
   const kpis = [
-    { label: "Doanh thu", amount: total.revenue, hint: `${fmt(total.count)} lượt tính doanh thu`, target: "trips" as const, drill: { source: "included", amount: "revenue" } },
+    { label: "Doanh thu", amount: total.revenue, hint: `${fmt(total.count)} lượt tính phí`, target: "trips" as const, drill: { source: "included", amount: "revenue" } },
     { label: "Đã thu", amount: total.paid, hint: `${percentage(total.paid, total.revenue)} doanh thu`, target: "trips" as const, drill: { source: "included", amount: "paid" } },
     { label: "Còn nợ voucher", amount: owed, hint: total.debt > 0 ? `${fmt(unpaidUnits)} đơn vị còn nợ · đã trả ${percentage(totalDebtPaid, total.debt)}` : "Chưa phát sinh công nợ", target: "debt" as const, drill: { amount: "debtRemaining" } },
     { label: "Thất thu", amount: total.lost, hint: `${percentage(total.lost, total.revenue)} doanh thu`, target: "trips" as const, warning: true, drill: { source: "included", amount: "lost" } },
@@ -308,12 +304,12 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   ]
 
   const singleEstateScope = activeEstates.length === 1
-  const unitTabLabel = singleEstateScope ? "Theo bãi xe" : "Theo công ty PnL"
+  const unitTabLabel = singleEstateScope ? "Theo bãi xe" : "Theo công ty"
   const unitRankingItems = singleEstateScope
     ? [...groupRows(regularRows, (row) => row.site)]
         .map(([site, rows]) => {
           const amounts = totals(rows)
-          const label = siteById(site)?.label ?? site
+          const label = siteLabelOf(site)
           return {
             id: site,
             label,
@@ -322,7 +318,6 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
             paid: amounts.paid,
             debt: amounts.debt,
             lost: amounts.lost,
-            onDrill: (amount: "revenue" | "paid" | "debt" | "lost") => go({ label: `${label} · ${amountLabels[amount]}`, site, source: "included", amount }),
           }
         })
         .sort((a, b) => b.revenue - a.revenue)
@@ -339,7 +334,6 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
             paid: amounts.paid,
             debt: amounts.debt,
             lost: amounts.lost,
-            onDrill: (amount: "revenue" | "paid" | "debt" | "lost") => go({ label: `${label} · ${amountLabels[amount]}`, estate, source: "included", amount }),
           }
         })
         .sort((a, b) => b.revenue - a.revenue)
@@ -348,13 +342,12 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
         .map(([site, rows]) => {
           const amounts = totals(rows)
           const info = siteById(site)
-          const label = info?.name ?? info?.label ?? site
+          const label = siteNameOf(site)
           return {
             id: site,
             label,
             parent: estateName(info?.estate ?? rows[0]?.estate ?? ""),
             revenue: amounts.revenue,
-            onDrill: () => go({ label: `${info?.label ?? label} · Doanh thu`, site, source: "included", amount: "revenue" }),
           }
         })
         .filter((item) => item.revenue > 0)
@@ -375,7 +368,6 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
         countText,
         color: sourceColors[row.source] ?? blue,
         missing,
-        action: () => go({ label: `${row.name} · Doanh thu`, source: row.source, amount: "revenue" }),
       }
     })
     .sort((a, b) => (a.missing ? 1 : 0) - (b.missing ? 1 : 0) || b.revenue - a.revenue)
@@ -423,11 +415,10 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   const dailyMethods = [
     ...methods.map((method, i) => ({
       key: method,
-      label: method,
+      label: methodDisplayName(method),
       color: paymentColors[i],
       total: allVehiclesTotal.moneyByMethod[i] ?? 0,
       cashless: i > 0,
-      onDrill: () => go({ label: `${method} · kỳ báo cáo`, vehicle: "*", source: "included", amount: `${method} (₫)` }),
     })),
     {
       key: "Voucher",
@@ -435,7 +426,6 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       color: violet,
       total: allVehiclesTotal.debt,
       cashless: false,
-      onDrill: () => go({ label: "Voucher · kỳ báo cáo", vehicle: "*", source: "included", amount: "debt" }),
     },
   ]
   const dailyPoints = days.map((value) => {
@@ -450,10 +440,6 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       weekend: dow.weekend,
       total: amounts.collected + amounts.debt,
       values,
-      onSelectDay: (methodKey?: string) => {
-        const amount = !methodKey ? "receivedOrVoucher" : methodKey === "Voucher" ? "debt" : `${methodKey} (₫)`
-        go({ label: `${date(value)} · ${methodKey ?? "Tổng thu"}`, day: value, vehicle: "*", source: "included", amount })
-      },
     }
   })
 
@@ -462,32 +448,37 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
     {!!mismatches.length && <div className="parking-banner error" role="alert"><TriangleAlert size={16} />
       {fmt(mismatches.length)} lượt không cân bằng · {[...new Set(mismatches.map((row) => estateName(row.estate)))].join(", ")}
     </div>}
-    <div className="parking-kpis revenue-kpis">{kpis.map((item) => <button type="button" key={item.label}
-      className={`summary-card ${item.warning && total.lost ? "parking-kpi-warning" : ""}`}
-      disabled={(!revenueAccess(access, "revenue-lookup") && item.target !== "close") || item.amount === null}
-      title={item.target === "debt" ? "Xem tại Công nợ voucher" : item.target === "close" ? "Xem chi tiết thuê bao tháng" : "Xem tại Tra cứu lượt xe"}
-      onClick={() => go({ label: item.label, ...item.drill })}>
-      <div className="summary-top">{item.label} (₫)</div><div className="summary-value">{item.amount === null ? "—" : fmt(item.amount)}</div><div className="summary-sub">{item.hint}</div>
-    </button>)}</div>
+    <div className="parking-kpis revenue-kpis">{kpis.map((item) => {
+      const clickable = item.target === "debt" || item.target === "close"
+      const cls = `summary-card ${item.warning && total.lost ? "parking-kpi-warning" : ""}`
+      const inner = <><div className="summary-top">{item.label} (₫)</div><div className="summary-value">{item.amount === null ? "—" : fmt(item.amount)}</div><div className="summary-sub">{item.hint}</div></>
+      return clickable ? <button type="button" key={item.label}
+        className={cls}
+        disabled={(!revenueAccess(access, "revenue-debt") && item.target === "debt") || item.amount === null}
+        title={item.target === "debt" ? "Xem tại Công nợ voucher" : "Xem chi tiết thuê bao tháng"}
+        onClick={() => go({ label: item.label, ...item.drill })}>
+        {inner}
+      </button> : <div key={item.label} className={cls}>{inner}</div>
+    })}</div>
 
     <div className="parking-chart-layout revenue-chart-layout">
       <CardChart index={0} description={`${dateSpan(filter.start, filter.end)} · tất cả loại xe${dailyAverage > 0 ? ` · trung bình ${money(dailyAverage)}/ngày` : ""}`}
-        note="Chọn tên phương thức ở bảng bên phải để xem xu hướng ngày riêng; nhấn ngày trên trục hoặc số tiền để tra cứu chi tiết."
+        note="Chọn hình thức thanh toán ở bảng bên phải để xem xu hướng ngày riêng; mở số liệu chi tiết để xem từng ngày và từng ca."
         detail={() => open(0)}>
         <RevenueDailyTrend days={dailyPoints} methods={dailyMethods} />
       </CardChart>
 
       <CardChart index={1}
         description={unitView === "unit"
-          ? `${singleEstateScope ? `${unitRankingItems.length} bãi xe` : `${unitRankingItems.length} công ty PnL`} · doanh thu ${money(total.revenue)} · đã thu ${percentage(total.paid, total.revenue)}`
-          : `${sourceCardItems.length} nguồn tính doanh thu · ${fmt(total.count)} lượt · tổng ${money(total.revenue)}`}
+          ? `${singleEstateScope ? `${unitRankingItems.length} bãi xe` : `${unitRankingItems.length} công ty`} · doanh thu ${money(total.revenue)} · đã thu ${percentage(total.paid, total.revenue)}`
+          : `${sourceCardItems.length} nguồn thu · ${fmt(total.count)} lượt tính phí · tổng ${money(total.revenue)}`}
         headerExtra={<div className="revenue-mode-toggle" role="group" aria-label="Chế độ xem doanh thu">
           <button type="button" aria-pressed={unitView === "unit"} className={unitView === "unit" ? "is-active" : ""} onClick={() => setUnitView("unit")}>{unitTabLabel}</button>
           <button type="button" aria-pressed={unitView === "source"} className={unitView === "source" ? "is-active" : ""} onClick={() => setUnitView("source")}>Theo nguồn thu</button>
         </div>}
         note={unitView === "unit"
-          ? `Thu thừa ${money(total.excess)} được theo dõi riêng. Chọn tên đơn vị hoặc đoạn màu để tra cứu giao dịch; chuyển tab để xem theo nguồn thu.`
-          : "Sắp giảm dần theo doanh thu của 6 nguồn nghiệp vụ; bấm từng nguồn để tra cứu chi tiết hoặc mở popup để xem tách theo loại xe."}
+          ? `Tiền thừa phát sinh ${money(total.excess)} được theo dõi riêng. Chuyển tab để xem theo nguồn thu hoặc mở số liệu chi tiết.`
+          : `Sắp giảm dần theo doanh thu của ${sourceCardItems.length} nguồn thu; mở số liệu chi tiết để xem tách theo loại xe.`}
         detail={() => open(1)}>
         {unitView === "unit"
           ? <RevenueUnitRanking items={unitRankingItems} totalRevenue={total.revenue} topSites={topRevenueSites} />
@@ -496,12 +487,11 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
 
       <CardChart index={2} description={`${fmt(discountedCount)} lượt · ${discountGroups.length} nhóm chính sách / nguồn voucher`} detail={() => open(2)}
         note={<>Gộp theo nhóm chính sách / đợt phát hành voucher (Top 4 + Khác); xem chi tiết để đối chiếu đủ từng mã.
-          {reviews > 0 && <> <TextLink onClick={() => go({ label: "VinFast cần kiểm tra", policy: "CS-01", review: "1", amount: "reduction" })}>{reviews} lượt VinFast cần kiểm tra</TextLink></>}</>}>
-        <RevenueDonut label="Miễn / giảm" action={() => go({ label: "Miễn / giảm", policy: "*", amount: "reduction" })}
+          {reviews > 0 && <> {reviews} lượt VinFast cần kiểm tra.</>}</>}>
+        <RevenueDonut label="Miễn / giảm"
           items={visibleDiscounts.map((row, index) => ({ id: row.key, label: row.label, value: row.value,
             color: row.key === "other" ? "var(--muted-foreground)" : paymentColors[index % paymentColors.length],
-            detail: row.key === "other" ? `${row.codes.length} mã chính sách / voucher` : `${fmt(row.count)} lượt${row.codes.length > 1 ? ` · ${row.codes.length} mã` : ""}`,
-            action: () => go({ label: row.label, policy: row.codes.join("|"), amount: "reduction" }) }))} />
+            detail: row.key === "other" ? `${row.codes.length} mã chính sách / voucher` : `${fmt(row.count)} lượt${row.codes.length > 1 ? ` · ${row.codes.length} mã` : ""}` }))} />
       </CardChart>
 
       <CardChart index={3} description={`Phát sinh ${money(total.debt)} · còn nợ ${money(owed)}`}
@@ -539,7 +529,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       </CardChart>
     </div>
 
-    {popup !== null && <Overlay wide title={`${names[popup]} · Số liệu chi tiết`} subtitle={`${dateSpan(filter.start, filter.end)} · ${filter.estate ? revenueSelectionLabel(filter.estate, estateName) : "Tất cả công ty PnL"}${filter.vehicle && popup !== 0 ? " · " + filter.vehicle.split("|").join(", ") : ""}`}
+    {popup !== null && <Overlay wide title={`${names[popup]} · Số liệu chi tiết`} subtitle={`${dateSpan(filter.start, filter.end)} · ${filter.estate ? revenueSelectionLabel(filter.estate, estateName) : "Tất cả công ty"}${filter.region ? " · " + revenueSelectionLabel(filter.region, regionName) : ""}${filter.vehicle && popup !== 0 ? " · " + filter.vehicle.split("|").join(", ") : ""}`}
       onClose={() => setPopup(null)} footer={<><ExportButton onClick={() => exportFile("SoLieuDoanhThu", () => ({ "Số liệu": exportRows() }))} />
         <Button onClick={() => setPopup(null)}>Đóng</Button></>}>{table}</Overlay>}
   </>

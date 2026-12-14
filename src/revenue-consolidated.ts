@@ -1,5 +1,5 @@
 import { date, estates } from "./data"
-import { cardRegionOptions, demoRegionCodes, regionName, unclassifiedRegion } from "./card-regions"
+import { cardRegionOptions, regionName, siteRegionCode } from "./card-regions"
 import type { ParkingLotRecord } from "./infra-model"
 import { siteById, vnNow } from "./parking-model"
 import type { ExportRow, StyledCell, StyledCellStyle, StyledRow, StyledSheet, Workbook } from "./parking-ui"
@@ -105,7 +105,7 @@ export function resolveSiteRegionCode(
   siteId: string,
   parkingLots?: readonly Pick<ParkingLotRecord, "id" | "regionCode">[],
 ): string {
-  return parkingLots?.find((lot) => lot.id === siteId)?.regionCode ?? demoRegionCodes[siteId] ?? unclassifiedRegion
+  return siteRegionCode(siteId, parkingLots)
 }
 
 export function resolveSiteMetadata(

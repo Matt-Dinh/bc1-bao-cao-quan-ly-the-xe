@@ -8,7 +8,7 @@ import { allowedSites, displayTime, siteById } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
 import { ExportButton, NoMatches, ParkingPagination, TextLink, pageNumber, pageSize } from "./parking-ui"
 import type { ExportParking, UpdateParams } from "./parking-ui"
-import { amountKeys, amountLabels, isPeriodClosed, revenueAccess, revenueUnits, estateName, methods, sources, timestampCell, totals } from "./revenue-model"
+import { amountKeys, amountLabels, isPeriodClosed, revenueAccess, revenueUnits, estateName, methodDisplayName, methods, sources, timestampCell, totals } from "./revenue-model"
 import type { AmountKey, LedgerRow, RevenueFilter, RevenueState } from "./revenue-model"
 import { changeRow, formatCell, ledgerRow, money } from "./revenue-tables"
 import { DataTable } from "./RevenueDashboard"
@@ -31,7 +31,7 @@ const columns = [
 ]
 const moreColumns = [
   "Giờ ra / lập",
-  "Công ty PnL",
+  "Công ty",
   "Khu đô thị (metadata)",
   "Làn ra",
   "Loại xe",
@@ -43,10 +43,10 @@ const moreColumns = [
   "Nguồn ghi nhận",
   "Chưa VAT (₫)",
   "VAT (₫)",
-  ...methods.map((method) => `${method} (₫)`),
+  ...methods.map((method) => `${methodDisplayName(method)} (₫)`),
   "Tiền thực nhận (₫)",
   "Còn phải thu (₫)",
-  "Thu thừa (₫)",
+  "Tiền thừa phát sinh (₫)",
   "Loại / lý do",
   "Mã voucher",
   "Mã giao dịch",
@@ -110,7 +110,7 @@ export default function RevenueLookup({ ledger, state, access, filter, cutoff, p
   if (detail) return <>
     <div className="page-heading"><div><Heading level={1}>Chi tiết giao dịch · {detail.id}</Heading><p className="muted">{sources[detail.source]} · {siteById(detail.site)?.label}</p></div>
       <div className="parking-actions"><Button onClick={back}><ArrowLeft size={15} /> Quay lại</Button>
-        {detail.trip && !detail.id.startsWith("DEMO-") && <Button onClick={() => openParking(detail.trip!.id, detail.revenueDay)}>Mở ở Tra cứu lượt xe</Button>}
+        {detail.trip && !detail.id.startsWith("DEMO-") && <Button onClick={() => openParking(detail.trip!.id, detail.revenueDay)}>Mở ở Lịch sử vào ra</Button>}
         {openSource && revenueAccess(access, "revenue-receipt") && detail.source === "CT" && <Button onClick={() => openSource("receipt", detail.id)}>Xem phiếu thu gốc</Button>}
         <ExportButton onClick={() => exportFile("ChiTietDoanhThu", () => ({ "Chi tiết": [ledgerRow(detail, state)] }), 1)} /></div></div>
     <section className="panel parking-detail-panel"><Heading>Các lớp tiền</Heading><dl className="parking-detail-grid">

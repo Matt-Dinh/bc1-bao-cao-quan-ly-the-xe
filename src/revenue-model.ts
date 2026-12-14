@@ -6,6 +6,7 @@ import { applyVoucherApplications, initialVoucherWorkspace, normalizeVoucherWork
 import type { VoucherUnit, VoucherWorkspace } from "./revenue-vouchers"
 import { withRevenueDemo } from "./revenue-demo"
 import { revenueMatches, revenueIntersects } from "./revenue-filter-values"
+import { siteRegionCode } from "./card-regions"
 
 export const revenueMenus = [
   { id: "revenue-report", title: "Báo cáo doanh thu", group: "Báo cáo" },
@@ -41,10 +42,20 @@ export const revenueWrite = (access: ParkingAccess, action: "shift" | "period" |
 }
 export const methods = ["Tiền mặt", "QR", "Ví", "VinClub"] as const
 export type Method = typeof methods[number]
+export const methodDisplayLabels: Record<Method, string> = {
+  "Tiền mặt": "Tiền mặt",
+  "QR": "Chuyển khoản",
+  "Ví": "Payoo",
+  "VinClub": "Vpoint",
+}
+export const methodDisplayName = (method: Method): string => methodDisplayLabels[method]
 export const normalizeMethod = (method: string): Method =>
-  method === "Chuyển khoản" ? "QR" : methods.includes(method as Method) ? method as Method : "Tiền mặt"
+  method === "Chuyển khoản" ? "QR"
+    : method === "Payoo" ? "Ví"
+    : method === "Vpoint" ? "VinClub"
+    : methods.includes(method as Method) ? method as Method : "Tiền mặt"
 export const sources = {
-  VL: "Tại làn", APP: "SOS App (khi mất điện)", VG: "Vé giấy (SOS App)", MT: "Mất / hỏng thẻ, vé",
+  VL: "Tại làn", APP: "SOS App (khi mất điện)", VG: "Vé giấy (SOS App)", MT: "Phí mất thẻ",
   CT: "Cấp thẻ thuê bao", DC: "Đặt chỗ trước", VA: "Công nợ voucher", FREE: "Miễn phí toàn bộ", SUB: "Lượt thuê bao",
 } as const
 export type RevenueSource = keyof typeof sources
@@ -120,7 +131,7 @@ export function revenueCutoff(settings?: ParkingSettings, estate = "", now = vnN
   const active = estates.filter((item) => revenueMatches(item.id, estate))
   return active.map((item) => shiftDay(revenueDay(now - 30, item.id, settings), -1)).sort()[0] ?? shiftDay(dayAt(now), -1)
 }
-export type RevenueFilter = { estate: string; site: string; vehicle: string; start: string; end: string }
+export type RevenueFilter = { estate: string; region?: string; site: string; vehicle: string; start: string; end: string }
 export function revenuePeriodError(filters: RevenueFilter, cutoff: string) {
   if (!isDay(filters.start) || !isDay(filters.end)) return "Vui lòng chọn đầy đủ ngày doanh thu."
   if (filters.start > filters.end) return "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc."
@@ -165,7 +176,7 @@ export const amountKeys = ["gross", "reduction", "revenue", "net", "vat", "paid"
 export type AmountKey = typeof amountKeys[number]
 export const amountLabels: Record<AmountKey, string> = {
   gross: "Giá niêm yết", reduction: "Miễn / giảm", revenue: "Doanh thu", net: "Chưa VAT", vat: "VAT",
-  paid: "Đã thu", collected: "Tiền thực nhận", debt: "Công nợ", lost: "Thất thu", excess: "Thu thừa",
+  paid: "Đã thu", collected: "Tiền thực nhận", debt: "Công nợ", lost: "Thất thu", excess: "Tiền thừa phát sinh",
 }
 export type Totals = ReturnType<typeof moneyLayers> & { count: number }
 export function totals(rows: LedgerRow[], includeExcluded = false): Totals {
@@ -225,11 +236,24 @@ export const chargeMatches = (row: LedgerRow, text: string) => {
   return !query || [row.id, row.trip?.id, row.trip?.plate, row.trip?.ticket, row.voucher?.code, ...row.payments.map((p) => p.id)]
     .some((value) => value && normalize(value).includes(query))
 }
-export const scopeRows = (rows: LedgerRow[], filter: RevenueFilter, access: ParkingAccess, byVehicle = true) => {
+export const scopeRows = (
+  rows: LedgerRow[],
+  filter: RevenueFilter,
+  access: ParkingAccess,
+  byVehicle = true,
+  parkingLots?: readonly { id: string; regionCode?: string }[],
+) => {
   const sites = new Set(allowedSites(access).map((site) => site.id))
-  return rows.filter((row) => sites.has(row.site) && revenueMatches(row.site, filter.site) &&
-    revenueMatches(row.estate, filter.estate) && (!byVehicle || revenueMatches(row.vehicle, filter.vehicle)) &&
-    row.revenueDay >= filter.start && row.revenueDay <= filter.end)
+  return rows.filter(
+    (row) =>
+      sites.has(row.site) &&
+      revenueMatches(row.site, filter.site) &&
+      revenueMatches(row.estate, filter.estate) &&
+      (!filter.region || revenueMatches(siteRegionCode(row.site, parkingLots), filter.region)) &&
+      (!byVehicle || revenueMatches(row.vehicle, filter.vehicle)) &&
+      row.revenueDay >= filter.start &&
+      row.revenueDay <= filter.end,
+  )
 }
 const demoTransaction = (id: string, amount: number, at: number, method: Method): Transaction =>
   ({ id, at, method, amount, status: "Thành công" })
@@ -422,9 +446,21 @@ export const closeStatus = (state: RevenueState, estate: string, day: string, sh
 export function auditRevenue(state: RevenueState, actor: string, action: string, scope: string, detail: string): RevenueState {
   return { ...state, audit: [{ at: vnNow(), actor, action, scope, detail }, ...state.audit] }
 }
-export function subscriptionRevenue(month: string, filter: RevenueFilter, access: ParkingAccess) {
+export function subscriptionRevenue(
+  month: string,
+  filter: RevenueFilter,
+  access: ParkingAccess,
+  parkingLots?: readonly { id: string; regionCode?: string }[],
+) {
   if (!/^2026-(09|10|11|12)$/.test(month)) return []
   const sites = allowedSites(access)
+  const matchingSiteIds = filter.region
+    ? new Set(
+        sites
+          .filter((site) => revenueMatches(siteRegionCode(site.id, parkingLots), filter.region))
+          .map((site) => site.id),
+      )
+    : null
   return estates.flatMap((estate, estateIndex) => {
     if (!revenueMatches(estate.id, filter.estate) || !sites.some((site) => site.estate === estate.id)) return []
     return Array.from({ length: 46 + estateIndex * 7 }, (_, i) => {
@@ -432,7 +468,12 @@ export function subscriptionRevenue(month: string, filter: RevenueFilter, access
       return { id: `HD-${estate.id}-${1000 + i}`, estate: estate.id, sites: locations, vehicle: i % 4 ? "Ô tô" : "Xe máy",
         group: subscriptionGroups[i % subscriptionGroups.length], month, gross: 440000 + i % 5 * 220000, paid: i % 9 !== 0,
         customer: `Thuê bao ${estate.short} ${i + 1}` }
-    }).filter((row) => revenueIntersects(row.sites, filter.site) && revenueMatches(row.vehicle, filter.vehicle))
+    }).filter(
+      (row) =>
+        (!matchingSiteIds || row.sites.some((siteId) => matchingSiteIds.has(siteId))) &&
+        revenueIntersects(row.sites, filter.site) &&
+        revenueMatches(row.vehicle, filter.vehicle),
+    )
   })
 }
 export type SubscriptionRevenue = ReturnType<typeof subscriptionRevenue>[number]

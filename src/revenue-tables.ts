@@ -2,7 +2,7 @@ import { date, fmt } from "./data"
 import { displayTime, siteById } from "./parking-model"
 import type { ParkingSettings } from "./parking-model"
 import type { ExportRow } from "./parking-ui"
-import { amountKeys, amountLabels, closeStatus, dateCell, revenueUnits, estateName, lossReasons, methods, revenueShifts, sources, timestampCell, totals } from "./revenue-model"
+import { amountKeys, amountLabels, closeStatus, dateCell, revenueUnits, estateName, lossReasons, methodDisplayName, methods, revenueShifts, sources, timestampCell, totals } from "./revenue-model"
 import type { AmountKey, LedgerRow, RevenueChange, RevenueState, SubscriptionRevenue } from "./revenue-model"
 
 export const money = (amount: number) => `${fmt(amount)} ₫`
@@ -11,7 +11,7 @@ export const amountColumn = (key: AmountKey) => `${amountLabels[key]} (₫)`
 export const selectAmounts = (values: ReturnType<typeof totals>, keys: readonly AmountKey[]) =>
   Object.fromEntries(keys.map((key) => [amountColumn(key), values[key]]))
 export const methodColumns = (values: ReturnType<typeof totals>) =>
-  Object.fromEntries(methods.map((method, i) => [`${method} (₫)`, values.moneyByMethod[i]]))
+  Object.fromEntries(methods.map((method, i) => [`${methodDisplayName(method)} (₫)`, values.moneyByMethod[i]]))
 export const groupRows = <T,>(rows: T[], key: (row: T) => string) => {
   const groups = new Map<string, T[]>()
   for (const row of rows) {
@@ -24,7 +24,7 @@ export const groupRows = <T,>(rows: T[], key: (row: T) => string) => {
 }
 export const sourceRow = (name: string, rows: LedgerRow[], source?: string): ExportRow => {
   const summary = totals(rows, true)
-  return { "Đơn vị / nguồn thu": name, "Số lượt": summary.count,
+  return { "Đơn vị / nguồn thu": name, "Số lượt tính phí": summary.count,
     "Số biên bản / phiếu": source === "MT" || source === "CT" ? rows.length : null,
     ...selectAmounts(summary, ["gross", "reduction", "revenue", "net", "vat", "paid", "debt", "lost", "excess"]),
     ...methodColumns(summary), [amountColumn("collected")]: summary.collected, "Còn phải thu (₫)": summary.debt + summary.lost }
@@ -56,7 +56,7 @@ export function discountRows(rows: LedgerRow[], state: RevenueState, split = fal
     for (const [estate, scope] of groups) {
       const amount = scope.reduce((sum, row) => sum + row.discounts.filter((item) => item.code === code).reduce((total, item) => total + item.amount, 0), 0)
       result.push({ label, code, estate, rows: scope, data: {
-        "Mã chính sách": code, "Chính sách": label, ...(split ? { "Công ty PnL": estateName(estate) } : {}),
+        "Mã chính sách": code, "Chính sách": label, ...(split ? { "Công ty": estateName(estate) } : {}),
         "Bên chịu chi phí": policy?.payer || (applied ? "VCR" : "—"), "Số lượt": scope.length,
         "Miễn toàn bộ": scope.filter((row) => row.source === "FREE").length,
         "Giá niêm yết (₫)": totals(scope, true).gross, "Miễn / giảm (₫)": amount,
@@ -107,7 +107,7 @@ export const voucherDebtMeasures = { debt: "Công nợ phát sinh", debtPaid: "V
 export type VoucherDebtMeasure = keyof typeof voucherDebtMeasures
 export const voucherDebtValue = (row: Balance, measure: VoucherDebtMeasure) => measure === "debt" ? row.incurred : measure === "debtPaid" ? row.paid : row.remaining
 export const debtRow = (row: Balance): ExportRow => ({
-  "Đơn vị": row.name, "Công ty PnL": estateName(row.estate), "Loại đơn vị": row.type, "Hợp đồng": row.contract,
+  "Đơn vị": row.name, "Công ty": estateName(row.estate), "Loại đơn vị": row.type, "Hợp đồng": row.contract,
   "Loại voucher": [...new Set(row.rows.map((item) => item.voucher?.negative ? "Vé âm" : "Thu lại tiền"))].join(" · "), "Số lượt": row.rows.length,
   "Phát sinh (₫)": row.incurred, "Đã trả (₫)": row.paid, "Còn nợ (₫)": row.remaining,
   "Lần trả gần nhất": dateCell(row.last ?? ""),
@@ -120,7 +120,7 @@ export function subscriptionRow(label: string, rows: SubscriptionRevenue[]): Exp
     "Doanh thu (₫)": gross, "Đã thu (₫)": paid, "Chưa thu (₫)": gross - paid }
 }
 export function ledgerRow(row: LedgerRow, state: RevenueState): ExportRow {
-  return { "Mã lượt / khoản thu": row.id, "Giờ ra / lập": timestampCell(row.at), "Công ty PnL": estateName(row.estate),
+  return { "Mã lượt / khoản thu": row.id, "Giờ ra / lập": timestampCell(row.at), "Công ty": estateName(row.estate),
     "Bãi xe": siteById(row.site)?.name, "Khu đô thị (metadata)": siteById(row.site)?.urbanArea || "—", "Làn ra": row.trip?.laneOut, "Loại xe": row.vehicle,
     "Biển số": row.trip?.plate || row.trip?.ticket || row.id, "Nguồn thu": sources[row.source],
     "Số lượt": row.count, "Doanh thu (₫)": row.revenue, "Đã thu (₫)": row.paid, "Còn phải thu (₫)": row.debt + row.lost,
@@ -129,7 +129,7 @@ export function ledgerRow(row: LedgerRow, state: RevenueState): ExportRow {
     "Giờ vào": row.trip ? timestampCell(row.trip.entered) : null, "Nhóm khách": row.trip?.group,
     "Mã thẻ / vé": row.trip?.ticket, "Nguồn ghi nhận": row.trip?.sourceOut, "Giá niêm yết (₫)": row.gross,
     "Miễn / giảm (₫)": row.reduction, "Chưa VAT (₫)": row.net, "VAT (₫)": row.vat, ...methodColumns(row),
-    "Tiền thực nhận (₫)": row.collected, "Công nợ (₫)": row.debt, "Thất thu (₫)": row.lost, "Thu thừa (₫)": row.excess,
+    "Tiền thực nhận (₫)": row.collected, "Công nợ (₫)": row.debt, "Thất thu (₫)": row.lost, "Tiền thừa phát sinh (₫)": row.excess,
     "Mã voucher": row.voucher?.code, "Mã giao dịch": row.payments.map((payment) => payment.id).join(", "),
     "Trạng thái chốt": state.periods[`${row.estate}/${row.revenueDay.slice(0, 7)}`] ? "Đã chốt kỳ" : state.closes[row.shiftId] ? "Đã chốt" : "Tạm tính",
     "Cờ": row.missing ? "Thiếu dữ liệu miễn / giảm" : row.lost ? "Ra không thu đủ" : "",
@@ -137,7 +137,7 @@ export function ledgerRow(row: LedgerRow, state: RevenueState): ExportRow {
 }
 export const changeRow = (row: RevenueChange): ExportRow => ({
   "Ngày ghi nhận": dateCell(row.recorded), "Kỳ điều chỉnh": row.recorded.slice(0, 7),
-  "Ngày doanh thu gốc": dateCell(row.origin), "Kỳ phát sinh": row.origin.slice(0, 7), "Công ty PnL": estateName(row.estate),
+  "Ngày doanh thu gốc": dateCell(row.origin), "Kỳ phát sinh": row.origin.slice(0, 7), "Công ty": estateName(row.estate),
   "Giao dịch gốc": row.reference, "Lý do": row.reason, ...selectAmounts(row.delta, amountKeys), "Người thực hiện": row.actor,
 })
 export function dayStatus(state: RevenueState, settings: ParkingSettings, estate: string, day: string, sites: string[]) {

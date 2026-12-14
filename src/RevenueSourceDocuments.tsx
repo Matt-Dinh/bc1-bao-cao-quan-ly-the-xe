@@ -117,8 +117,11 @@ export default function RevenueSourceDocuments(props: RevenueOperationProps & { 
                   onClick={() => {
                     if (target.trip) {
                       props.navigate(
-                        { trip: target.trip.id, revView: "1", start: target.revenueDay, end: target.revenueDay },
-                        "parking-trips",
+                        {
+                          parkingLotId: target.site ?? target.trip.site ?? null,
+                          keyword: target.trip.plate || target.trip.ticket || target.trip.id,
+                        },
+                        "vehicle-histories",
                         false,
                       )
                     } else {
