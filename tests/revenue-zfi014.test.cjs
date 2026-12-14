@@ -240,8 +240,9 @@ test("Doanh thu tổng hợp single-lot mode (site=B:0) renders 17-column produc
     "Payoo",
     "Chuyển khoản",
     "Thẻ thanh toán",
+    "Số lượt tính phí",
     "Tiền thừa sử dụng",
-    "Giảm giá VinFast",
+    "Miễn / giảm theo chính sách",
     "Giảm giá voucher",
     "Vé âm (trừ phí)",
     "Vé âm (mệnh giá)",
@@ -264,7 +265,7 @@ test("Doanh thu tổng hợp single-lot mode (site=B:0) renders 17-column produc
     "(K) = (J - B - H)",
     "(L)",
     "Tổng dịch vụ",
-    "Mất vé",
+    "Phí mất thẻ",
     "Đặt chỗ trước",
   ]) {
     assert.ok(html.includes(required), required)
@@ -494,13 +495,14 @@ test("Accounting Form builds 17-column service lines, Tổng dịch vụ, Mất 
     }
   }
 
-  // Export hides Số lượng & Doanh thu on TOTAL row only
+  // Export hides Số lượt tính phí & Doanh thu on TOTAL row only
   const exportedRows = accounting.accountingFormExportRows(lines)
   const exportedServiceTotal = exportedRows.find((r) => r["Dịch vụ"] === "Tổng dịch vụ")
   const exportedTotal = exportedRows.find((r) => r["Dịch vụ"] === "Tổng")
-  assert.equal(exportedServiceTotal["Số lượng (A)"], serviceTotal.quantity)
+  assert.equal(exportedServiceTotal["Số lượt tính phí (A)"], serviceTotal.quantity)
   assert.equal(exportedServiceTotal["Doanh thu (B) (₫)"], serviceTotal.revenue)
-  assert.equal(exportedTotal["Số lượng (A)"], "")
+  assert.ok(Object.prototype.hasOwnProperty.call(exportedServiceTotal, "Miễn / giảm theo chính sách (I) (₫)"))
+  assert.equal(exportedTotal["Số lượt tính phí (A)"], "")
   assert.equal(exportedTotal["Doanh thu (B) (₫)"], "")
 
   // Exact scenario: 10k fee + 20k cash => 10k arisingChange, plus 60k negative ticket => 100k face value excluded from revenue/totalPaid
@@ -651,7 +653,7 @@ test("Summary time filter supports date-time ranges >31 days, running shift wind
     "Hình thức thanh toán",
     "Tồn",
     "Tổng dịch vụ",
-    "Mất vé",
+    "Phí mất thẻ",
     "Đặt chỗ trước",
     "Vé âm (trừ phí)",
     "Vé âm (mệnh giá)",
@@ -852,14 +854,14 @@ test("ZFI014 71-TTTM VCR export matches official template colors, merges, T-2 fa
   assert.equal(tempDoFree[5][6], 1)
 })
 
-test("Revenue screen for revenue-close supports dual-scope Company/Region consolidated view (with SAP TEMP DO + Excel) and single-lot 17-column view", () => {
+test("Revenue screen for revenue-close supports dual-scope flat Company/Region view sharing single-lot accounting columns (with SAP TEMP DO + Excel) and single-lot service-breakdown view", () => {
   const state = revenue.initialRevenueState()
   const settings = readSettings()
   const trips = seedTrips("2026-11-19")
   const ledger = revenue.buildLedger(trips, settings, state)
   const RevenueScreenView = load("Revenue").default
 
-  // 1. Revenue shell displays Báo cáo breadcrumb + consolidated description, and RevenueClose renders consolidated view
+  // 1. Revenue shell displays Báo cáo breadcrumb + consolidated description, and RevenueClose renders flat consolidated view without KPI cards or group toggles
   const shellHtml = renderToStaticMarkup(
     React.createElement(RevenueScreenView, {
       screen: "revenue-close",
@@ -881,7 +883,7 @@ test("Revenue screen for revenue-close supports dual-scope Company/Region consol
   assert.ok(shellHtml.includes("Doanh thu tổng hợp"))
   assert.ok(
     shellHtml.includes(
-      "Tổng hợp doanh thu vãng lai theo phân cấp Công ty → Vùng → TTTM/Bãi xe. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem Phiếu kế toán chi tiết (17 cột).",
+      "Tổng hợp doanh thu theo phân cấp Công ty → Vùng → Bãi xe dùng chung bộ cột phiếu kế toán. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem chi tiết theo từng gói dịch vụ.",
     ),
   )
   assert.ok(!shellHtml.includes("parking-tabs"), "revenue-close page has zero top-level tabs")
@@ -909,31 +911,56 @@ test("Revenue screen for revenue-close supports dual-scope Company/Region consol
   for (const required of [
     "Xuất SAP TEMP DO",
     "Tải xuống Excel",
-    "Doanh thu thực tế (gồm Vé âm)",
-    "Tiền mặt + QR (nộp SAP)",
-    "Vé âm (công nợ)",
-    "Tiền thừa &amp; Mất gãy",
-    "Theo Vùng",
-    "Theo Mô hình",
-    "Phẳng",
-    "Mô hình",
-    "Mã TTTM",
-    "Tên TTTM / Bãi xe",
+    "Vùng",
+    "Mã TTTM/Bãi xe",
+    "Tên TTTM/Bãi xe",
     "Ngày báo cáo",
     "Số HĐ",
-    "DT vãng lai (thẻ từ &amp; vé giấy)",
-    "Giảm trừ Vinpearl",
-    "Vé âm",
-    "Tiền thừa",
-    "Mất gãy",
-    "Tổng tiền mặt",
-    "Tổng tiền QR code",
-    "Tiền mặt + QR",
-    "DT phải thu (không Vé âm)",
-    "DT thực tế (gồm Vé âm)",
+    "Số lượt tính phí",
+    "Doanh thu &amp; Khoản thu",
+    "Doanh thu dịch vụ",
+    "(B1)",
+    "Phí mất thẻ",
+    "(B2)",
+    "Đặt chỗ trước",
+    "(B3)",
+    "Hình thức thanh toán",
+    "Tồn",
+    "Tiền mặt",
+    "Vpoint",
+    "Payoo",
+    "Chuyển khoản",
+    "Thẻ thanh toán",
+    "Tiền thừa sử dụng",
+    "Miễn / giảm theo chính sách",
+    "Giảm giá voucher",
+    "Vé âm (trừ phí)",
+    "Vé âm (mệnh giá)",
+    "Tổng tiền thanh toán",
+    "(J) = (C + D + E + F + G + H + I + M + O)",
+    "Tiền thừa phát sinh",
+    "(K) = (J - B1 - B2 - B3 - H)",
+    "Tiền thừa luỹ kế",
     "Tổng cộng",
   ]) {
     assert.ok(consolidatedHtml.includes(required), required)
+  }
+  const regionHeaderPos = consolidatedHtml.indexOf(">Vùng<")
+  const codeHeaderPos = consolidatedHtml.indexOf(">Mã TTTM/Bãi xe<")
+  const nameHeaderPos = consolidatedHtml.indexOf(">Tên TTTM/Bãi xe<")
+  assert.ok(regionHeaderPos > -1 && codeHeaderPos > regionHeaderPos && nameHeaderPos > codeHeaderPos, "Identity columns follow Vùng -> Mã TTTM/Bãi xe -> Tên TTTM/Bãi xe")
+  for (const forbidden of [
+    "revenue-summary-kpis",
+    "revenue-mode-toggle",
+    "Theo Vùng",
+    "Theo Mô hình",
+    "Giảm trừ Vinpearl",
+    "Nạp cây TGX (RC)",
+    "Cây trả lại (RC)",
+    "Giảm giá VinFast",
+    ">Số lượng<",
+  ]) {
+    assert.ok(!consolidatedHtml.includes(forbidden), `must not render removed KPI/group/legacy element: ${forbidden}`)
   }
 
   // 2. Region filter with 1 matching lot MUST stay in consolidated view (never auto-drop to single-lot)
@@ -1038,7 +1065,7 @@ test("Revenue screen for revenue-close supports dual-scope Company/Region consol
   assert.ok(exported[1].wb.TongHopTheoVung)
 })
 
-test("Consolidated revenue model and styled Excel workbook match uploaded template structure and reconcile algebraically", () => {
+test("Consolidated revenue rows match each site's single-lot TOTAL accounting line and Excel export uses 2-row grouped headers with live SUM formulas", () => {
   const accounting = load("revenue-accounting")
   const consolidated = load("revenue-consolidated")
   const { withRevenueDemo } = load("revenue-demo")
@@ -1050,9 +1077,11 @@ test("Consolidated revenue model and styled Excel workbook match uploaded templa
   const win = accounting.defaultSummaryWindow(state.demoAnchor)
   const sites = parking.allowedSites(parking.demoAccess)
   const scoped = accounting.filterLedgerByWindow(ledger, ["A", "B", "C"], "", win, parking.demoAccess, now)
+  const prior = accounting.filterLedgerBeforeWindow(ledger, ["A", "B", "C"], "", win, parking.demoAccess)
 
   const result = consolidated.buildConsolidatedRevenueRows({
     scopedLedger: scoped,
+    priorLedger: prior,
     sites,
     state,
     days: [state.demoAnchor],
@@ -1060,37 +1089,52 @@ test("Consolidated revenue model and styled Excel workbook match uploaded templa
   })
   assert.equal(result.rows.length, 9)
 
-  // Every row reconciles exactly with cashAndQr === receivableExclNegative and cross-checks against buildRevenueAccountingForm
+  const totalMatchedFields = [
+    "quantity",
+    "cash",
+    "vpoint",
+    "payoo",
+    "bank",
+    "paymentCard",
+    "usedChange",
+    "vfDiscount",
+    "voucherDiscount",
+    "manualVoucherDiscount",
+    "manualVoucherAmount",
+    "totalPaid",
+    "arisingChange",
+    "accumulatedChange",
+  ]
+  const allMetricFields = ["quantity", "revenue", "lostCardFee", "reservationFee", ...totalMatchedFields.slice(1)]
   for (const row of result.rows) {
-    assert.equal(row.cashAndQr, row.cashTotal + row.qrTotal, row.siteId)
-    assert.equal(
-      row.receivableExclNegative,
-      row.transientRevenue -
-        row.vinpearlDeduction -
-        row.negativeTicket +
-        row.excessCash +
-        row.lostCardFee +
-        row.kioskTopup -
-        row.kioskRefund,
-      row.siteId,
+    const siteForm = accounting.buildRevenueAccountingForm(
+      scoped.filter((item) => item.site === row.siteId),
+      prior.filter((item) => item.site === row.siteId),
     )
-    assert.equal(row.cashAndQr, row.receivableExclNegative, row.siteId)
-    assert.equal(row.actualRevenueInclNegative, row.receivableExclNegative + row.negativeTicket, row.siteId)
+    const serviceTotal = siteForm.find((line) => line.lineType === "SERVICE_TOTAL")
+    const lostCard = siteForm.find((line) => line.lineType === "LOST_CARD")
+    const reservation = siteForm.find((line) => line.lineType === "RESERVATION")
+    const siteTotal = siteForm.find((line) => line.lineType === "TOTAL")
+    assert.equal(row.revenue, serviceTotal?.revenue ?? 0, `${row.siteId}.revenue`)
+    assert.equal(row.lostCardFee, lostCard?.totalPaid ?? 0, `${row.siteId}.lostCardFee`)
+    assert.equal(row.reservationFee, reservation?.revenue ?? 0, `${row.siteId}.reservationFee`)
+    assert.ok(row.lostCardFee > 0, `${row.siteId} has non-zero Phí mất thẻ demo data`)
+    assert.ok(row.reservationFee > 0, `${row.siteId} has non-zero Đặt chỗ trước demo data`)
+    assert.ok(lostCard && lostCard.cash > 0 && lostCard.bank > 0 && lostCard.revenue === 0, `${row.siteId} LOST_CARD splits cash/bank and keeps revenue=0`)
+    assert.ok(reservation && reservation.quantity >= 2 && reservation.revenue === reservation.bank && reservation.totalPaid === reservation.revenue, `${row.siteId} RESERVATION >= 2 bookings mapped to bank`)
+    assert.equal(row.revenue + row.reservationFee, siteTotal?.revenue ?? 0, `${row.siteId}.no-double-count`)
+    assert.equal(siteTotal.totalPaid, serviceTotal.totalPaid + lostCard.totalPaid + reservation.totalPaid, `${row.siteId}.totalPaid-sum`)
+    for (const field of totalMatchedFields) {
+      assert.equal(row[field], siteTotal?.[field] ?? 0, `${row.siteId}.${field}`)
+    }
   }
-  assert.equal(result.totals.cashAndQr, result.totals.receivableExclNegative)
-  assert.equal(result.totals.actualRevenueInclNegative, result.totals.receivableExclNegative + result.totals.negativeTicket)
-
-  // Group subtotals sum back to grand total
-  const regionGroups = consolidated.groupConsolidatedRows(result.rows, "region")
-  assert.equal(
-    regionGroups.reduce((sum, group) => sum + group.totals.actualRevenueInclNegative, 0),
-    result.totals.actualRevenueInclNegative,
-  )
-  const modelGroups = consolidated.groupConsolidatedRows(result.rows, "model")
-  assert.equal(
-    modelGroups.reduce((sum, group) => sum + group.totals.cashAndQr, 0),
-    result.totals.cashAndQr,
-  )
+  for (const field of allMetricFields) {
+    assert.equal(
+      result.totals[field],
+      result.rows.reduce((sum, row) => sum + row[field], 0),
+      `totals.${field}`,
+    )
+  }
 
   // Serialize Excel workbook via workbookBytes and inspect with XLSX
   const wb = consolidated.buildConsolidatedExcelWorkbook({
@@ -1111,20 +1155,36 @@ test("Consolidated revenue model and styled Excel workbook match uploaded templa
   assert.ok(parsed.Sheets.ThongTin, "ThongTin sheet exists")
 
   const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" })
-  assert.deepEqual(aoa[0], [...consolidated.CONSOLIDATED_EXCEL_HEADERS], "Exact 20 column headers A..T")
-  assert.equal(aoa.length, 1 + 9 + 1, "1 header + 9 site rows + 1 total row")
-  assert.equal(sheet.R2.f, "P2+Q2")
-  assert.equal(sheet.S2.f, "I2-J2-K2+L2+M2+N2-O2")
-  assert.equal(sheet.T2.f, "S2+K2")
-  assert.equal(sheet.T11.f, "SUM(T2:T10)")
+  assert.equal(aoa.length, 2 + 9 + 1, "2 header rows + 9 site rows + 1 total row")
+  assert.equal(sheet.A1.v, "STT")
+  assert.equal(sheet.C1.v, "Vùng")
+  assert.equal(sheet.D1.v, "Mã TTTM/Bãi xe")
+  assert.equal(sheet.E1.v, "Tên TTTM/Bãi xe")
+  assert.equal(sheet.H1.v, "Số lượt tính phí (A)")
+  assert.equal(sheet.I1.v, "Doanh thu & Khoản thu")
+  assert.equal(sheet.L1.v, "Hình thức thanh toán")
+  assert.equal(sheet.V1.v, "Tồn")
+  assert.equal(sheet.I2.v, "Doanh thu dịch vụ (B1)")
+  assert.equal(sheet.J2.v, "Phí mất thẻ (B2)")
+  assert.equal(sheet.K2.v, "Đặt chỗ trước (B3)")
+  assert.equal(sheet.L2.v, "Tiền mặt (C)")
+  assert.equal(sheet.R2.v, "Miễn / giảm theo chính sách (I)")
+  assert.equal(sheet.X2.v, "Tiền thừa luỹ kế (L)")
+  assert.equal(sheet.V3.f, "SUM(L3:T3)")
+  assert.equal(sheet.V3.v, result.rows[0].totalPaid)
+  assert.equal(sheet.H12.f, "SUM(H3:H11)")
+  assert.equal(sheet.J12.f, "SUM(J3:J11)")
+  assert.equal(sheet.K12.f, "SUM(K3:K11)")
+  assert.equal(sheet.V12.f, "SUM(V3:V11)")
+  assert.equal(sheet.X12.f, "SUM(X3:X11)")
 
-  // Verify merged Mo Hinh cells and yellow header fill in XML
   const cfb = XLSX.CFB.read(new Uint8Array(bytes), { type: "array" })
   const stylesXml = Buffer.from(XLSX.CFB.find(cfb, "/xl/styles.xml").content).toString("utf8")
   const sheet1Xml = Buffer.from(XLSX.CFB.find(cfb, "/xl/worksheets/sheet1.xml").content).toString("utf8")
-  assert.ok(stylesXml.includes("FFFFFF00"), "Yellow header fill")
   assert.ok(stylesXml.includes("#,##0;(#,##0);-"), "Accounting number format")
-  assert.ok(sheet1Xml.includes("<mergeCell ref="), "Merged Mo Hinh cells")
+  for (const merge of ["A1:A2", "H1:H2", "I1:K1", "L1:U1", "V1:X1", "A12:G12"]) {
+    assert.ok(sheet1Xml.includes(`<mergeCell ref="${merge}"/>`), `Missing merge ${merge}`)
+  }
 })
 
 test("RevenueSummaryFilters renders Công ty/Vùng/Bãi xe chips, preserves period on Xóa tất cả, and supports single-company lock", () => {

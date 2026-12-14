@@ -1697,38 +1697,6 @@
 }
 
 /* Doanh thu tổng hợp: Báo cáo theo Công ty -> Vùng -> Bãi xe */
-.revenue-summary-kpis {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.revenue-kpi-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 14px 16px;
-}
-
-.revenue-kpi-card .summary-value {
-  font-size: clamp(18px, 1.45vw, 22px);
-  font-variant-numeric: tabular-nums;
-}
-
-.revenue-summary-toolbar-left {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-}
-
-.revenue-summary-toolbar-right {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .revenue-single-lot-bar {
   display: flex;
   align-items: center;
@@ -1773,12 +1741,12 @@
 }
 
 .revenue-consolidated-table {
-  min-width: 1760px;
+  min-width: 2380px;
 }
 
 .revenue-consolidated-table thead tr:nth-child(2) th:first-child,
-.revenue-consolidated-table thead tr:nth-child(2) th:nth-child(8),
-.revenue-consolidated-table thead tr:nth-child(2) th:nth-child(11) {
+.revenue-consolidated-table thead tr:nth-child(2) th:nth-child(4),
+.revenue-consolidated-table thead tr:nth-child(2) th:nth-child(14) {
   border-left: 1px solid var(--border);
 }
 
@@ -1791,10 +1759,6 @@
 .revenue-consolidated-table thead .is-sticky-col {
   z-index: 4;
   background: var(--muted);
-}
-
-.revenue-consolidated-table tbody tr.revenue-group-row .is-sticky-col {
-  background: var(--surface-subtle);
 }
 
 .revenue-consolidated-table tbody tr.revenue-accounting-total .is-sticky-col {
@@ -1810,45 +1774,23 @@
 
 .revenue-consolidated-table .is-sticky-2 {
   left: 44px;
-  width: 78px;
-  min-width: 78px;
-  max-width: 78px;
+  width: 144px;
+  min-width: 144px;
+  max-width: 144px;
 }
 
 .revenue-consolidated-table .is-sticky-3 {
-  left: 122px;
-  width: 82px;
-  min-width: 82px;
-  max-width: 82px;
+  left: 188px;
+  width: 108px;
+  min-width: 108px;
+  max-width: 108px;
 }
 
 .revenue-consolidated-table .is-sticky-4 {
-  left: 204px;
-  min-width: 220px;
-  max-width: 260px;
+  left: 296px;
+  min-width: 210px;
+  max-width: 250px;
   border-right: 1px solid var(--border);
-}
-
-.revenue-consolidated-table .is-sticky-span {
-  left: 44px;
-  border-right: 1px solid var(--border);
-}
-
-.revenue-consolidated-model {
-  text-align: center !important;
-  white-space: nowrap;
-}
-
-.revenue-model-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2px 7px;
-  border-radius: var(--radius-xs);
-  background: var(--secondary);
-  color: var(--secondary-foreground);
-  font-size: 11px;
-  font-weight: 600;
 }
 
 .revenue-consolidated-mall {
@@ -1858,6 +1800,13 @@
 
 .revenue-consolidated-site {
   white-space: normal;
+}
+
+.revenue-consolidated-region {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
 }
 
 .revenue-consolidated-date {
@@ -1875,37 +1824,6 @@
 
 .revenue-zero-cell {
   color: var(--muted-foreground);
-}
-
-.revenue-group-cell {
-  padding-block: 8px;
-}
-
-.revenue-group-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--foreground);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.revenue-group-toggle:hover {
-  color: var(--link);
-}
-
-.revenue-group-count {
-  padding: 1px 7px;
-  border-radius: 9999px;
-  background: var(--background);
-  border: 1px solid var(--border);
-  color: var(--muted-foreground);
-  font-size: 11px;
-  font-weight: 500;
 }
 
 .revenue-site-drill-btn {
@@ -1946,14 +1864,70 @@
   color: var(--muted-foreground);
 }
 
-@media (max-width: 1100px) {
-  .revenue-summary-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.revenue-policy-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
 }
 
-@media (max-width: 550px) {
-  .revenue-summary-kpis {
-    grid-template-columns: minmax(0, 1fr);
+.revenue-policy-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+}
+
+.revenue-policy-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--input);
+  flex: none;
+  cursor: pointer;
+  transition: background-color 0.2s, opacity 0.15s;
+}
+
+.revenue-policy-switch:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.revenue-policy-switch[aria-checked='true'] {
+  background: var(--primary);
+}
+
+.revenue-policy-switch:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring-shadow);
+}
+
+.revenue-policy-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.revenue-policy-switch-thumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--background);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+  transition: transform 0.2s;
+}
+
+.revenue-policy-switch[aria-checked='true'] .revenue-policy-switch-thumb {
+  transform: translateX(16px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .revenue-policy-switch,
+  .revenue-policy-switch-thumb {
+    transition: none;
   }
 }

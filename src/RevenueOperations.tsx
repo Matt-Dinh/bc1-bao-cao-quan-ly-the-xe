@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
-import { ArrowLeft, ChevronsUpDown, Download, FileSpreadsheet, MapPin, Plus } from "lucide-react"
+import { ArrowLeft, Download, FileSpreadsheet, MapPin, Plus } from "lucide-react"
 import { Badge, Button, Field, Input, Overlay, Select, Textarea } from "./ui"
 import { date, estates, fmt, normalize } from "./data"
 import type { ParkingLotRecord } from "./infra-model"
@@ -23,15 +23,14 @@ import { DataTable } from "./RevenueDashboard"
 import { revenueMatches, revenueValues } from "./revenue-filter-values"
 import RevenueSummaryFilters from "./RevenueSummaryFilters"
 import { RevenueAccountingTable } from "./RevenueAccountingTable"
-import { RevenueConsolidatedSummaryCards, RevenueConsolidatedTable } from "./RevenueConsolidatedTable"
+import { RevenueConsolidatedTable } from "./RevenueConsolidatedTable"
 import {
   buildConsolidatedExcelWorkbook,
   buildConsolidatedRevenueRows,
-  groupConsolidatedRows,
+  emptyConsolidatedMetrics,
   resolveSiteMetadata,
   resolveSiteRegionCode,
 } from "./revenue-consolidated"
-import type { ConsolidatedGroupBy } from "./revenue-consolidated"
 import {
   buildRevenueAccountingForm,
   defaultStartHourForEstates,
@@ -101,10 +100,6 @@ export function RevenueClose({
   const selectedSiteIds = revenueValues(filter.site)
   const isSingleLotView = selectedSiteIds.length === 1 || accessibleSites.length === 1
 
-  const groupByParam = params.get("groupBy")
-  const groupBy: ConsolidatedGroupBy =
-    groupByParam === "model" || groupByParam === "flat" ? groupByParam : "region"
-
   const scopedSites = useMemo(
     () =>
       accessibleSites.filter(
@@ -169,35 +164,18 @@ export function RevenueClose({
   const consolidated = useMemo(
     () =>
       isSingleLotView
-        ? { rows: [], totals: { transientRevenue: 0, vinpearlDeduction: 0, negativeTicket: 0, excessCash: 0, lostCardFee: 0, kioskTopup: 0, kioskRefund: 0, cashTotal: 0, qrTotal: 0, cashAndQr: 0, receivableExclNegative: 0, actualRevenueInclNegative: 0 } }
+        ? { rows: [], totals: emptyConsolidatedMetrics() }
         : buildConsolidatedRevenueRows({
             scopedLedger,
+            priorLedger,
             sites: scopedSites,
             state,
             days: allDays,
             cutoff,
             parkingLots,
           }),
-    [isSingleLotView, scopedLedger, scopedSites, state, allDays, cutoff, parkingLots],
+    [isSingleLotView, scopedLedger, priorLedger, scopedSites, state, allDays, cutoff, parkingLots],
   )
-  const consolidatedGroups = useMemo(
-    () => groupConsolidatedRows(consolidated.rows, groupBy),
-    [consolidated.rows, groupBy],
-  )
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
-  const toggleGroup = (key: string) =>
-    setCollapsedGroups((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  const allCollapsed =
-    consolidatedGroups.length > 0 && consolidatedGroups.every((group) => collapsedGroups.has(group.key))
-  const toggleAllGroups = () =>
-    setCollapsedGroups(
-      allCollapsed ? new Set() : new Set(consolidatedGroups.map((group) => group.key)),
-    )
 
   const allShifts = useMemo(
     () => shiftsForWindow(allDays, scopedSites.map((site) => site.id), parking, state, summaryWindow, nowMinute),
@@ -305,36 +283,6 @@ export function RevenueClose({
     </>
   )
 
-  const groupByControl = !isSingleLotView ? (
-    <div className="revenue-mode-toggle" role="group" aria-label="Nhóm hiển thị">
-      {(
-        [
-          { value: "region", label: "Theo Vùng" },
-          { value: "model", label: "Theo Mô hình" },
-          { value: "flat", label: "Phẳng" },
-        ] as const
-      ).map((opt) => (
-        <button
-          key={opt.value}
-          type="button"
-          className={groupBy === opt.value ? "is-active" : undefined}
-          aria-pressed={groupBy === opt.value}
-          onClick={() => update({ groupBy: opt.value === "region" ? null : opt.value })}
-        >
-          {opt.label}
-        </button>
-      ))}
-    </div>
-  ) : null
-
-  const expandToggle =
-    !isSingleLotView && groupBy !== "flat" && consolidatedGroups.length > 0 ? (
-      <Button variant="ghost" onClick={toggleAllGroups}>
-        <ChevronsUpDown size={14} />
-        {allCollapsed ? "Mở rộng" : "Thu gọn"}
-      </Button>
-    ) : null
-
   return (
     <>
       {headerActions ? (
@@ -344,13 +292,6 @@ export function RevenueClose({
           <div className="parking-inline">{actionsNode}</div>
         </div>
       )}
-      {!isSingleLotView ? (
-        <RevenueConsolidatedSummaryCards
-          totals={consolidated.totals}
-          rowCount={consolidated.rows.length}
-          regionCount={new Set(consolidated.rows.map((row) => row.regionCode)).size}
-        />
-      ) : null}
       <div className="panel revenue-summary-panel">
         {isSingleLotView && accessibleSites.length > 1 && singleSiteMeta ? (
           <div className="revenue-single-lot-bar">
@@ -378,8 +319,6 @@ export function RevenueClose({
           startHour={startHour}
           access={access}
           parkingLots={parkingLots}
-          toolbarExtra={groupByControl}
-          toolbarRightExtra={expandToggle}
           update={update}
         />
         {isSingleLotView ? (
@@ -387,11 +326,7 @@ export function RevenueClose({
         ) : (
           <RevenueConsolidatedTable
             rows={consolidated.rows}
-            groups={consolidatedGroups}
             totals={consolidated.totals}
-            groupBy={groupBy}
-            collapsedGroups={collapsedGroups}
-            onToggleGroup={toggleGroup}
             onSelectSite={(siteId) => update({ site: siteId, page: null })}
           />
         )}

@@ -9,23 +9,24 @@ import { dateCell, defaultSapConfigs, estateName, timestampCell } from "./revenu
 import type { LedgerRow, RevenueState } from "./revenue-model"
 import { sapContractFields } from "./revenue-zfi014"
 
-export const REVENUE_MALL_MODELS = ["VMM", "VCC", "VCP", "VC+", "HOChung"] as const
-export type RevenueMallModel = (typeof REVENUE_MALL_MODELS)[number]
-export type ConsolidatedGroupBy = "region" | "model" | "flat"
-
 export interface ConsolidatedRevenueMetrics {
-  transientRevenue: number
-  vinpearlDeduction: number
-  negativeTicket: number
-  excessCash: number
+  quantity: number
+  revenue: number
   lostCardFee: number
-  kioskTopup: number
-  kioskRefund: number
-  cashTotal: number
-  qrTotal: number
-  cashAndQr: number
-  receivableExclNegative: number
-  actualRevenueInclNegative: number
+  reservationFee: number
+  cash: number
+  vpoint: number
+  payoo: number
+  bank: number
+  paymentCard: number
+  usedChange: number
+  vfDiscount: number
+  voucherDiscount: number
+  manualVoucherDiscount: number
+  manualVoucherAmount: number
+  totalPaid: number
+  arisingChange: number
+  accumulatedChange: number
 }
 
 export interface ConsolidatedRevenueRow extends ConsolidatedRevenueMetrics {
@@ -36,48 +37,44 @@ export interface ConsolidatedRevenueRow extends ConsolidatedRevenueMetrics {
   estateName: string
   regionCode: string
   regionName: string
-  model: RevenueMallModel
   mallCode: string
   reportDateLabel: string
-  reportExcelDate: string
   contractNumber: string
 }
 
-export interface ConsolidatedRevenueGroup {
-  key: string
-  label: string
-  rows: ConsolidatedRevenueRow[]
-  totals: ConsolidatedRevenueMetrics
+const DEFAULT_SITE_MALL_CODE: Readonly<Record<string, string>> = {
+  "A:0": "421003",
+  "A:1": "421001",
+  "A:2": "421009",
+  "B:0": "421020",
+  "B:1": "421021",
+  "B:2": "421004",
+  "C:0": "421078",
+  "C:1": "421084",
+  "C:2": "421082",
 }
 
-const DEFAULT_SITE_VCR_META: Readonly<Record<string, { model: RevenueMallModel; mallCode: string }>> = {
-  "A:0": { model: "VMM", mallCode: "421003" },
-  "A:1": { model: "VCC", mallCode: "421001" },
-  "A:2": { model: "VCP", mallCode: "421009" },
-  "B:0": { model: "VMM", mallCode: "421020" },
-  "B:1": { model: "VMM", mallCode: "421021" },
-  "B:2": { model: "VCP", mallCode: "421004" },
-  "C:0": { model: "VCP", mallCode: "421078" },
-  "C:1": { model: "VC+", mallCode: "421084" },
-  "C:2": { model: "HOChung", mallCode: "421082" },
-}
-
-const EXCEL_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const
+const EXCEL_NUM_FMT = "#,##0;(#,##0);-"
 
 export function emptyConsolidatedMetrics(): ConsolidatedRevenueMetrics {
   return {
-    transientRevenue: 0,
-    vinpearlDeduction: 0,
-    negativeTicket: 0,
-    excessCash: 0,
+    quantity: 0,
+    revenue: 0,
     lostCardFee: 0,
-    kioskTopup: 0,
-    kioskRefund: 0,
-    cashTotal: 0,
-    qrTotal: 0,
-    cashAndQr: 0,
-    receivableExclNegative: 0,
-    actualRevenueInclNegative: 0,
+    reservationFee: 0,
+    cash: 0,
+    vpoint: 0,
+    payoo: 0,
+    bank: 0,
+    paymentCard: 0,
+    usedChange: 0,
+    vfDiscount: 0,
+    voucherDiscount: 0,
+    manualVoucherDiscount: 0,
+    manualVoucherAmount: 0,
+    totalPaid: 0,
+    arisingChange: 0,
+    accumulatedChange: 0,
   }
 }
 
@@ -85,18 +82,23 @@ export function addConsolidatedMetrics(
   target: ConsolidatedRevenueMetrics,
   source: ConsolidatedRevenueMetrics,
 ): void {
-  target.transientRevenue += source.transientRevenue
-  target.vinpearlDeduction += source.vinpearlDeduction
-  target.negativeTicket += source.negativeTicket
-  target.excessCash += source.excessCash
+  target.quantity += source.quantity
+  target.revenue += source.revenue
   target.lostCardFee += source.lostCardFee
-  target.kioskTopup += source.kioskTopup
-  target.kioskRefund += source.kioskRefund
-  target.cashTotal += source.cashTotal
-  target.qrTotal += source.qrTotal
-  target.cashAndQr += source.cashAndQr
-  target.receivableExclNegative += source.receivableExclNegative
-  target.actualRevenueInclNegative += source.actualRevenueInclNegative
+  target.reservationFee += source.reservationFee
+  target.cash += source.cash
+  target.vpoint += source.vpoint
+  target.payoo += source.payoo
+  target.bank += source.bank
+  target.paymentCard += source.paymentCard
+  target.usedChange += source.usedChange
+  target.vfDiscount += source.vfDiscount
+  target.voucherDiscount += source.voucherDiscount
+  target.manualVoucherDiscount += source.manualVoucherDiscount
+  target.manualVoucherAmount += source.manualVoucherAmount
+  target.totalPaid += source.totalPaid
+  target.arisingChange += source.arisingChange
+  target.accumulatedChange += source.accumulatedChange
 }
 
 export function resolveSiteRegionCode(
@@ -114,10 +116,8 @@ export function resolveSiteMetadata(
 ) {
   const lot = parkingLots?.find((item) => item.id === site.id)
   const config = defaultSapConfigs[site.estate] ?? { mall: "", company: "", branch: "", customer: "" }
-  const defaultMeta = DEFAULT_SITE_VCR_META[site.id]
   const regionCode = resolveSiteRegionCode(site.id, parkingLots)
-  const model: RevenueMallModel = defaultMeta?.model ?? "VCP"
-  const mallCode = lot?.sapProfitCenter?.trim() || defaultMeta?.mallCode || config.mall || "—"
+  const mallCode = lot?.sapProfitCenter?.trim() || DEFAULT_SITE_MALL_CODE[site.id] || config.mall || "—"
   const contractNumber = lot?.sapContractNumber?.trim() || sapContractFields(config.customer).contract || "0"
   const siteName = lot?.name?.trim() || site.name
   const company = estates.find((item) => item.id === site.estate)
@@ -128,80 +128,69 @@ export function resolveSiteMetadata(
     estateName: company?.name ?? estateName(site.estate),
     regionCode,
     regionName: regionName(regionCode),
-    model,
     mallCode,
     contractNumber,
   }
 }
 
-function formatExcelReportDateKey(day: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return day
-  const year = day.slice(0, 4)
-  const monthIdx = Number(day.slice(5, 7)) - 1
-  const dayNum = Number(day.slice(8, 10))
-  const monthAbbr = EXCEL_MONTHS[monthIdx] ?? day.slice(5, 7)
-  return `${monthAbbr} ${dayNum} ${year} 12:00AM`
+function groupBySiteId(rows: readonly LedgerRow[]): Map<string, LedgerRow[]> {
+  const map = new Map<string, LedgerRow[]>()
+  for (const row of rows) {
+    const list = map.get(row.site)
+    if (list) list.push(row)
+    else map.set(row.site, [row])
+  }
+  return map
 }
 
 export function buildConsolidatedRevenueRows(params: {
   scopedLedger: LedgerRow[]
+  priorLedger?: LedgerRow[]
   sites: ReadonlyArray<{ id: string; estate: string; name: string; label?: string }>
   state: RevenueState
   days: string[]
   cutoff: string
   parkingLots?: readonly Pick<ParkingLotRecord, "id" | "name" | "regionCode" | "sapProfitCenter" | "sapContractNumber">[]
 }): { rows: ConsolidatedRevenueRow[]; totals: ConsolidatedRevenueMetrics } {
-  const { scopedLedger, sites, state, days, cutoff, parkingLots } = params
+  const { scopedLedger, priorLedger = [], sites, state, days, cutoff, parkingLots } = params
   const sortedDays = [...days].sort()
   const primaryDay = sortedDays[sortedDays.length - 1] ?? cutoff
   const reportDateLabel =
     sortedDays.length <= 1
       ? date(primaryDay)
       : `${date(sortedDays[0]).slice(0, 5)} – ${date(primaryDay)}`
-  const reportExcelDate = formatExcelReportDateKey(primaryDay)
 
-  const ledgerBySite = new Map<string, LedgerRow[]>()
-  for (const row of scopedLedger) {
-    const list = ledgerBySite.get(row.site)
-    if (list) list.push(row)
-    else ledgerBySite.set(row.site, [row])
-  }
+  const ledgerBySite = groupBySiteId(scopedLedger)
+  const priorBySite = groupBySiteId(priorLedger)
 
   const rows: ConsolidatedRevenueRow[] = sites.map((site) => {
     const siteRows = ledgerBySite.get(site.id) ?? []
-    const form = buildRevenueAccountingForm(siteRows)
+    const sitePriorRows = priorBySite.get(site.id) ?? []
+    const form = buildRevenueAccountingForm(siteRows, sitePriorRows)
     const serviceTotal = form.find((line) => line.lineType === REVENUE_LINE_TYPE.SERVICE_TOTAL)
     const lostCard = form.find((line) => line.lineType === REVENUE_LINE_TYPE.LOST_CARD)
     const reservation = form.find((line) => line.lineType === REVENUE_LINE_TYPE.RESERVATION)
     const total = form.find((line) => line.lineType === REVENUE_LINE_TYPE.TOTAL)
 
-    const transientRevenue =
-      ((serviceTotal?.revenue ?? 0) -
-        (serviceTotal?.vfDiscount ?? 0) -
-        (serviceTotal?.voucherDiscount ?? 0)) +
-      (reservation?.revenue ?? 0)
-    const vinpearlDeduction = 0
-    const negativeTicket = serviceTotal?.manualVoucherDiscount ?? 0
-    const excessCash = serviceTotal?.arisingChange ?? 0
-    const lostCardFee = lostCard?.totalPaid ?? 0
-    const kioskTopup = 0
-    const kioskRefund = 0
-    const cashTotal = total?.cash ?? 0
-    const qrTotal =
-      (total?.bank ?? 0) +
-      (total?.vpoint ?? 0) +
-      (total?.payoo ?? 0) +
-      (total?.paymentCard ?? 0)
-    const cashAndQr = cashTotal + qrTotal
-    const receivableExclNegative =
-      transientRevenue -
-      vinpearlDeduction -
-      negativeTicket +
-      excessCash +
-      lostCardFee +
-      kioskTopup -
-      kioskRefund
-    const actualRevenueInclNegative = receivableExclNegative + negativeTicket
+    const metrics: ConsolidatedRevenueMetrics = {
+      quantity: total?.quantity ?? 0,
+      revenue: serviceTotal?.revenue ?? 0,
+      lostCardFee: lostCard?.totalPaid ?? 0,
+      reservationFee: reservation?.revenue ?? 0,
+      cash: total?.cash ?? 0,
+      vpoint: total?.vpoint ?? 0,
+      payoo: total?.payoo ?? 0,
+      bank: total?.bank ?? 0,
+      paymentCard: total?.paymentCard ?? 0,
+      usedChange: total?.usedChange ?? 0,
+      vfDiscount: total?.vfDiscount ?? 0,
+      voucherDiscount: total?.voucherDiscount ?? 0,
+      manualVoucherDiscount: total?.manualVoucherDiscount ?? 0,
+      manualVoucherAmount: total?.manualVoucherAmount ?? 0,
+      totalPaid: total?.totalPaid ?? 0,
+      arisingChange: total?.arisingChange ?? 0,
+      accumulatedChange: total?.accumulatedChange ?? 0,
+    }
 
     const meta = resolveSiteMetadata(site, state, primaryDay, parkingLots)
     return {
@@ -212,29 +201,21 @@ export function buildConsolidatedRevenueRows(params: {
       estateName: meta.estateName,
       regionCode: meta.regionCode,
       regionName: meta.regionName,
-      model: meta.model,
       mallCode: meta.mallCode,
       reportDateLabel,
-      reportExcelDate,
       contractNumber: meta.contractNumber,
-      transientRevenue,
-      vinpearlDeduction,
-      negativeTicket,
-      excessCash,
-      lostCardFee,
-      kioskTopup,
-      kioskRefund,
-      cashTotal,
-      qrTotal,
-      cashAndQr,
-      receivableExclNegative,
-      actualRevenueInclNegative,
+      ...metrics,
     }
   })
 
+  const regionOrder = (code: string) => {
+    const idx = cardRegionOptions.findIndex((opt) => opt.value === code)
+    return idx === -1 ? cardRegionOptions.length : idx
+  }
+
   rows.sort(
     (a, b) =>
-      REVENUE_MALL_MODELS.indexOf(a.model) - REVENUE_MALL_MODELS.indexOf(b.model) ||
+      regionOrder(a.regionCode) - regionOrder(b.regionCode) ||
       a.mallCode.localeCompare(b.mallCode, "vi", { numeric: true }) ||
       a.siteName.localeCompare(b.siteName, "vi"),
   )
@@ -245,63 +226,72 @@ export function buildConsolidatedRevenueRows(params: {
   return { rows, totals }
 }
 
-export function groupConsolidatedRows(
-  rows: readonly ConsolidatedRevenueRow[],
-  groupBy: ConsolidatedGroupBy,
-): ConsolidatedRevenueGroup[] {
-  if (groupBy === "flat") {
-    const totals = emptyConsolidatedMetrics()
-    rows.forEach((row) => addConsolidatedMetrics(totals, row))
-    return rows.length ? [{ key: "all", label: "Tất cả TTTM / Bãi xe", rows: [...rows], totals }] : []
-  }
-
-  if (groupBy === "model") {
-    const groups: ConsolidatedRevenueGroup[] = []
-    for (const model of REVENUE_MALL_MODELS) {
-      const groupRows = rows.filter((row) => row.model === model)
-      if (!groupRows.length) continue
-      const totals = emptyConsolidatedMetrics()
-      groupRows.forEach((row) => addConsolidatedMetrics(totals, row))
-      groups.push({ key: model, label: model, rows: groupRows, totals })
-    }
-    return groups
-  }
-
-  const groups: ConsolidatedRevenueGroup[] = []
-  for (const option of cardRegionOptions) {
-    const groupRows = rows.filter((row) => row.regionCode === option.value)
-    if (!groupRows.length) continue
-    const totals = emptyConsolidatedMetrics()
-    groupRows.forEach((row) => addConsolidatedMetrics(totals, row))
-    groups.push({ key: option.value, label: option.label, rows: groupRows, totals })
-  }
-  return groups
-}
-
 export const CONSOLIDATED_EXCEL_HEADERS = [
-  "Mo Hinh",
-  "Thông tin",
-  "Mô hình",
-  "Mã TTTM",
-  "Tên TTTM",
+  "STT",
+  "Công ty",
+  "Vùng",
+  "Mã TTTM/Bãi xe",
+  "Tên TTTM/Bãi xe",
   "Ngày báo cáo",
   "Số HĐ",
-  "Color",
-  "Tổng doanh thu (vãng lai) thẻ từ và vé giấy",
-  "Số tiền giảm trừ do không thu được của khách hàng Vinpearl",
-  "Vé âm ",
-  "Tiền thừa",
-  "Mất gãy",
-  "Số tiền nạp cây TGX thông minh RC",
-  "Số tiền cây trả lại trong ngày của xe thông minh (Áp dụng RC)",
-  "Tổng tiền mặt",
-  "Tổng tiền QR code",
-  "Tổng tiền mặt + Tổng QR Code",
-  "Tổng tiền doanh thu phải thu không bao gồm Vé âm",
-  "Doanh thu thực tế ghi nhận gồm cả Vé âm",
+  "Số lượt tính phí (A)",
+  "Doanh thu dịch vụ (B1)",
+  "Phí mất thẻ (B2)",
+  "Đặt chỗ trước (B3)",
+  "Tiền mặt (C)",
+  "Vpoint (D)",
+  "Payoo (E)",
+  "Chuyển khoản (F)",
+  "Thẻ thanh toán (G)",
+  "Tiền thừa sử dụng (H)",
+  "Miễn / giảm theo chính sách (I)",
+  "Giảm giá voucher (M)",
+  "Vé âm (trừ phí) (O)",
+  "Vé âm (mệnh giá) (P)",
+  "Tổng tiền thanh toán (J)",
+  "Tiền thừa phát sinh (K)",
+  "Tiền thừa luỹ kế (L)",
 ] as const
 
-const EXCEL_NUM_FMT = "#,##0;(#,##0);-"
+const METRIC_KEYS: ReadonlyArray<keyof ConsolidatedRevenueMetrics> = [
+  "quantity",
+  "revenue",
+  "lostCardFee",
+  "reservationFee",
+  "cash",
+  "vpoint",
+  "payoo",
+  "bank",
+  "paymentCard",
+  "usedChange",
+  "vfDiscount",
+  "voucherDiscount",
+  "manualVoucherDiscount",
+  "manualVoucherAmount",
+  "totalPaid",
+  "arisingChange",
+  "accumulatedChange",
+]
+
+const METRIC_COL_LETTERS = [
+  "H",
+  "I",
+  "J",
+  "K",
+  "L",
+  "M",
+  "N",
+  "O",
+  "P",
+  "Q",
+  "R",
+  "S",
+  "T",
+  "U",
+  "V",
+  "W",
+  "X",
+] as const
 
 export function buildConsolidatedExcelWorkbook(input: {
   rows: readonly ConsolidatedRevenueRow[]
@@ -326,8 +316,8 @@ export function buildConsolidatedExcelWorkbook(input: {
 
   const styles: Record<string, StyledCellStyle> = {
     header: {
-      font: { name: "Arial", size: 10, bold: true, color: "000000" },
-      fill: "FFFF00",
+      font: { name: "Arial", size: 10, bold: true, color: "111827" },
+      fill: "E5E7EB",
       border: "thin",
       align: { h: "center", v: "center", wrap: true },
     },
@@ -338,11 +328,6 @@ export function buildConsolidatedExcelWorkbook(input: {
     },
     center: {
       font: { name: "Arial", size: 10 },
-      border: "thin",
-      align: { h: "center", v: "center" },
-    },
-    mergedModel: {
-      font: { name: "Arial", size: 10, bold: true },
       border: "thin",
       align: { h: "center", v: "center" },
     },
@@ -368,91 +353,87 @@ export function buildConsolidatedExcelWorkbook(input: {
   }
 
   const sheetRows: StyledRow[] = []
-  const headerCells: Record<number, StyledCell> = {}
-  CONSOLIDATED_EXCEL_HEADERS.forEach((label, colIdx) => {
-    headerCells[colIdx] = { v: label, t: "s", s: "header" }
-  })
-  sheetRows.push({ height: 42, cells: headerCells })
 
-  const merges: string[] = []
-  let runStart = 0
+  // Row 1 & Row 2: 2-row grouped header (A..H rowSpan 2, I..K Doanh thu & Khoản thu, L..U Hình thức thanh toán, V..X Tồn)
+  const headerRow1: Record<number, StyledCell> = {}
+  const headerRow2: Record<number, StyledCell> = {}
+  for (let col = 0; col < CONSOLIDATED_EXCEL_HEADERS.length; col++) {
+    headerRow1[col] = { v: col <= 7 ? CONSOLIDATED_EXCEL_HEADERS[col] : "", t: "s", s: "header" }
+    headerRow2[col] = { v: col <= 7 ? "" : CONSOLIDATED_EXCEL_HEADERS[col], t: "s", s: "header" }
+  }
+  headerRow1[8] = { v: "Doanh thu & Khoản thu", t: "s", s: "header" }
+  headerRow1[11] = { v: "Hình thức thanh toán", t: "s", s: "header" }
+  headerRow1[21] = { v: "Tồn", t: "s", s: "header" }
+  sheetRows.push({ height: 26, cells: headerRow1 })
+  sheetRows.push({ height: 34, cells: headerRow2 })
+
+  const merges: string[] = [
+    "A1:A2",
+    "B1:B2",
+    "C1:C2",
+    "D1:D2",
+    "E1:E2",
+    "F1:F2",
+    "G1:G2",
+    "H1:H2",
+    "I1:K1",
+    "L1:U1",
+    "V1:X1",
+  ]
+
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]
-    const excelRow = i + 2
-    const infoKey = `${row.model}${row.mallCode}${row.reportExcelDate}`
+    const excelRow = i + 3
     const contractVal = /^\d+$/.test(row.contractNumber) ? Number(row.contractNumber) : row.contractNumber
 
     const cells: Record<number, StyledCell> = {
-      0: { v: row.model, t: "s", s: "mergedModel" },
-      1: { v: infoKey, t: "s", s: "text" },
-      2: { v: row.model, t: "s", s: "center" },
+      0: { v: i + 1, s: "center" },
+      1: { v: row.estateName, t: "s", s: "text" },
+      2: { v: row.regionName, t: "s", s: "text" },
       3: { v: /^\d+$/.test(row.mallCode) ? Number(row.mallCode) : row.mallCode, s: "center" },
       4: { v: row.siteName, t: "s", s: "text" },
       5: { v: row.reportDateLabel, t: "s", s: "center" },
       6: { v: contractVal, s: typeof contractVal === "number" ? "center" : "text" },
-      7: { v: true, t: "b", s: "center" },
-      8: { v: row.transientRevenue, s: "num" },
-      9: { v: row.vinpearlDeduction, s: "num" },
-      10: { v: row.negativeTicket, s: "num" },
-      11: { v: row.excessCash, s: "num" },
-      12: { v: row.lostCardFee, s: "num" },
-      13: { v: row.kioskTopup, s: "num" },
-      14: { v: row.kioskRefund, s: "num" },
-      15: { v: row.cashTotal, s: "num" },
-      16: { v: row.qrTotal, s: "num" },
-      17: { v: row.cashAndQr, f: `P${excelRow}+Q${excelRow}`, s: "num" },
-      18: {
-        v: row.receivableExclNegative,
-        f: `I${excelRow}-J${excelRow}-K${excelRow}+L${excelRow}+M${excelRow}+N${excelRow}-O${excelRow}`,
-        s: "num",
-      },
-      19: { v: row.actualRevenueInclNegative, f: `S${excelRow}+K${excelRow}`, s: "num" },
+      7: { v: row.quantity, s: "num" },
+      8: { v: row.revenue, s: "num" },
+      9: { v: row.lostCardFee, s: "num" },
+      10: { v: row.reservationFee, s: "num" },
+      11: { v: row.cash, s: "num" },
+      12: { v: row.vpoint, s: "num" },
+      13: { v: row.payoo, s: "num" },
+      14: { v: row.bank, s: "num" },
+      15: { v: row.paymentCard, s: "num" },
+      16: { v: row.usedChange, s: "num" },
+      17: { v: row.vfDiscount, s: "num" },
+      18: { v: row.voucherDiscount, s: "num" },
+      19: { v: row.manualVoucherDiscount, s: "num" },
+      20: { v: row.manualVoucherAmount, s: "num" },
+      21: { v: row.totalPaid, f: `SUM(L${excelRow}:T${excelRow})`, s: "num" },
+      22: { v: row.arisingChange, s: "num" },
+      23: { v: row.accumulatedChange, s: "num" },
     }
     sheetRows.push({ height: 20, cells })
-
-    const isEndOfRun = i === rows.length - 1 || rows[i + 1].model !== row.model
-    if (isEndOfRun) {
-      if (i > runStart) {
-        merges.push(`A${runStart + 2}:A${i + 2}`)
-      }
-      runStart = i + 1
-    }
   }
 
   if (rows.length > 0) {
-    const firstDataRow = 2
-    const lastDataRow = rows.length + 1
+    const firstDataRow = 3
+    const lastDataRow = rows.length + 2
     const totalExcelRow = lastDataRow + 1
     const totalCells: Record<number, StyledCell> = {}
-    for (let col = 0; col <= 7; col++) {
-      totalCells[col] = col === 4 ? { v: "Tổng cộng", t: "s", s: "totalLabel" } : { v: "", s: "totalLabel" }
+    for (let col = 0; col <= 6; col++) {
+      totalCells[col] = col === 0 ? { v: "Tổng cộng", t: "s", s: "totalLabel" } : { v: "", s: "totalLabel" }
     }
-    const metricValues: number[] = [
-      totals.transientRevenue,
-      totals.vinpearlDeduction,
-      totals.negativeTicket,
-      totals.excessCash,
-      totals.lostCardFee,
-      totals.kioskTopup,
-      totals.kioskRefund,
-      totals.cashTotal,
-      totals.qrTotal,
-      totals.cashAndQr,
-      totals.receivableExclNegative,
-      totals.actualRevenueInclNegative,
-    ]
-    const colLetters = ["I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T"]
-    metricValues.forEach((val, idx) => {
-      const col = 8 + idx
-      const letter = colLetters[idx]
+    METRIC_KEYS.forEach((key, idx) => {
+      const col = 7 + idx
+      const letter = METRIC_COL_LETTERS[idx]
       totalCells[col] = {
-        v: val,
+        v: totals[key],
         f: `SUM(${letter}${firstDataRow}:${letter}${lastDataRow})`,
         s: "totalNum",
       }
     })
     sheetRows.push({ height: 22, cells: totalCells })
-    merges.push(`A${totalExcelRow}:D${totalExcelRow}`)
+    merges.push(`A${totalExcelRow}:G${totalExcelRow}`)
   }
 
   const mainSheet: StyledSheet = {
@@ -460,55 +441,55 @@ export function buildConsolidatedExcelWorkbook(input: {
     styles,
     rows: sheetRows,
     merges,
-    freezePane: { ySplit: 1 },
+    freezePane: { ySplit: 2 },
     active: true,
     cols: [
-      { min: 1, max: 1, width: 11 },
-      { min: 2, max: 2, width: 32 },
-      { min: 3, max: 3, width: 10 },
-      { min: 4, max: 4, width: 11 },
-      { min: 5, max: 5, width: 38 },
+      { min: 1, max: 1, width: 7 },
+      { min: 2, max: 2, width: 18 },
+      { min: 3, max: 3, width: 24 },
+      { min: 4, max: 4, width: 14 },
+      { min: 5, max: 5, width: 34 },
       { min: 6, max: 6, width: 15 },
       { min: 7, max: 7, width: 14 },
-      { min: 8, max: 8, width: 9 },
-      { min: 9, max: 20, width: 18 },
+      { min: 8, max: 24, width: 17 },
     ],
   }
 
-  const regionGroups = groupConsolidatedRows(rows, "region")
+  const regionGroups = cardRegionOptions
+    .map((opt) => {
+      const groupRows = rows.filter((row) => row.regionCode === opt.value)
+      if (!groupRows.length) return null
+      const groupTotals = emptyConsolidatedMetrics()
+      groupRows.forEach((row) => addConsolidatedMetrics(groupTotals, row))
+      return { label: opt.label, count: groupRows.length, totals: groupTotals }
+    })
+    .filter((group): group is NonNullable<typeof group> => group !== null)
+
+  const regionSummaryRow = (label: string, count: number, metrics: ConsolidatedRevenueMetrics): ExportRow => ({
+    "Vùng": label,
+    "Số TTTM/bãi xe": count,
+    "Số lượt tính phí (A)": metrics.quantity,
+    "Doanh thu dịch vụ (B1) (₫)": metrics.revenue,
+    "Phí mất thẻ (B2) (₫)": metrics.lostCardFee,
+    "Đặt chỗ trước (B3) (₫)": metrics.reservationFee,
+    "Tiền mặt (C) (₫)": metrics.cash,
+    "Vpoint (D) (₫)": metrics.vpoint,
+    "Payoo (E) (₫)": metrics.payoo,
+    "Chuyển khoản (F) (₫)": metrics.bank,
+    "Thẻ thanh toán (G) (₫)": metrics.paymentCard,
+    "Tiền thừa sử dụng (H) (₫)": metrics.usedChange,
+    "Miễn / giảm theo chính sách (I) (₫)": metrics.vfDiscount,
+    "Giảm giá voucher (M) (₫)": metrics.voucherDiscount,
+    "Vé âm (trừ phí) (O) (₫)": metrics.manualVoucherDiscount,
+    "Vé âm (mệnh giá) (P) (₫)": metrics.manualVoucherAmount,
+    "Tổng tiền thanh toán (J) (₫)": metrics.totalPaid,
+    "Tiền thừa phát sinh (K) (₫)": metrics.arisingChange,
+    "Tiền thừa luỹ kế (L) (₫)": metrics.accumulatedChange,
+  })
+
   const regionRows: ExportRow[] = [
-    ...regionGroups.map((group) => ({
-      "Vùng": group.label,
-      "Số TTTM/bãi xe": group.rows.length,
-      "DT vãng lai (thẻ từ & vé giấy) (₫)": group.totals.transientRevenue,
-      "Giảm trừ Vinpearl (₫)": group.totals.vinpearlDeduction,
-      "Vé âm (₫)": group.totals.negativeTicket,
-      "Tiền thừa (₫)": group.totals.excessCash,
-      "Mất gãy (₫)": group.totals.lostCardFee,
-      "Nạp cây TGX (RC) (₫)": group.totals.kioskTopup,
-      "Cây trả lại (RC) (₫)": group.totals.kioskRefund,
-      "Tổng tiền mặt (₫)": group.totals.cashTotal,
-      "Tổng tiền QR code (₫)": group.totals.qrTotal,
-      "Tổng tiền mặt + Tổng QR Code (₫)": group.totals.cashAndQr,
-      "Tổng tiền phải thu không Vé âm (₫)": group.totals.receivableExclNegative,
-      "Doanh thu thực tế gồm cả Vé âm (₫)": group.totals.actualRevenueInclNegative,
-    })),
-    {
-      "Vùng": "Tổng cộng",
-      "Số TTTM/bãi xe": rows.length,
-      "DT vãng lai (thẻ từ & vé giấy) (₫)": totals.transientRevenue,
-      "Giảm trừ Vinpearl (₫)": totals.vinpearlDeduction,
-      "Vé âm (₫)": totals.negativeTicket,
-      "Tiền thừa (₫)": totals.excessCash,
-      "Mất gãy (₫)": totals.lostCardFee,
-      "Nạp cây TGX (RC) (₫)": totals.kioskTopup,
-      "Cây trả lại (RC) (₫)": totals.kioskRefund,
-      "Tổng tiền mặt (₫)": totals.cashTotal,
-      "Tổng tiền QR code (₫)": totals.qrTotal,
-      "Tổng tiền mặt + Tổng QR Code (₫)": totals.cashAndQr,
-      "Tổng tiền phải thu không Vé âm (₫)": totals.receivableExclNegative,
-      "Doanh thu thực tế gồm cả Vé âm (₫)": totals.actualRevenueInclNegative,
-    },
+    ...regionGroups.map((group) => regionSummaryRow(group.label, group.count, group.totals)),
+    regionSummaryRow("Tổng cộng", rows.length, totals),
   ]
 
   const infoRows: ExportRow[] = [

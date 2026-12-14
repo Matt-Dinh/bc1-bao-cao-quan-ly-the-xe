@@ -1,126 +1,98 @@
-import { Fragment } from "react"
-import { ArrowUpRight, ChevronDown, ChevronRight, Layers, MapPin } from "lucide-react"
+import { ArrowUpRight } from "lucide-react"
 import { fmt } from "./data"
-import { money, percentage } from "./revenue-tables"
-import type {
-  ConsolidatedGroupBy,
-  ConsolidatedRevenueGroup,
-  ConsolidatedRevenueMetrics,
-  ConsolidatedRevenueRow,
-} from "./revenue-consolidated"
+import { ACCOUNTING_COLUMN_CODES } from "./revenue-accounting"
+import type { ConsolidatedRevenueMetrics, ConsolidatedRevenueRow } from "./revenue-consolidated"
 
-function formatMoneyDash(value: number) {
+const CONSOLIDATED_COLUMN_CODES = {
+  revenue: "(B1)",
+  lostCardFee: "(B2)",
+  reservationFee: "(B3)",
+  totalPaid: "(J) = (C + D + E + F + G + H + I + M + O)",
+  arisingChange: "(K) = (J - B1 - B2 - B3 - H)",
+} as const
+
+function HeaderCell({ label, code }: { label: string; code?: string }) {
+  return (
+    <span className="revenue-accounting-th">
+      <span>{label}</span>
+      {code ? <span className="revenue-accounting-code">{code}</span> : null}
+    </span>
+  )
+}
+
+function formatZeroMuted(value: number) {
   if (value === 0) {
-    return <span className="revenue-zero-cell">–</span>
+    return <span className="revenue-zero-cell">0</span>
   }
   return fmt(value)
 }
 
-function renderMetricCells(metrics: ConsolidatedRevenueMetrics, strong = false) {
+function renderAccountingCells(metrics: ConsolidatedRevenueMetrics, strong = false) {
   const cls = strong ? "font-semibold" : undefined
   return (
     <>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.transientRevenue)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.quantity)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.vinpearlDeduction)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.revenue)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.negativeTicket)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.lostCardFee)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.excessCash)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.reservationFee)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.lostCardFee)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.cash)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.kioskTopup)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.vpoint)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.kioskRefund)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.payoo)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.cashTotal)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.bank)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.qrTotal)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.paymentCard)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.cashAndQr)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.usedChange)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.receivableExclNegative)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.vfDiscount)}</span>
       </td>
       <td className="parking-number">
-        <span className={cls}>{formatMoneyDash(metrics.actualRevenueInclNegative)}</span>
+        <span className={cls}>{formatZeroMuted(metrics.voucherDiscount)}</span>
+      </td>
+      <td className="parking-number">
+        <span className={cls}>{formatZeroMuted(metrics.manualVoucherDiscount)}</span>
+      </td>
+      <td className="parking-number">
+        <span className={cls}>{formatZeroMuted(metrics.manualVoucherAmount)}</span>
+      </td>
+      <td className="parking-number">
+        <span className={cls}>{formatZeroMuted(metrics.totalPaid)}</span>
+      </td>
+      <td className="parking-number">
+        <span className={cls}>{formatZeroMuted(metrics.arisingChange)}</span>
+      </td>
+      <td className="parking-number">
+        <span className={cls}>{formatZeroMuted(metrics.accumulatedChange)}</span>
       </td>
     </>
   )
 }
 
-export function RevenueConsolidatedSummaryCards({
-  totals,
-  rowCount,
-  regionCount,
-}: {
-  totals: ConsolidatedRevenueMetrics
-  rowCount: number
-  regionCount: number
-}) {
-  const excessAndLost = totals.excessCash + totals.lostCardFee
-  const cards = [
-    {
-      label: "Doanh thu thực tế (gồm Vé âm)",
-      value: money(totals.actualRevenueInclNegative),
-      hint: `${fmt(rowCount)} TTTM/bãi xe · ${fmt(regionCount)} vùng`,
-    },
-    {
-      label: "Tiền mặt + QR (nộp SAP)",
-      value: money(totals.cashAndQr),
-      hint: `Tiền mặt ${money(totals.cashTotal)} · QR ${money(totals.qrTotal)}`,
-    },
-    {
-      label: "Vé âm (công nợ)",
-      value: money(totals.negativeTicket),
-      hint: `${percentage(totals.negativeTicket, totals.actualRevenueInclNegative)} DT thực tế`,
-    },
-    {
-      label: "Tiền thừa & Mất gãy",
-      value: money(excessAndLost),
-      hint: `Tiền thừa ${money(totals.excessCash)} · Mất gãy ${money(totals.lostCardFee)}`,
-    },
-  ]
-
-  return (
-    <div className="revenue-summary-kpis">
-      {cards.map((card) => (
-        <div key={card.label} className="panel summary-card revenue-kpi-card">
-          <span className="summary-label">{card.label}</span>
-          <strong className="summary-value">{card.value}</strong>
-          <span className="summary-hint">{card.hint}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 export function RevenueConsolidatedTable({
   rows,
-  groups,
   totals,
-  groupBy,
-  collapsedGroups,
-  onToggleGroup,
   onSelectSite,
 }: {
   rows: readonly ConsolidatedRevenueRow[]
-  groups: readonly ConsolidatedRevenueGroup[]
   totals: ConsolidatedRevenueMetrics
-  groupBy: ConsolidatedGroupBy
-  collapsedGroups: ReadonlySet<string>
-  onToggleGroup: (key: string) => void
   onSelectSite: (siteId: string) => void
 }) {
   if (!rows.length) {
@@ -128,37 +100,6 @@ export function RevenueConsolidatedTable({
   }
 
   const regionCount = new Set(rows.map((row) => row.regionCode)).size
-  let rowIndex = 0
-
-  const renderSiteRow = (row: ConsolidatedRevenueRow, grouped: boolean) => {
-    rowIndex += 1
-    return (
-      <tr key={row.siteId}>
-        <td className="revenue-accounting-index is-sticky-col is-sticky-1">{rowIndex}</td>
-        <td className="revenue-consolidated-model is-sticky-col is-sticky-2">
-          <span className="revenue-model-badge">{row.model}</span>
-        </td>
-        <td className="revenue-consolidated-mall is-sticky-col is-sticky-3">{row.mallCode}</td>
-        <td className="revenue-consolidated-site is-sticky-col is-sticky-4">
-          <button
-            type="button"
-            className="revenue-site-drill-btn"
-            onClick={() => onSelectSite(row.siteId)}
-            title={`Xem Phiếu kế toán chi tiết · ${row.siteName}`}
-          >
-            <span className="revenue-site-drill-label">{row.siteName}</span>
-            <ArrowUpRight size={13} aria-hidden="true" />
-          </button>
-          <span className="revenue-site-meta">
-            {grouped ? row.estateName : `${row.regionName} · ${row.estateName}`}
-          </span>
-        </td>
-        <td className="revenue-consolidated-date">{row.reportDateLabel}</td>
-        <td className="revenue-consolidated-contract">{row.contractNumber}</td>
-        {renderMetricCells(row)}
-      </tr>
-    )
-  }
 
   return (
     <>
@@ -169,14 +110,14 @@ export function RevenueConsolidatedTable({
               <th rowSpan={2} className="revenue-accounting-index is-sticky-col is-sticky-1" scope="col">
                 STT
               </th>
-              <th rowSpan={2} className="revenue-consolidated-model is-sticky-col is-sticky-2" scope="col">
-                Mô hình
+              <th rowSpan={2} className="revenue-consolidated-region is-sticky-col is-sticky-2" scope="col">
+                Vùng
               </th>
               <th rowSpan={2} className="revenue-consolidated-mall is-sticky-col is-sticky-3" scope="col">
-                Mã TTTM
+                Mã TTTM/Bãi xe
               </th>
               <th rowSpan={2} className="revenue-consolidated-site is-sticky-col is-sticky-4" scope="col">
-                Tên TTTM / Bãi xe
+                Tên TTTM/Bãi xe
               </th>
               <th rowSpan={2} className="revenue-consolidated-date" scope="col">
                 Ngày báo cáo
@@ -184,127 +125,122 @@ export function RevenueConsolidatedTable({
               <th rowSpan={2} className="revenue-consolidated-contract" scope="col">
                 Số HĐ
               </th>
-              <th colSpan={7} className="revenue-accounting-group" scope="colgroup">
-                Doanh thu vãng lai &amp; Điều chỉnh
+              <th
+                rowSpan={2}
+                className="parking-number"
+                scope="col"
+                title="Tổng số lượt gửi xe tính phí, lượt mất thẻ và lượt đặt chỗ trước trong kỳ"
+              >
+                <HeaderCell label="Số lượt tính phí" code={ACCOUNTING_COLUMN_CODES.quantity} />
               </th>
               <th colSpan={3} className="revenue-accounting-group" scope="colgroup">
-                Thanh toán
+                Doanh thu &amp; Khoản thu
               </th>
-              <th colSpan={2} className="revenue-accounting-group" scope="colgroup">
-                Tổng hợp doanh thu
+              <th colSpan={10} className="revenue-accounting-group" scope="colgroup">
+                Hình thức thanh toán
+              </th>
+              <th colSpan={3} className="revenue-accounting-group" scope="colgroup">
+                Tồn
               </th>
             </tr>
             <tr>
               <th
                 className="parking-number"
                 scope="col"
-                title="Tổng doanh thu (vãng lai) thẻ từ và vé giấy"
+                title="Doanh thu gửi xe theo các gói dịch vụ (dòng Tổng dịch vụ)"
               >
-                DT vãng lai (thẻ từ &amp; vé giấy)
+                <HeaderCell label="Doanh thu dịch vụ" code={CONSOLIDATED_COLUMN_CODES.revenue} />
               </th>
               <th
                 className="parking-number"
                 scope="col"
-                title="Số tiền giảm trừ do không thu được của khách hàng Vinpearl"
+                title="Tổng tiền thu phí phạt mất thẻ/vé (dòng Phí mất thẻ)"
               >
-                Giảm trừ Vinpearl
+                <HeaderCell label="Phí mất thẻ" code={CONSOLIDATED_COLUMN_CODES.lostCardFee} />
+              </th>
+              <th
+                className="parking-number"
+                scope="col"
+                title="Tổng phí đặt chỗ trước khách thanh toán qua QR (dòng Đặt chỗ trước)"
+              >
+                <HeaderCell label="Đặt chỗ trước" code={CONSOLIDATED_COLUMN_CODES.reservationFee} />
               </th>
               <th className="parking-number" scope="col">
-                Vé âm
+                <HeaderCell label="Tiền mặt" code={ACCOUNTING_COLUMN_CODES.cash} />
               </th>
               <th className="parking-number" scope="col">
-                Tiền thừa
+                <HeaderCell label="Vpoint" code={ACCOUNTING_COLUMN_CODES.vpoint} />
               </th>
               <th className="parking-number" scope="col">
-                Mất gãy
-              </th>
-              <th
-                className="parking-number"
-                scope="col"
-                title="Số tiền nạp cây TGX thông minh RC"
-              >
-                Nạp cây TGX (RC)
-              </th>
-              <th
-                className="parking-number"
-                scope="col"
-                title="Số tiền cây trả lại trong ngày của xe thông minh (Áp dụng RC)"
-              >
-                Cây trả lại (RC)
+                <HeaderCell label="Payoo" code={ACCOUNTING_COLUMN_CODES.payoo} />
               </th>
               <th className="parking-number" scope="col">
-                Tổng tiền mặt
+                <HeaderCell label="Chuyển khoản" code={ACCOUNTING_COLUMN_CODES.bank} />
               </th>
               <th className="parking-number" scope="col">
-                Tổng tiền QR code
+                <HeaderCell label="Thẻ thanh toán" code={ACCOUNTING_COLUMN_CODES.paymentCard} />
               </th>
-              <th
-                className="parking-number"
-                scope="col"
-                title="Tổng tiền mặt + Tổng QR Code"
-              >
-                Tiền mặt + QR
+              <th className="parking-number" scope="col">
+                <HeaderCell label="Tiền thừa sử dụng" code={ACCOUNTING_COLUMN_CODES.usedChange} />
               </th>
-              <th
-                className="parking-number"
-                scope="col"
-                title="Tổng tiền doanh thu phải thu không bao gồm Vé âm"
-              >
-                DT phải thu (không Vé âm)
+              <th className="parking-number" scope="col">
+                <HeaderCell label="Miễn / giảm theo chính sách" code={ACCOUNTING_COLUMN_CODES.vfDiscount} />
               </th>
-              <th
-                className="parking-number"
-                scope="col"
-                title="Doanh thu thực tế ghi nhận gồm cả Vé âm"
-              >
-                DT thực tế (gồm Vé âm)
+              <th className="parking-number" scope="col">
+                <HeaderCell label="Giảm giá voucher" code={ACCOUNTING_COLUMN_CODES.voucherDiscount} />
+              </th>
+              <th className="parking-number" scope="col">
+                <HeaderCell label="Vé âm (trừ phí)" code={ACCOUNTING_COLUMN_CODES.manualVoucherDiscount} />
+              </th>
+              <th className="parking-number" scope="col">
+                <HeaderCell label="Vé âm (mệnh giá)" code={ACCOUNTING_COLUMN_CODES.manualVoucherAmount} />
+              </th>
+              <th className="parking-number" scope="col">
+                <HeaderCell label="Tổng tiền thanh toán" code={CONSOLIDATED_COLUMN_CODES.totalPaid} />
+              </th>
+              <th className="parking-number" scope="col">
+                <HeaderCell label="Tiền thừa phát sinh" code={CONSOLIDATED_COLUMN_CODES.arisingChange} />
+              </th>
+              <th className="parking-number" scope="col">
+                <HeaderCell label="Tiền thừa luỹ kế" code={ACCOUNTING_COLUMN_CODES.accumulatedChange} />
               </th>
             </tr>
           </thead>
           <tbody>
-            {groupBy === "flat"
-              ? rows.map((row) => renderSiteRow(row, false))
-              : groups.map((group) => {
-                  const collapsed = collapsedGroups.has(group.key)
-                  const GroupIcon = groupBy === "region" ? MapPin : Layers
-                  return (
-                    <Fragment key={group.key}>
-                      <tr className="revenue-accounting-summary revenue-group-row">
-                        <td className="revenue-accounting-index is-sticky-col is-sticky-1" />
-                        <td
-                          colSpan={3}
-                          className="revenue-group-cell is-sticky-col is-sticky-span"
-                        >
-                          <button
-                            type="button"
-                            className="revenue-group-toggle"
-                            aria-expanded={!collapsed}
-                            onClick={() => onToggleGroup(group.key)}
-                          >
-                            {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                            <GroupIcon size={14} />
-                            <span>{group.label}</span>
-                            <span className="revenue-group-count">{group.rows.length} bãi</span>
-                          </button>
-                        </td>
-                        <td className="revenue-consolidated-date" />
-                        <td className="revenue-consolidated-contract" />
-                        {renderMetricCells(group.totals, true)}
-                      </tr>
-                      {!collapsed ? group.rows.map((row) => renderSiteRow(row, true)) : null}
-                    </Fragment>
-                  )
-                })}
+            {rows.map((row, idx) => (
+              <tr key={row.siteId}>
+                <td className="revenue-accounting-index is-sticky-col is-sticky-1">{idx + 1}</td>
+                <td className="revenue-consolidated-region is-sticky-col is-sticky-2" title={row.regionName}>
+                  {row.regionName}
+                </td>
+                <td className="revenue-consolidated-mall is-sticky-col is-sticky-3">{row.mallCode}</td>
+                <td className="revenue-consolidated-site is-sticky-col is-sticky-4">
+                  <button
+                    type="button"
+                    className="revenue-site-drill-btn"
+                    onClick={() => onSelectSite(row.siteId)}
+                    title={`Xem chi tiết theo từng gói dịch vụ · ${row.siteName}`}
+                  >
+                    <span className="revenue-site-drill-label">{row.siteName}</span>
+                    <ArrowUpRight size={13} aria-hidden="true" />
+                  </button>
+                  <span className="revenue-site-meta">{row.estateName}</span>
+                </td>
+                <td className="revenue-consolidated-date">{row.reportDateLabel}</td>
+                <td className="revenue-consolidated-contract">{row.contractNumber}</td>
+                {renderAccountingCells(row)}
+              </tr>
+            ))}
             <tr className="revenue-accounting-total">
               <td className="revenue-accounting-index is-sticky-col is-sticky-1" />
-              <td className="is-sticky-col is-sticky-2" />
-              <td className="is-sticky-col is-sticky-3" />
+              <td className="revenue-consolidated-region is-sticky-col is-sticky-2" />
+              <td className="revenue-consolidated-mall is-sticky-col is-sticky-3" />
               <td className="revenue-consolidated-site is-sticky-col is-sticky-4">
                 <span className="font-semibold">Tổng cộng</span>
               </td>
               <td className="revenue-consolidated-date" />
               <td className="revenue-consolidated-contract" />
-              {renderMetricCells(totals, true)}
+              {renderAccountingCells(totals, true)}
             </tr>
           </tbody>
         </table>
@@ -313,7 +249,7 @@ export function RevenueConsolidatedTable({
         <span>
           {fmt(regionCount)} vùng · {fmt(rows.length)} TTTM/bãi xe
         </span>
-        <span>Bấm tên TTTM / bãi xe để xem Phiếu kế toán chi tiết (17 cột)</span>
+        <span>Bấm tên TTTM/bãi xe để xem chi tiết theo từng gói dịch vụ</span>
       </div>
     </>
   )
