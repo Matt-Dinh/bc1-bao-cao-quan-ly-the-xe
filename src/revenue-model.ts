@@ -9,8 +9,8 @@ import { revenueMatches, revenueIntersects } from "./revenue-filter-values"
 
 export const revenueMenus = [
   { id: "revenue-report", title: "Báo cáo doanh thu", group: "Báo cáo" },
+  { id: "revenue-close", title: "Doanh thu tổng hợp", group: "Báo cáo" },
   { id: "revenue-lookup", title: "Đối soát doanh thu", group: "Chứng từ và lịch sử" },
-  { id: "revenue-close", title: "Doanh thu tổng hợp", group: "Quản lý doanh thu" },
   { id: "revenue-debt", title: "Công nợ voucher", group: "Voucher" },
   { id: "revenue-paper", title: "Thu tiền tại bãi", group: "Chứng từ và lịch sử" },
   { id: "revenue-receipt", title: "Phiếu thu cấp thẻ", group: "Chứng từ và lịch sử" },
@@ -65,7 +65,7 @@ export const demoUnits = estates.flatMap((estate) => unitTypes.map((type, index)
   contract: `HD-${estate.id}-00${index + 1}`,
 })))
 export type Policy = { code: string; name: string; kind: string; value: number; order: number; from: string; until: string; sites: string[]; vehicle: string; payer: string; note: string; active: boolean }
-export type Config = { estate: string; from: string; hour: string; vat: number; vatFrom: string; overdue: number; mall: string; company: string; branch: string; customer: string }
+export type Config = { estate: string; from: string; hour: string; vat: number; vatFrom: string; mall: string; company: string; branch: string; customer: string }
 export type Transaction = { id: string; at: number; method: Method; amount: number; status: "Thành công" | "Chờ xác nhận" | "Thất bại" | "Đã hoàn"; original?: string }
 export type Discount = { code: string; amount: number; review?: boolean }
 export type Charge = {
@@ -97,15 +97,23 @@ export type RevenueState = {
 }
 export const revenueVoucherWorkspace = (state: RevenueState) => normalizeVoucherWorkspace(state, demoUnits)
 export const revenueUnits = (state: RevenueState) => state.voucherWorkspace?.units ?? demoUnits.map((unit) => ({ ...unit, active: true }))
-const fallbackConfig = { from: "2026-01-01", hour: "07:00", vat: 10, vatFrom: "2026-01-01", overdue: 30, mall: "", company: "", branch: "", customer: "" }
-export const configAt = (state: RevenueState, estate: string, day: string) => {
+const fallbackConfig = { from: "2026-01-01", hour: "07:00", vat: 10, vatFrom: "2026-01-01", mall: "", company: "", branch: "", customer: "" }
+export const configAt = (state: RevenueState, estate: string, day: string): Config => {
   const versions = state.configs.filter((row) => row.estate === estate)
   const current = versions.filter((row) => row.from <= day).sort((a, b) => b.from.localeCompare(a.from))[0]
   const vat = versions.filter((row) => row.vatFrom <= day).sort((a, b) => b.vatFrom.localeCompare(a.vatFrom))[0]
   const latest = versions[0]
-  return { ...fallbackConfig, ...current, estate, vat: vat?.vat ?? fallbackConfig.vat,
-    overdue: latest?.overdue ?? fallbackConfig.overdue, mall: latest?.mall ?? "", company: latest?.company ?? "",
-    branch: latest?.branch ?? "", customer: latest?.customer ?? "" }
+  return {
+    estate,
+    from: current?.from ?? fallbackConfig.from,
+    hour: current?.hour ?? fallbackConfig.hour,
+    vat: vat?.vat ?? fallbackConfig.vat,
+    vatFrom: vat?.vatFrom ?? current?.vatFrom ?? fallbackConfig.vatFrom,
+    mall: latest?.mall ?? "",
+    company: latest?.company ?? "",
+    branch: latest?.branch ?? "",
+    customer: latest?.customer ?? "",
+  }
 }
 export const monthEnd = (month: string) => dayAt(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0) / 60000)
 export function revenueDay(at: number, estate: string, state: RevenueState) {
@@ -206,10 +214,20 @@ export function initialRevenueState(): RevenueState {
   }
 }
 export const revenueStorageKey = "vparking:revenue:v1"
+const cleanConfigs = (configs: Config[]) =>
+  configs.some((row) => "overdue" in row)
+    ? configs.map(({ estate, from, hour, vat, vatFrom, mall, company, branch, customer }) => ({
+        estate, from, hour, vat, vatFrom, mall, company, branch, customer,
+      }))
+    : configs
 export function readRevenueState() {
   try {
     const state = JSON.parse(localStorage.getItem(revenueStorageKey) || "null") as RevenueState | null ?? initialRevenueState()
-    const normalized = { ...state, voucherWorkspace: revenueVoucherWorkspace(state) }
+    const normalized = {
+      ...state,
+      configs: cleanConfigs(state.configs ?? initialRevenueState().configs),
+      voucherWorkspace: revenueVoucherWorkspace(state),
+    }
     const ready = withRevenueDemo(normalized)
     if (ready !== normalized) { try { localStorage.setItem(revenueStorageKey, JSON.stringify(ready)) } catch { /* Keep the demonstration usable when storage is full. */ } }
     return ready

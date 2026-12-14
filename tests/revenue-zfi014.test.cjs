@@ -181,7 +181,7 @@ test("ZFI014 workbook serializes cleanly to styled SAP XLSX with 3.TEMP DO, 2.da
   assert.equal(grid[7][22], grid[6][19])
 })
 
-test("Doanh thu tổng hợp renders single flat accounting table with 2 direct export buttons and zero tabs", () => {
+test("Doanh thu tổng hợp single-lot mode (site=B:0) renders 17-column production accounting table with Tải xuống only (no SAP TEMP DO) and back button", () => {
   const state = revenue.initialRevenueState()
   const settings = readSettings()
   const trips = seedTrips("2026-11-19")
@@ -193,10 +193,10 @@ test("Doanh thu tổng hợp renders single flat accounting table with 2 direct 
       parking: settings,
       trips,
       access: parking.demoAccess,
-      filter: { estate: "", site: "", vehicle: "", start: "2026-11-15", end: "2026-11-18" },
+      filter: { estate: "", site: "B:0", vehicle: "", start: "2026-11-15", end: "2026-11-18" },
       cutoff: "2026-11-18",
       actor: "Admin Local",
-      params: new URLSearchParams(),
+      params: new URLSearchParams({ site: "B:0" }),
       update() {},
       navigate() {},
       exportFile() {},
@@ -205,25 +205,75 @@ test("Doanh thu tổng hợp renders single flat accounting table with 2 direct 
       operations: load("operations-model").seedOperations(),
     }),
   )
-  assert.ok(html.includes("Tải báo cáo doanh thu"))
-  assert.ok(html.includes("Xuất dữ liệu SAP"))
-  assert.ok(html.includes("QR (₫)"))
-  assert.ok(html.includes("Tổng dịch vụ"))
-  assert.ok(html.includes("Mất vé"))
-  assert.ok(html.includes("Đặt chỗ trước"))
-  assert.ok(!html.includes("parking-tabs"), "Doanh thu tổng hợp must not render top-level tabs")
-  assert.ok(!html.includes("revenue-summary-view-bar"), "Doanh thu tổng hợp must not render nested sub-tabs")
-  assert.ok(!html.includes("Ghi nhận tiền thừa"))
-  assert.ok(!html.includes("Biên bản tiền thừa"))
-  assert.ok(!html.includes("Chi tiết theo ca / ngày"))
-  assert.ok(!html.includes("Khoản thu ngoài lượt"))
-  assert.ok(!html.includes("Phiếu thu cấp thẻ"))
-  assert.ok(!html.includes("Điều chỉnh sau chốt"))
-  assert.ok(!html.includes("Chuyển khoản"))
-  assert.ok(!html.includes(">Chốt kỳ<"))
-  assert.ok(!html.includes(">Chưa chốt<"))
-  assert.ok(!html.includes(">Đã chốt<"))
-  assert.ok(!html.includes(">Chốt ca<"))
+  for (const required of [
+    "Tải xuống",
+    "Quay lại tổng hợp Vùng / Công ty",
+    "Phiếu kế toán chi tiết",
+    "Thời gian: ",
+    "Bộ lọc",
+    "Hình thức thanh toán",
+    "Tồn",
+    "Tiền mặt",
+    "Vpoint",
+    "Payoo",
+    "Chuyển khoản",
+    "Thẻ thanh toán",
+    "Tiền thừa sử dụng",
+    "Giảm giá VinFast",
+    "Giảm giá voucher",
+    "Vé âm (trừ phí)",
+    "Vé âm (mệnh giá)",
+    "Tổng tiền thanh toán",
+    "Tiền thừa phát sinh",
+    "Tiền thừa luỹ kế",
+    "(A)",
+    "(B)",
+    "(C)",
+    "(D)",
+    "(E)",
+    "(F)",
+    "(G)",
+    "(H)",
+    "(I)",
+    "(M)",
+    "(O)",
+    "(P)",
+    "(J) = (C + D + E + F + G + H + I)",
+    "(K) = (J - B - H)",
+    "(L)",
+    "Tổng dịch vụ",
+    "Mất vé",
+    "Đặt chỗ trước",
+  ]) {
+    assert.ok(html.includes(required), required)
+  }
+  for (const forbidden of [
+    "Xuất SAP TEMP DO",
+    "parking-tabs",
+    "revenue-summary-view-bar",
+    "Ghi nhận tiền thừa",
+    "Biên bản tiền thừa",
+    "Chi tiết theo ca / ngày",
+    "Khoản thu ngoài lượt",
+    "Phiếu thu cấp thẻ",
+    "Điều chỉnh sau chốt",
+    "Hôm nay",
+    "Ngày gần nhất",
+    "7 ngày trước",
+    "Tháng này",
+    "Đang gồm ca đang chạy",
+    "Chưa khai báo đủ mã SAP",
+    "revenue-accounting-footnote",
+    "Tải báo cáo doanh thu",
+    "Xuất dữ liệu SAP",
+    "VSmartPay (₫)",
+    ">Chốt kỳ<",
+    ">Chưa chốt<",
+    ">Đã chốt<",
+    ">Chốt ca<",
+  ]) {
+    assert.ok(!html.includes(forbidden), `must not render legacy or removed UI: ${forbidden}`)
+  }
 })
 
 test("Tra cứu lượt xe merges trip revenue reconciliation while routing non-trip revenue to Doanh thu tổng hợp", () => {
@@ -348,7 +398,7 @@ test("Tra cứu lượt xe merges trip revenue reconciliation while routing non-
   }
 })
 
-test("Accounting Form builds service lines, Tổng dịch vụ, Mất vé, Đặt chỗ trước, Tiền thừa (SOS App / CMS), and Tổng with exact balance", () => {
+test("Accounting Form builds 17-column service lines, Tổng dịch vụ, Mất vé, Đặt chỗ trước, accumulatedChange, and Tổng with exact balance", () => {
   const accounting = load("revenue-accounting")
   const { withRevenueDemo } = load("revenue-demo")
   const settings = readSettings()
@@ -356,6 +406,12 @@ test("Accounting Form builds service lines, Tổng dịch vụ, Mất vé, Đặ
   const state = withRevenueDemo(revenue.initialRevenueState(), now, settings)
   const trips = seedTrips("2026-11-25")
   const ledger = revenue.buildLedger(trips, settings, state)
+
+  // Empty input returns [] and renders production empty message
+  assert.deepEqual(accounting.buildRevenueAccountingForm([]), [])
+  const { RevenueAccountingTable } = load("RevenueAccountingTable")
+  const emptyHtml = renderToStaticMarkup(React.createElement(RevenueAccountingTable, { lines: [] }))
+  assert.ok(emptyHtml.includes("Không có doanh thu trong khoảng thời gian đã chọn"))
 
   // Default window: T-1 07:00 -> today 07:00
   const cutoff = state.demoAnchor // 2026-11-24
@@ -365,9 +421,10 @@ test("Accounting Form builds service lines, Tổng dịch vụ, Mất vé, Đặ
   assert.equal(accounting.windowIncludesRunningShift(defaultWin, cutoff), false)
 
   const scoped = accounting.filterLedgerByWindow(ledger, ["A", "B", "C"], "", defaultWin, parking.demoAccess, now)
-  const lines = accounting.buildRevenueAccountingForm(scoped)
+  const prior = accounting.filterLedgerBeforeWindow(ledger, ["A", "B", "C"], "", defaultWin, parking.demoAccess)
+  const lines = accounting.buildRevenueAccountingForm(scoped, prior)
 
-  // Verify line ordering: SERVICE (1..n) -> SERVICE_TOTAL -> LOST_CARD -> RESERVATION [-> CARD_ISSUANCE] -> TOTAL
+  // Verify line ordering: SERVICE (1..n) -> SERVICE_TOTAL -> LOST_CARD -> RESERVATION -> TOTAL
   const serviceLines = lines.filter((line) => line.lineType === "SERVICE")
   assert.ok(serviceLines.length >= 2, "at least two service plan lines")
   serviceLines.forEach((line, idx) => assert.equal(line.index, idx + 1))
@@ -382,24 +439,49 @@ test("Accounting Form builds service lines, Tổng dịch vụ, Mất vé, Đặ
   assert.ok(serviceTotal && lostCard && reservation && total)
   assert.equal(serviceTotal.index, 0)
   assert.equal(lostCard.index, serviceLines.length + 1)
+  assert.equal(lostCard.revenue, 0, "LOST_CARD has revenue = 0")
   assert.equal(reservation.index, serviceLines.length + 2)
   assert.equal(total.index, 0)
 
-  // Reservation is paid via VSmartPay (Ví) and excluded from SERVICE_TOTAL but included in TOTAL
+  // Reservation maps to bank (Chuyển khoản), excluded from SERVICE_TOTAL, included in TOTAL
   assert.ok(reservation.quantity > 0 && reservation.revenue > 0)
-  assert.equal(reservation.wallet, reservation.revenue)
+  assert.equal(reservation.bank, reservation.revenue)
   assert.equal(reservation.cash, 0)
+  assert.equal(reservation.payoo, 0)
   assert.equal(reservation.totalPaid, reservation.revenue)
 
-  // Excess cash from bàn thẻ / SOS App / CMS appears under Tiền thừa without altering revenue
-  assert.ok(total.excess > 0, "demo includes excess cash records")
+  // Balance equations + accumulatedChange >= arisingChange
+  assert.ok(total.arisingChange > 0, "demo includes arisingChange (excess cash)")
+  assert.ok(total.accumulatedChange >= total.arisingChange, "accumulatedChange accumulates prior arisingChange")
   for (const line of lines) {
-    assert.equal(line.totalPaid, line.cash + line.qr + line.wallet + line.vinclub + line.voucher, line.serviceName)
-    assert.equal(line.revenue, line.totalPaid + line.lost - line.excess, line.serviceName)
-    assert.equal(line.revenue, line.gross - line.reduction, line.serviceName)
+    assert.equal(
+      line.totalPaid,
+      line.cash +
+        line.vpoint +
+        line.payoo +
+        line.bank +
+        line.paymentCard +
+        line.usedChange +
+        line.vfDiscount +
+        line.voucherDiscount +
+        line.manualVoucherDiscount,
+      line.serviceName,
+    )
+    if (line.lineType === "SERVICE" || line.lineType === "SERVICE_TOTAL") {
+      assert.equal(line.arisingChange, line.totalPaid - line.revenue - line.usedChange, line.serviceName)
+    }
   }
 
-  // Exact scenario from requirement: 10k fee + 20k cash => 10k excess via SOS App
+  // Export hides Số lượng & Doanh thu on TOTAL row only
+  const exportedRows = accounting.accountingFormExportRows(lines)
+  const exportedServiceTotal = exportedRows.find((r) => r["Dịch vụ"] === "Tổng dịch vụ")
+  const exportedTotal = exportedRows.find((r) => r["Dịch vụ"] === "Tổng")
+  assert.equal(exportedServiceTotal["Số lượng (A)"], serviceTotal.quantity)
+  assert.equal(exportedServiceTotal["Doanh thu (B) (₫)"], serviceTotal.revenue)
+  assert.equal(exportedTotal["Số lượng (A)"], "")
+  assert.equal(exportedTotal["Doanh thu (B) (₫)"], "")
+
+  // Exact scenario: 10k fee + 20k cash => 10k arisingChange, plus 60k negative ticket => 100k face value excluded from revenue/totalPaid
   const minimalState = {
     ...revenue.initialRevenueState(),
     excessRecords: [
@@ -431,6 +513,18 @@ test("Accounting Form builds service lines, Tổng dịch vụ, Mất vé, Đặ
         payments: [{ id: "GD-10K", at: parking.dayStart("2026-11-24") + 9 * 60, method: "Tiền mặt", amount: 10000, status: "Thành công" }],
       },
       {
+        id: "TRIP-NEG-60K",
+        site: "A:0",
+        vehicle: "Ô tô",
+        at: parking.dayStart("2026-11-24") + 9 * 60 + 10,
+        source: "VA",
+        count: 1,
+        price: 60000,
+        discounts: [],
+        payments: [],
+        voucher: { code: "VA-1", unit: "A-DV1", amount: 60000, negative: true },
+      },
+      {
         id: "DC-20K",
         site: "A:0",
         vehicle: "Ô tô",
@@ -446,22 +540,32 @@ test("Accounting Form builds service lines, Tổng dịch vụ, Mất vé, Đặ
   const minimalLedger = revenue.buildLedger([], settings, minimalState)
   const minimalForm = accounting.buildRevenueAccountingForm(minimalLedger)
   const bikeLine = minimalForm.find((line) => line.serviceName === "Vãng lai xe máy")
+  const carLine = minimalForm.find((line) => line.serviceName === "Vãng lai ô tô")
   const resLine = minimalForm.find((line) => line.lineType === "RESERVATION")
   const grand = minimalForm.find((line) => line.lineType === "TOTAL")
   assert.equal(bikeLine.quantity, 1)
   assert.equal(bikeLine.revenue, 10000)
   assert.equal(bikeLine.cash, 20000)
   assert.equal(bikeLine.totalPaid, 20000)
-  assert.equal(bikeLine.excess, 10000)
+  assert.equal(bikeLine.arisingChange, 10000)
+  assert.equal(bikeLine.accumulatedChange, 10000)
+  assert.equal(carLine.manualVoucherDiscount, 60000)
+  assert.equal(carLine.manualVoucherAmount, 100000)
+  assert.equal(carLine.revenue, 60000)
+  assert.equal(carLine.totalPaid, 60000)
+  assert.equal(carLine.arisingChange, 0)
   assert.equal(resLine.quantity, 1)
   assert.equal(resLine.revenue, 20000)
-  assert.equal(resLine.qr, 20000)
-  assert.equal(grand.revenue, 30000)
+  assert.equal(resLine.bank, 20000)
+  assert.equal(resLine.totalPaid, 20000)
+  assert.equal(grand.revenue, 90000)
   assert.equal(grand.cash, 20000)
-  assert.equal(grand.qr, 20000)
-  assert.equal(grand.totalPaid, 40000)
-  assert.equal(grand.excess, 10000)
-  assert.equal(grand.revenue, grand.totalPaid + grand.lost - grand.excess)
+  assert.equal(grand.bank, 20000)
+  assert.equal(grand.manualVoucherDiscount, 60000)
+  assert.equal(grand.manualVoucherAmount, 100000)
+  assert.equal(grand.totalPaid, 100000)
+  assert.equal(grand.arisingChange, 10000)
+  assert.equal(grand.accumulatedChange, 10000)
 })
 
 test("Summary time filter supports date-time ranges >31 days, running shift window, and live RevenueClose rendering", () => {
@@ -493,12 +597,13 @@ test("Summary time filter supports date-time ranges >31 days, running shift wind
   const ledger = revenue.buildLedger(trips, settings, state)
   assert.equal(accounting.windowIncludesRunningShift(morning, cutoff), true)
   const liveRows = accounting.filterLedgerByWindow(ledger, ["A", "B", "C"], "", morning, parking.demoAccess, now)
-  const liveForm = accounting.buildRevenueAccountingForm(liveRows)
+  const livePrior = accounting.filterLedgerBeforeWindow(ledger, ["A", "B", "C"], "", morning, parking.demoAccess)
+  const liveForm = accounting.buildRevenueAccountingForm(liveRows, livePrior)
   assert.ok(liveForm.find((line) => line.lineType === "RESERVATION").quantity > 0, "live shift has reservations")
-  assert.ok(liveForm.find((line) => line.lineType === "TOTAL").excess > 0, "live shift has excess cash records")
+  assert.ok(liveForm.find((line) => line.lineType === "TOTAL").arisingChange > 0, "live shift has excess cash records")
 
-  // Render RevenueClose in default (accounting), shifts, and excess views
-  const renderClose = (search) =>
+  // Render RevenueClose single-lot mode with live running shift
+  const renderClose = (search, site = "B:0") =>
     renderToStaticMarkup(
       React.createElement(RevenueClose, {
         state,
@@ -506,7 +611,7 @@ test("Summary time filter supports date-time ranges >31 days, running shift wind
         parking: settings,
         trips,
         access: parking.demoAccess,
-        filter: { estate: "", site: "", vehicle: "", start: cutoff, end: cutoff },
+        filter: { estate: "", site, vehicle: "", start: cutoff, end: cutoff },
         cutoff,
         actor: "Admin Local",
         params: new URLSearchParams(search),
@@ -519,20 +624,19 @@ test("Summary time filter supports date-time ranges >31 days, running shift wind
       }),
     )
 
-  const accountingHtml = renderClose({ fromTime: morning.from, toTime: morning.to })
+  const accountingHtml = renderClose({ site: "B:0", fromTime: morning.from, toTime: morning.to }, "B:0")
   for (const text of [
-    "Hình thức thanh toán &amp; công nợ",
-    "Tổng hợp &amp; đối soát",
+    "Hình thức thanh toán",
+    "Tồn",
     "Tổng dịch vụ",
     "Mất vé",
     "Đặt chỗ trước",
-    "Tiền thừa (₫)",
-    "VSmartPay (₫)",
-    "Hôm nay",
-    "Ngày gần nhất",
-    "7 ngày trước",
-    "Tháng này",
-    "Đang gồm ca đang chạy",
+    "Vé âm (trừ phí)",
+    "Vé âm (mệnh giá)",
+    "Tiền thừa phát sinh",
+    "Tiền thừa luỹ kế",
+    "Thời gian: ",
+    "Bộ lọc",
   ]) {
     assert.ok(accountingHtml.includes(text), text)
   }
@@ -543,20 +647,19 @@ test("Summary time filter supports date-time ranges >31 days, running shift wind
     "Biên bản tiền thừa",
     "Chi tiết theo ca / ngày",
     "Phiếu kế toán (theo gói dịch vụ)",
-    "Vpoint",
-    "Payoo",
-    "Thẻ thanh toán",
-    "Tiền thừa lũy kế",
-    "Tiền thừa sử dụng",
-    "Chuyển khoản",
-    ">Ví (₫)<",
+    "Hôm nay",
+    "Ngày gần nhất",
+    "7 ngày trước",
+    "Tháng này",
+    "Đang gồm ca đang chạy",
+    "VSmartPay (₫)",
   ]) {
     assert.ok(!accountingHtml.includes(forbidden), `must not render removed or legacy UI: ${forbidden}`)
   }
 
-  // Verify live DC reservation pays through VSmartPay (Ví) and summaryShiftRow reports Mất thẻ + VSmartPay (for Excel export)
+  // Verify live DC reservation pays through bank (Chuyển khoản) and summaryShiftRow reports Mất thẻ + VSmartPay (for Excel export)
   const liveResLine = liveForm.find((line) => line.lineType === "RESERVATION")
-  assert.equal(liveResLine.wallet, liveResLine.revenue, "Đặt chỗ trước demo pays via VSmartPay (Ví)")
+  assert.equal(liveResLine.bank, liveResLine.revenue, "Đặt chỗ trước maps to Chuyển khoản (bank)")
 
   const mtRow = ledger.find((row) => row.source === "MT")
   assert.ok(mtRow, "demo includes Mất thẻ ledger row")
@@ -727,13 +830,15 @@ test("ZFI014 71-TTTM VCR export matches official template colors, merges, T-2 fa
   assert.equal(tempDoFree[5][6], 1)
 })
 
-test("Revenue screen for revenue-close renders zero tabs and exports ZFI014 in 1 click for filtered scope", () => {
+test("Revenue screen for revenue-close supports dual-scope Company/Region consolidated view (with SAP TEMP DO + Excel) and single-lot 17-column view", () => {
   const state = revenue.initialRevenueState()
   const settings = readSettings()
   const trips = seedTrips("2026-11-19")
   const ledger = revenue.buildLedger(trips, settings, state)
   const RevenueScreenView = load("Revenue").default
-  const screenHtml = renderToStaticMarkup(
+
+  // 1. Revenue shell displays Báo cáo breadcrumb + consolidated description, and RevenueClose renders consolidated view
+  const shellHtml = renderToStaticMarkup(
     React.createElement(RevenueScreenView, {
       screen: "revenue-close",
       params: new URLSearchParams({ estate: "A", closeTab: "non-trip", summaryView: "shifts", entryPanel: "history" }),
@@ -750,21 +855,123 @@ test("Revenue screen for revenue-close renders zero tabs and exports ZFI014 in 1
       openParking() {},
     }),
   )
-  assert.ok(screenHtml.includes("Doanh thu tổng hợp"))
-  assert.ok(!screenHtml.includes("parking-tabs"), "revenue-close page has zero top-level tabs")
-  assert.ok(!screenHtml.includes("revenue-summary-view-bar"), "revenue-close page has zero nested sub-tabs")
-  assert.ok(!screenHtml.includes("Khoản thu ngoài lượt"))
-  assert.ok(!screenHtml.includes("Phiếu thu cấp thẻ"))
-  assert.ok(!screenHtml.includes("Điều chỉnh sau chốt"))
-  assert.ok(!screenHtml.includes("Biên bản tiền thừa"))
+  assert.ok(shellHtml.includes("Báo cáo"))
+  assert.ok(shellHtml.includes("Doanh thu tổng hợp"))
+  assert.ok(
+    shellHtml.includes(
+      "Tổng hợp doanh thu vãng lai theo phân cấp Công ty → Vùng → TTTM/Bãi xe. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem Phiếu kế toán chi tiết (17 cột).",
+    ),
+  )
+  assert.ok(!shellHtml.includes("parking-tabs"), "revenue-close page has zero top-level tabs")
+  assert.ok(!shellHtml.includes("revenue-summary-view-bar"), "revenue-close page has zero nested sub-tabs")
 
-  // Verify 1-click SAP export directly invokes exportFile without opening a dialog
+  const consolidatedHtml = renderToStaticMarkup(
+    React.createElement(RevenueClose, {
+      state,
+      ledger,
+      parking: settings,
+      trips,
+      access: parking.demoAccess,
+      filter: { estate: "A", site: "", vehicle: "", start: "2026-11-18", end: "2026-11-18" },
+      cutoff: "2026-11-18",
+      actor: "Admin Local",
+      params: new URLSearchParams({ estate: "A" }),
+      update() {},
+      navigate() {},
+      exportFile() {},
+      save() { return true },
+      notify() {},
+      operations: load("operations-model").seedOperations(),
+    }),
+  )
+  for (const required of [
+    "Xuất SAP TEMP DO",
+    "Tải xuống Excel",
+    "Doanh thu thực tế (gồm Vé âm)",
+    "Tiền mặt + QR (nộp SAP)",
+    "Vé âm (công nợ)",
+    "Tiền thừa &amp; Mất gãy",
+    "Theo Vùng",
+    "Theo Mô hình",
+    "Phẳng",
+    "Mô hình",
+    "Mã TTTM",
+    "Tên TTTM / Bãi xe",
+    "Ngày báo cáo",
+    "Số HĐ",
+    "DT vãng lai (thẻ từ &amp; vé giấy)",
+    "Giảm trừ Vinpearl",
+    "Vé âm",
+    "Tiền thừa",
+    "Mất gãy",
+    "Tổng tiền mặt",
+    "Tổng tiền QR code",
+    "Tiền mặt + QR",
+    "DT phải thu (không Vé âm)",
+    "DT thực tế (gồm Vé âm)",
+    "Tổng cộng",
+  ]) {
+    assert.ok(consolidatedHtml.includes(required), required)
+  }
+
+  // 2. Region filter with 1 matching lot MUST stay in consolidated view (never auto-drop to single-lot)
+  const regionHtml = renderToStaticMarkup(
+    React.createElement(RevenueClose, {
+      state,
+      ledger,
+      parking: settings,
+      trips,
+      access: parking.demoAccess,
+      filter: { estate: "", site: "", vehicle: "", start: "2026-11-18", end: "2026-11-18" },
+      cutoff: "2026-11-18",
+      actor: "Admin Local",
+      params: new URLSearchParams({ region: "KEY-VMM-VCC" }),
+      update() {},
+      navigate() {},
+      exportFile() {},
+      save() { return true },
+      notify() {},
+      operations: load("operations-model").seedOperations(),
+    }),
+  )
+  assert.ok(regionHtml.includes("Vùng: Vùng VMM/VCC trọng điểm"), "shows Region filter chip")
+  assert.ok(regionHtml.includes("Xuất SAP TEMP DO"), "region view keeps Xuất SAP TEMP DO")
+  assert.ok(regionHtml.includes("Tải xuống Excel"), "region view keeps Tải xuống Excel")
+  assert.ok(regionHtml.includes("421021"), "includes Smart City (B:1) in KEY-VMM-VCC")
+  assert.ok(!regionHtml.includes("421020"), "excludes Ocean Park (B:0) outside KEY-VMM-VCC")
+  assert.ok(!regionHtml.includes("Quay lại tổng hợp Vùng / Công ty"), "stays in consolidated mode when site is unselected")
+
+  // 3. Single-lot view (site=B:0) renders production CMS FE 17-column description & no SAP TEMP DO button
+  const singleLotShellHtml = renderToStaticMarkup(
+    React.createElement(RevenueScreenView, {
+      screen: "revenue-close",
+      params: new URLSearchParams({ site: "B:0" }),
+      access: parking.demoAccess,
+      model: { trips, settings, exportFile() {} },
+      state,
+      save() { return true },
+      update() {},
+      navigate() {},
+      operations: load("operations-model").seedOperations(),
+      home() {},
+      notify() {},
+      onDirty() {},
+      openParking() {},
+    }),
+  )
+  assert.ok(
+    singleLotShellHtml.includes(
+      "Phiếu kế toán doanh thu cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Gồm cả ca đang chạy, tính đến thời điểm xem; bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng.",
+    ),
+  )
+
+  // 4. Verify 1-click SAP TEMP DO export & Excel export in consolidated view
   const capturedButtons = []
   const origCreate = React.createElement
   const origJsx = jsx.jsx
   const origJsxs = jsx.jsxs
   const inspectBtn = (type, props) => {
-    if (type && props?.onClick && props?.variant === "primary") capturedButtons.push(props)
+    if (type && props?.onClick) capturedButtons.push(props)
   }
   const exported = []
   try {
@@ -794,10 +1001,165 @@ test("Revenue screen for revenue-close renders zero tabs and exports ZFI014 in 1
     jsx.jsx = origJsx
     jsx.jsxs = origJsxs
   }
-  const sapBtn = capturedButtons.find((btn) => renderToStaticMarkup(React.createElement("span", null, btn.children)).includes("Xuất dữ liệu SAP"))
-  assert.ok(sapBtn, "Xuất dữ liệu SAP button exists")
+  const sapBtn = capturedButtons.find((btn) => renderToStaticMarkup(React.createElement("span", null, btn.children)).includes("Xuất SAP TEMP DO"))
+  const excelBtn = capturedButtons.find((btn) => renderToStaticMarkup(React.createElement("span", null, btn.children)).includes("Tải xuống Excel"))
+  assert.ok(sapBtn, "Xuất SAP TEMP DO button exists")
+  assert.ok(excelBtn, "Tải xuống Excel button exists")
   sapBtn.onClick()
-  assert.equal(exported.length, 1, "Xuất dữ liệu SAP triggers direct 1-click export")
-  assert.equal(exported[0].name, "ZFI014_18112026")
+  assert.equal(exported.length, 1, "Xuất SAP TEMP DO triggers direct 1-click export")
+  assert.equal(exported[0].name, "ZFI014_TEMP_DO_18112026")
   assert.equal(exported[0].wb["3.TEMP DO"].rows.length, 5 + 3, "Exports only filtered estate A (1 doc = 3 lines + 5 header rows)")
+  excelBtn.onClick()
+  assert.equal(exported.length, 2, "Tải xuống Excel triggers direct export")
+  assert.equal(exported[1].name, "BaoCaoDoanhThuTongHop_18112026")
+  assert.ok(exported[1].wb.BaoCaoDoanhThuTongHop)
+  assert.ok(exported[1].wb.TongHopTheoVung)
+})
+
+test("Consolidated revenue model and styled Excel workbook match uploaded template structure and reconcile algebraically", () => {
+  const accounting = load("revenue-accounting")
+  const consolidated = load("revenue-consolidated")
+  const { withRevenueDemo } = load("revenue-demo")
+  const settings = readSettings()
+  const now = parking.dayStart("2026-11-25") + 10 * 60 + 30
+  const state = withRevenueDemo(revenue.initialRevenueState(), now, settings)
+  const trips = seedTrips("2026-11-25")
+  const ledger = revenue.buildLedger(trips, settings, state)
+  const win = accounting.defaultSummaryWindow(state.demoAnchor)
+  const sites = parking.allowedSites(parking.demoAccess)
+  const scoped = accounting.filterLedgerByWindow(ledger, ["A", "B", "C"], "", win, parking.demoAccess, now)
+
+  const result = consolidated.buildConsolidatedRevenueRows({
+    scopedLedger: scoped,
+    sites,
+    state,
+    days: [state.demoAnchor],
+    cutoff: state.demoAnchor,
+  })
+  assert.equal(result.rows.length, 9)
+
+  // Every row reconciles exactly with cashAndQr === receivableExclNegative and cross-checks against buildRevenueAccountingForm
+  for (const row of result.rows) {
+    assert.equal(row.cashAndQr, row.cashTotal + row.qrTotal, row.siteId)
+    assert.equal(
+      row.receivableExclNegative,
+      row.transientRevenue -
+        row.vinpearlDeduction -
+        row.negativeTicket +
+        row.excessCash +
+        row.lostCardFee +
+        row.kioskTopup -
+        row.kioskRefund,
+      row.siteId,
+    )
+    assert.equal(row.cashAndQr, row.receivableExclNegative, row.siteId)
+    assert.equal(row.actualRevenueInclNegative, row.receivableExclNegative + row.negativeTicket, row.siteId)
+  }
+  assert.equal(result.totals.cashAndQr, result.totals.receivableExclNegative)
+  assert.equal(result.totals.actualRevenueInclNegative, result.totals.receivableExclNegative + result.totals.negativeTicket)
+
+  // Group subtotals sum back to grand total
+  const regionGroups = consolidated.groupConsolidatedRows(result.rows, "region")
+  assert.equal(
+    regionGroups.reduce((sum, group) => sum + group.totals.actualRevenueInclNegative, 0),
+    result.totals.actualRevenueInclNegative,
+  )
+  const modelGroups = consolidated.groupConsolidatedRows(result.rows, "model")
+  assert.equal(
+    modelGroups.reduce((sum, group) => sum + group.totals.cashAndQr, 0),
+    result.totals.cashAndQr,
+  )
+
+  // Serialize Excel workbook via workbookBytes and inspect with XLSX
+  const wb = consolidated.buildConsolidatedExcelWorkbook({
+    rows: result.rows,
+    totals: result.totals,
+    estates: ["A", "B", "C"],
+    regions: [],
+    sites: [],
+    window: win,
+    actor: "Admin Local",
+    exportedAt: now,
+  })
+  const bytes = workbook.workbookBytes(wb)
+  const parsed = XLSX.read(bytes, { type: "array", cellFormula: true })
+  const sheet = parsed.Sheets.BaoCaoDoanhThuTongHop
+  assert.ok(sheet, "BaoCaoDoanhThuTongHop sheet exists")
+  assert.ok(parsed.Sheets.TongHopTheoVung, "TongHopTheoVung sheet exists")
+  assert.ok(parsed.Sheets.ThongTin, "ThongTin sheet exists")
+
+  const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" })
+  assert.deepEqual(aoa[0], [...consolidated.CONSOLIDATED_EXCEL_HEADERS], "Exact 20 column headers A..T")
+  assert.equal(aoa.length, 1 + 9 + 1, "1 header + 9 site rows + 1 total row")
+  assert.equal(sheet.R2.f, "P2+Q2")
+  assert.equal(sheet.S2.f, "I2-J2-K2+L2+M2+N2-O2")
+  assert.equal(sheet.T2.f, "S2+K2")
+  assert.equal(sheet.T11.f, "SUM(T2:T10)")
+
+  // Verify merged Mo Hinh cells and yellow header fill in XML
+  const cfb = XLSX.CFB.read(new Uint8Array(bytes), { type: "array" })
+  const stylesXml = Buffer.from(XLSX.CFB.find(cfb, "/xl/styles.xml").content).toString("utf8")
+  const sheet1Xml = Buffer.from(XLSX.CFB.find(cfb, "/xl/worksheets/sheet1.xml").content).toString("utf8")
+  assert.ok(stylesXml.includes("FFFFFF00"), "Yellow header fill")
+  assert.ok(stylesXml.includes("#,##0;(#,##0);-"), "Accounting number format")
+  assert.ok(sheet1Xml.includes("<mergeCell ref="), "Merged Mo Hinh cells")
+})
+
+test("RevenueSummaryFilters renders Công ty/Vùng/Bãi xe chips, preserves period on Xóa tất cả, and supports single-company lock", () => {
+  const RevenueSummaryFilters = load("RevenueSummaryFilters").default
+  const updates = []
+  const captured = []
+  const origJsx = jsx.jsx
+  const origJsxs = jsx.jsxs
+  const inspect = (type, props) => {
+    if (type && props?.onClick) captured.push(props)
+  }
+  let html = ""
+  try {
+    jsx.jsx = (type, props, key) => { inspect(type, props); return origJsx(type, props, key) }
+    jsx.jsxs = (type, props, key) => { inspect(type, props); return origJsxs(type, props, key) }
+    html = renderToStaticMarkup(
+      React.createElement(RevenueSummaryFilters, {
+        estate: "A",
+        region: "KEY-VMM-VCC",
+        site: "A:0",
+        from: "2026-11-17T07:00",
+        to: "2026-11-18T07:00",
+        cutoff: "2026-11-18",
+        access: parking.demoAccess,
+        update(patch) { updates.push(patch) },
+      }),
+    )
+  } finally {
+    jsx.jsx = origJsx
+    jsx.jsxs = origJsxs
+  }
+  assert.ok(html.includes("Thời gian: 17/11/2026 07:00 – 18/11/2026 07:00"))
+  assert.ok(html.includes('aria-label="Bộ lọc (3)"'))
+  assert.ok(html.includes("Công ty:"))
+  assert.ok(html.includes("Vùng:"))
+  assert.ok(html.includes("Bãi xe:"))
+  const clearAllBtn = captured.find((btn) => btn.className === "vp-active-clear-all")
+  assert.ok(clearAllBtn, "Xóa tất cả button exists")
+  clearAllBtn.onClick()
+  assert.deepEqual(updates[0], { estate: null, region: null, site: null, page: null }, "Xóa tất cả clears scope only and keeps period")
+
+  const removeRegionBtn = captured.find((btn) => typeof btn["aria-label"] === "string" && btn["aria-label"].startsWith("Bỏ lọc Vùng:"))
+  assert.ok(removeRegionBtn)
+  removeRegionBtn.onClick()
+  assert.deepEqual(updates[1], { region: null, page: null }, "Removing Vùng keeps Công ty, Bãi xe and period")
+
+  const lockedHtml = renderToStaticMarkup(
+    React.createElement(RevenueSummaryFilters, {
+      estate: "A",
+      region: "",
+      site: "",
+      from: "2026-11-17T07:00",
+      to: "2026-11-18T07:00",
+      cutoff: "2026-11-18",
+      access: { role: "manager", estate: "A" },
+      update() {},
+    }),
+  )
+  assert.ok(!lockedHtml.includes("Công ty:"), "Locked company is not rendered as removable chip")
 })

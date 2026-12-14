@@ -63,8 +63,6 @@ function CardChart({ index, description, detail, children, note, headerExtra }: 
     <Button variant="ghost" className="parking-chart-footer" onClick={detail}><Table2 size={15} />Xem số liệu chi tiết<ArrowUpRight size={15} /></Button>
   </section>
 }
-const compactMoney = (amount: number) => Math.abs(amount) >= 1e6
-  ? `${(amount / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} tr` : fmt(amount)
 const dayOfWeekBadge = (day: string) => {
   const dow = new Date(`${day}T00:00:00Z`).getUTCDay()
   if (dow === 0) return { label: "CN", weekend: true }
@@ -123,7 +121,8 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   const reviews = selected.filter((row) => row.discounts.some((item) => item.review)).length
   const debt = balances(ledger, selected, state, cutoff)
   const owed = debt.reduce((n, row) => n + row.remaining, 0)
-  const overdue = debt.reduce((n, row) => n + row.overdue, 0)
+  const totalDebtPaid = debt.reduce((n, row) => n + row.paid, 0)
+  const unpaidUnits = debt.filter((row) => row.remaining > 0).length
   const reportMonth = filter.end.slice(0, 7)
   const subs = subscriptionRevenue(reportMonth, filter, access)
   const subTotal = subscriptionRow("Tổng cộng", subs)
@@ -283,7 +282,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       onChange={(e) => setUnitFilter(e.target.value)} /></Field></div>
       <DataTable rows={rows} rowKey={(row) => row.id} data={debtRow}
         link={(row, column, value) => link(value, { label: `${row.name} · ${column}`, unit: row.id,
-          amount: column === "Đã trả (₫)" ? "debtPaid" : column === "Còn nợ (₫)" ? "debtRemaining" : column === "Quá hạn (₫)" ? "overdue" : "debt" })} /></>
+          amount: column === "Đã trả (₫)" ? "debtPaid" : column === "Còn nợ (₫)" ? "debtRemaining" : "debt" })} /></>
   }
   if (popup === 4) {
     const monthTotal = subscriptionRow(totalName, subsDetail)
@@ -302,7 +301,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   const kpis = [
     { label: "Doanh thu", amount: total.revenue, hint: `${fmt(total.count)} lượt tính doanh thu`, target: "trips" as const, drill: { source: "included", amount: "revenue" } },
     { label: "Đã thu", amount: total.paid, hint: `${percentage(total.paid, total.revenue)} doanh thu`, target: "trips" as const, drill: { source: "included", amount: "paid" } },
-    { label: "Còn nợ voucher", amount: owed, hint: `Quá hạn ${money(overdue)}`, target: "debt" as const, drill: { amount: "debtRemaining" } },
+    { label: "Còn nợ voucher", amount: owed, hint: total.debt > 0 ? `${fmt(unpaidUnits)} đơn vị còn nợ · đã trả ${percentage(totalDebtPaid, total.debt)}` : "Chưa phát sinh công nợ", target: "debt" as const, drill: { amount: "debtRemaining" } },
     { label: "Thất thu", amount: total.lost, hint: `${percentage(total.lost, total.revenue)} doanh thu`, target: "trips" as const, warning: true, drill: { source: "included", amount: "lost" } },
     { label: "Miễn / giảm", amount: discountTotal, hint: `${fmt(discountedCount)} lượt · ${discountGroups.length} nhóm chính sách`, target: "trips" as const, drill: { policy: "*", amount: "reduction" } },
     { label: "Doanh thu thuê bao", amount: subs.length ? Number(subTotal["Doanh thu (₫)"]) : null, hint: `Tháng ${reportMonth.split("-").reverse().join("/")} · ${fmt(subs.length)} thuê bao`, target: "close" as const, drill: { month: reportMonth, amount: "revenue" } },
@@ -383,21 +382,18 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
 
   const debtByType = [...groupRows(debt, (row) => row.type)]
     .map(([label, rows]) => {
-      const sum = (key: "paid" | "remaining" | "overdue") => rows.reduce((n, row) => n + row[key], 0)
-      return { label, rows, incurred: rows.reduce((n, row) => n + row.incurred, 0), paid: sum("paid"), remaining: sum("remaining"), inTerm: sum("remaining") - sum("overdue"), overdue: sum("overdue") }
+      const sum = (key: "paid" | "remaining") => rows.reduce((n, row) => n + row[key], 0)
+      return { label, rows, incurred: rows.reduce((n, row) => n + row.incurred, 0), paid: sum("paid"), remaining: sum("remaining") }
     })
   const knownDebtTypes = debtByType.filter((item) => item.label !== "Chưa xác định").sort((a, b) => b.incurred - a.incurred)
   const unknownDebt = debtByType.find((item) => item.label === "Chưa xác định")
-  const totalDebtPaid = debt.reduce((n, row) => n + row.paid, 0)
-  const totalDebtInTerm = Math.max(0, owed - overdue)
   const debtDonutItems = (knownDebtTypes.length ? knownDebtTypes : debtByType).map((item, index) => ({
     label: item.label,
     incurred: item.incurred,
     paid: item.paid,
     remaining: item.remaining,
-    overdue: item.overdue,
     color: debtTypeColors[index % debtTypeColors.length],
-    onDrill: (amount: "debt" | "debtPaid" | "debtRemaining" | "overdue") => go({ label: item.label, unitType: item.label, amount }),
+    onDrill: (amount: "debt" | "debtPaid" | "debtRemaining") => go({ label: item.label, unitType: item.label, amount }),
   }))
 
   const sortedSubItems = subs.length
@@ -508,23 +504,21 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
             action: () => go({ label: row.label, policy: row.codes.join("|"), amount: "reduction" }) }))} />
       </CardChart>
 
-      <CardChart index={3} description={`Phát sinh ${money(total.debt)} · còn nợ ${money(owed)}${overdue > 0 ? ` · quá hạn ${money(overdue)}` : ""}`}
+      <CardChart index={3} description={`Phát sinh ${money(total.debt)} · còn nợ ${money(owed)}`}
         note={unknownDebt ? <>Có <TextLink onClick={() => go({ label: "Chưa xác định đơn vị", unitType: "Chưa xác định", amount: "debt" })}>{money(unknownDebt.incurred)}</TextLink> công nợ voucher chưa xác định đơn vị nhận.</> : undefined}
         detail={() => open(3)}>
         <RevenueDebtDonut
           items={debtDonutItems}
           totalPaid={totalDebtPaid}
-          totalInTerm={totalDebtInTerm}
-          totalOverdue={overdue}
+          totalRemaining={owed}
           onSelectTotal={(amount) => go({ label: `Công nợ voucher · ${amount}`, amount })}
         />
         {debt.some((row) => row.remaining > 0) && <div className="revenue-top-debt">
-          <div className="revenue-top-debt-head"><span>ĐƠN VỊ CÒN NỢ NHIỀU NHẤT</span><span>CÒN NỢ / QUÁ HẠN</span></div>
+          <div className="revenue-top-debt-head"><span>ĐƠN VỊ CÒN NỢ NHIỀU NHẤT</span><span>CÒN NỢ</span></div>
           {debt.filter((row) => row.remaining > 0).slice(0, 3).map((row) => <div key={row.id}>
             <TextLink onClick={() => go({ label: row.name, unit: row.id, amount: "debtRemaining" })}>{row.name}</TextLink>
             <span className="revenue-top-debt-amounts">
               <TextLink onClick={() => go({ label: row.name, unit: row.id, amount: "debtRemaining" })}>{money(row.remaining)}</TextLink>
-              {row.overdue > 0 && <button type="button" className="revenue-overdue-pill" onClick={() => go({ label: `${row.name} · Quá hạn`, unit: row.id, amount: "overdue" })}>QH {compactMoney(row.overdue)}</button>}
             </span>
           </div>)}
         </div>}

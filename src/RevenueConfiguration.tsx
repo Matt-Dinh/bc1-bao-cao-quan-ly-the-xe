@@ -62,7 +62,6 @@ const auditFieldLabels: Record<string, string> = {
   hour: "Giờ bắt đầu ngày doanh thu",
   vat: "Thuế suất VAT",
   vatFrom: "VAT áp dụng từ",
-  overdue: "Ngưỡng quá hạn",
   mall: "Mã TTTM",
   company: "Mã công ty",
   branch: "Mã chi nhánh",
@@ -78,7 +77,6 @@ function formatAuditField(key: string, value: unknown): string {
   if (key === "active") return value ? "Hoạt động" : "Ngưng hoạt động"
   if (key === "from" || key === "until" || key === "vatFrom") return date(String(value))
   if (key === "vat") return `${value}%`
-  if (key === "overdue") return `${value} ngày`
   if (key === "sites" && Array.isArray(value)) {
     return value.length ? value.map((id) => siteById(String(id))?.label ?? String(id)).join(", ") : "Tất cả bãi"
   }
@@ -314,7 +312,11 @@ export function RevenueConfiguration({
     }
     const original = draft.original
     const value: Config = {
-      ...draft.value,
+      estate: draft.value.estate,
+      from: draft.value.from,
+      hour: draft.value.hour,
+      vat: draft.value.vat,
+      vatFrom: draft.value.vatFrom,
       mall: draft.value.mall.trim(),
       company: draft.value.company.trim(),
       branch: draft.value.branch.trim(),
@@ -329,13 +331,10 @@ export function RevenueConfiguration({
       !Number.isFinite(value.vat) ||
       value.vat < 0 ||
       value.vat > 100 ||
-      !Number.isInteger(value.overdue) ||
-      value.overdue < 1 ||
-      value.overdue > 365 ||
       ![value.mall, value.company, value.branch].every((item) => referencePattern.test(item)) ||
       !value.customer || value.customer.length > 50
     ) {
-      setError("Kiểm tra giờ bắt đầu, ngày hiệu lực từ ngày mai, VAT, ngưỡng quá hạn và mã SAP.")
+      setError("Kiểm tra giờ bắt đầu, ngày hiệu lực từ ngày mai, VAT và mã SAP.")
       return
     }
     if (
@@ -377,7 +376,6 @@ export function RevenueConfiguration({
     "Áp dụng từ": dateCell(row.from),
     "VAT (%)": `${row.vat}%`,
     "VAT áp dụng từ": dateCell(row.vatFrom),
-    "Ngưỡng quá hạn": `${row.overdue} ngày`,
     "Mã TTTM": row.mall || "Chưa khai báo",
     "Công ty": row.company || "Chưa khai báo",
     "Chi nhánh": row.branch || "Chưa khai báo",
@@ -979,7 +977,7 @@ export function RevenueConfiguration({
             ) : (
               <>
                 <div className="detail-section-heading">
-                  <Heading level={3}>Ngày doanh thu, thuế và công nợ</Heading>
+                  <Heading level={3}>Ngày doanh thu và thuế</Heading>
                 </div>
                 <div className="parking-form-grid">
                   <Field label="Giờ bắt đầu ngày doanh thu" required>
@@ -1024,15 +1022,6 @@ export function RevenueConfiguration({
                       min={tomorrow}
                       value={draft.value.vatFrom}
                       onChange={(e) => updateDraft({ vatFrom: e.target.value })}
-                    />
-                  </Field>
-                  <Field label="Ngưỡng quá hạn công nợ (ngày)" required>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={draft.value.overdue}
-                      onChange={(e) => updateDraft({ overdue: Number(e.target.value) })}
                     />
                   </Field>
                 </div>

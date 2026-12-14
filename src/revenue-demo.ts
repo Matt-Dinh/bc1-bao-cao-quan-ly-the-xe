@@ -217,7 +217,7 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
   }
   return { ...next, audit: merge(next.audit, [{ at: dayStart(anchor) + 960, actor, action: "Khởi tạo dữ liệu minh họa doanh thu và voucher", scope: "", detail: "Nguồn voucher, sử dụng, vé giấy, phiếu thu, thanh toán, chốt ca/kỳ và điều chỉnh minh họa." },
     ...next.configs.map((config) => ({ at: dayStart(shiftDay(anchor, -10)) + 540, actor: "Kế toán · Dữ liệu minh họa", action: "Sửa cấu hình doanh thu", scope: config.estate,
-      detail: JSON.stringify({ before: { ...config, overdue: 45 }, after: config }) })),
+      detail: JSON.stringify({ before: { ...config, hour: "06:00" }, after: config }) })),
     { at: dayStart(shiftDay(anchor, -8)) + 600, actor: "Ban vận hành · Dữ liệu minh họa", action: "Ngừng chính sách miễn / giảm", scope: "", detail: "DEMO-CS-OLD · Kết thúc đợt ưu đãi minh họa" },
   ], (row) => `${row.at}/${row.action}/${row.scope}`) }
 }

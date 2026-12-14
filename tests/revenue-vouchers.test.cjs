@@ -223,25 +223,25 @@ test("voucher pages keep their existing entry points without a replacement hub, 
   assert.throws(() => vouchers.issueVoucherSource(workspace(), draft("", { origin: "BILL", billAmount: 200000, paidAt: "2026-11-19" }), access, "Test", undefined, now), /loại nghiệp vụ/)
 })
 
-test("Voucher has four menus and invoice creation and edits highlight the invoice list", () => {
+test("Voucher has five production menus when creatable and highlights create vs invoice list", () => {
   const Navigation = load("VoucherNavigation").default
   const nav = load("voucher-navigation")
-  assert.deepEqual(nav.voucherPages.map((page) => page.title), ["Quản lý voucher hóa đơn", "Quản lý gian hàng", "Lịch sử voucher", "Báo cáo Voucher"])
+  assert.deepEqual(nav.voucherPages.map((page) => page.title), ["Quản lý voucher hoá đơn", "Quản lý gian hàng", "Lịch sử voucher", "Báo cáo voucher"])
   const calls = []
   controls = []
   const html = renderToStaticMarkup(React.createElement(Navigation, { active: true, params: new URLSearchParams({ voucherEdit: "SRC-EXISTING" }), canCreate: true,
     open(patch) { calls.push(patch) } }))
   assert.ok(html.includes('aria-label="Voucher"'))
   const items = controls.filter((control) => control.className?.split(" ").includes("subnav-item"))
-  assert.equal(items.length, 4)
-  assert.equal(items[0]["aria-current"], "page")
+  assert.equal(items.length, 5)
+  assert.equal(items[1]["aria-current"], "page")
   items.forEach((item) => item.onClick())
-  assert.deepEqual(calls, nav.voucherPages.map((page) => nav.voucherPageParams(page.id)))
-  assert.equal(nav.voucherPage(new URLSearchParams(calls[0])).id, "sources")
-  assert.deepEqual(nav.voucherPageParams("create"), { voucherTab: "sources", voucherEdit: "new" })
-  assert.equal(nav.voucherPage(new URLSearchParams(nav.voucherPageParams("create"))).id, "sources")
+  assert.deepEqual(calls, [nav.voucherPageParams("create"), ...nav.voucherPages.map((page) => nav.voucherPageParams(page.id))])
+  assert.equal(nav.voucherPage(new URLSearchParams(calls[1])).id, "sources")
+  assert.deepEqual(nav.voucherPageParams("create"), { voucherTab: "sources", voucherEdit: "new", merchantEdit: null })
+  assert.equal(nav.voucherNavItem(new URLSearchParams(nav.voucherPageParams("create"))), "create")
   assert.equal(nav.voucherPage(new URLSearchParams({ voucherTab: "history" })).title, "Lịch sử voucher")
-  assert.equal(nav.voucherPage(new URLSearchParams({ voucherTab: "report" })).title, "Báo cáo Voucher")
+  assert.equal(nav.voucherPage(new URLSearchParams({ voucherTab: "report" })).title, "Báo cáo voucher")
   const readOnly = renderToStaticMarkup(React.createElement(Navigation, { active: false, params: new URLSearchParams(), canCreate: false, open() {} }))
   assert.ok(!readOnly.includes("Tạo voucher"))
   assert.equal(revenue.revenueMenus.find((menu) => menu.id === "revenue-voucher").group, "Voucher")
@@ -348,8 +348,9 @@ test("issuance totals open the exact issued-code list, including canceled codes"
   assert.ok(html.includes("2 mã theo ngày cấp"))
 })
 
-test("revenue navigation consolidates Đối soát doanh thu out of sidebar and keeps debt under Voucher", () => {
-  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Quản lý doanh thu").map((item) => item.id), ["revenue-close"])
+test("revenue navigation consolidates Đối soát doanh thu out of sidebar and places Doanh thu tổng hợp under Báo cáo", () => {
+  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Quản lý doanh thu").map((item) => item.id), [])
+  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Báo cáo").map((item) => item.id), ["revenue-report", "revenue-close"])
   assert.equal(revenue.revenueMenus.find((item) => item.id === "revenue-debt").group, "Voucher")
   const Navigation = load("VoucherNavigation").default, calls = []
   controls = []
@@ -512,7 +513,8 @@ test("the complete demo is idempotent, preserves edits, and connects voucher use
   const owed = tables.balances(ledger, ledger, demo, demo.demoAnchor)
   assert.ok(owed.some((row) => row.remaining === 0 && row.paid > 0))
   assert.ok(owed.some((row) => row.remaining > 0 && row.paid > 0))
-  assert.ok(owed.some((row) => row.overdue > 0))
+  assert.ok(owed.every((row) => !("overdue" in row)))
+  assert.ok(demo.configs.every((row) => !("overdue" in row)))
   assert.ok(owed.some((row) => row.name === "Chưa xác định đơn vị"))
   assert.ok(demo.papers.some((row) => row.canceled))
   assert.ok(demo.receipts.some((row) => row.canceled))
@@ -540,4 +542,69 @@ test("multi-selection matches a union within each filter and an intersection bet
   const issued = vouchers.issuedVoucherCodes(state.voucherWorkspace, { ...filter, site: "" }, access, "NEGATIVE_TICKET|REIMBURSABLE")
   assert.ok(issued.length > 0)
   assert.ok(issued.every(({ source }) => ["A", "B"].includes(source.recipient.estate) && ["NEGATIVE_TICKET", "REIMBURSABLE"].includes(source.purpose)))
+})
+
+test("revenue settings and voucher debt omit payment-term overdue configuration and strip legacy overdue fields", () => {
+  const { RevenueConfiguration } = load("RevenueConfiguration")
+  const { RevenueDebt } = load("RevenueOperations")
+  const settings = readSettings()
+  const state = revenue.initialRevenueState()
+  const legacyState = {
+    ...state,
+    configs: state.configs.map((cfg) => ({ ...cfg, overdue: 45 })),
+  }
+  const normalized = revenue.configAt(legacyState, "A", "2026-11-25")
+  assert.equal("overdue" in normalized, false)
+
+  const configHtml = renderToStaticMarkup(React.createElement(RevenueConfiguration, {
+    policies: false,
+    state,
+    ledger: [],
+    parking: settings,
+    trips: [],
+    access,
+    filter: { estate: "", site: "", vehicle: "", start: "2026-11-19", end: "2026-11-25" },
+    cutoff: "2026-11-25",
+    actor: "Admin",
+    params: new URLSearchParams(),
+    update() {},
+    navigate() {},
+    exportFile() {},
+    save() { return true },
+    notify() {},
+    operations: load("operations-model").seedOperations(),
+    onDirty() {},
+  }))
+  assert.ok(!configHtml.includes("Ngưỡng quá hạn"))
+  for (const label of ["Giờ bắt đầu", "VAT (%)", "Mã TTTM", "Công ty", "Chi nhánh", "Số hợp đồng (Assignment)"]) {
+    assert.ok(configHtml.includes(label), label)
+  }
+
+  const { next, source, code } = issue("NEGATIVE_TICKET")
+  const row = revenue.buildLedger([], settings, {
+    ...state,
+    voucherWorkspace: vouchers.recordVoucherApplication(next, { id: "USE-DEBT", code: code.code, sourceId: source.id, tripId: "TRIP-TEST", site: "A:0", at: now + 60, status: "USED", amount: 60000 }),
+    demoCharges: [charge()],
+  })[0]
+  const debtHtml = renderToStaticMarkup(React.createElement(RevenueDebt, {
+    state,
+    ledger: [row],
+    parking: settings,
+    trips: [],
+    access,
+    filter: { estate: "", site: "", vehicle: "", start: "2026-11-19", end: "2026-11-25" },
+    cutoff: "2026-11-25",
+    actor: "Admin",
+    params: new URLSearchParams(),
+    update() {},
+    navigate() {},
+    exportFile() {},
+    save() { return true },
+    notify() {},
+    operations: load("operations-model").seedOperations(),
+  }))
+  assert.ok(!debtHtml.includes("Quá hạn"))
+  for (const col of ["Phát sinh (₫)", "Đã trả (₫)", "Còn nợ (₫)"]) {
+    assert.ok(debtHtml.includes(col), col)
+  }
 })

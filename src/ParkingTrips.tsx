@@ -1566,8 +1566,6 @@ export function ParkingTripList({
       receivable: "Còn phải thu",
       debtPaid: "Đã trả",
       debtRemaining: "Còn nợ",
-      overdue: "Quá hạn",
-      inTerm: "Trong hạn",
       receivedOrVoucher: "Tiền thực nhận và voucher",
     }[measure]) ??
     measure

@@ -24,8 +24,7 @@ export const measureOptions = [
   ...methods.map((method) => ({ value: `${method} (₫)`, label: `Tiền thu · ${method}` })),
   { value: "receivedOrVoucher", label: "Tiền thực nhận và voucher" },
   { value: "receivable", label: "Còn phải thu" }, { value: "debtPaid", label: "Voucher đã trả" },
-  { value: "debtRemaining", label: "Voucher còn nợ" }, { value: "inTerm", label: "Voucher trong hạn" },
-  { value: "overdue", label: "Voucher quá hạn" }, { value: "subPaid", label: "Thuê bao đã thu" },
+  { value: "debtRemaining", label: "Voucher còn nợ" }, { value: "subPaid", label: "Thuê bao đã thu" },
   { value: "subUnpaid", label: "Thuê bao chưa thu" },
 ]
 export const revenueLookupReset = Object.fromEntries(revenueLookupKeys.map((key) => [key, null]))
@@ -80,10 +79,9 @@ export function selectRevenueLookup(ledger: LedgerRow[], state: RevenueState, fi
       (!get("countOnly") || row.count > 0) && (!get("freeOnly") || row.source === "FREE") &&
       (!get("closeStatus") || closed === get("closeStatus"))
   })
-  const debtValues = ["debtPaid", "debtRemaining", "overdue", "inTerm"].includes(measure)
+  const debtValues = ["debtPaid", "debtRemaining"].includes(measure)
     ? new Map(balances(ledger, base, state, cutoff).flatMap((unit) => unit.amounts.map((item) => [item.row.id,
-      measure === "debtPaid" ? item.paid : measure === "overdue" ? item.overdue ? item.remaining : 0 :
-        measure === "inTerm" ? item.overdue ? 0 : item.remaining : item.remaining] as const))) : null
+      measure === "debtPaid" ? item.paid : item.remaining] as const))) : null
   const method = methods.findIndex((method) => `${method} (₫)` === measure)
   const valueFor = (row: LedgerRow) => {
     if (measure === "receivedOrVoucher") return row.collected + row.debt
