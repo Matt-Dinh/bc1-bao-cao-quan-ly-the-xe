@@ -13,7 +13,6 @@ import type { BehaviorArrival, BehaviorData, ReturningVehicle } from "./behavior
 import { siteById } from "./parking-model"
 import { anyEvent, noEvent } from "./behavior-lookup"
 
-export type Drill = (label: string, patch?: Record<string, string | null>) => void
 export const decimal = (value: number | null, precision = 1) => numberText(value, precision)
 export const percent = (value: number | null) => value === null ? "—" : `${decimal(value)}%`
 export const signed = (value: number | null, precision = 1) => value === null ? "—" : `${value > 0 ? "+" : ""}${decimal(value, precision)}`
@@ -30,8 +29,8 @@ export function BehaviorPanel({ title, note, actions, children }: { title: strin
     {children}
   </section>
 }
-export function Count({ n, label, drill, patch }: { n: number; label: string; drill: Drill; patch?: Parameters<Drill>[1] }) {
-  return n ? <TextLink label={`${label} · ${fmt(n)} lượt`} onClick={() => drill(label, patch)}>{fmt(n)}</TextLink> : "0"
+export function Count({ n }: { n: number }) {
+  return n ? fmt(n) : "0"
 }
 export function ThinSample({ n, children }: { n: number; children: ReactNode }) {
   if (n === 0 || n >= 30) return children
@@ -44,7 +43,7 @@ const classifications = ["Loại xe", "Sự kiện / Không sự kiện", "Loạ
 const splits = ["Không tách", "Công ty PnL", "Bãi xe"] as const
 type Classification = typeof classifications[number]
 type Split = typeof splits[number]
-type Breakdown = { label: string; rows: BehaviorArrival[]; patch: NonNullable<Parameters<Drill>[1]> }
+type Breakdown = { label: string; rows: BehaviorArrival[]; patch: Record<string, string | null> }
 function classify(rows: BehaviorArrival[], kind: Classification, guests: string[]): Breakdown[] {
   if (kind === "Sự kiện / Không sự kiện") return eventLabels.map((label, index) => ({
     label, rows: rows.filter((row) => includesEvent(row) === (index === 0)), patch: { bEvent: index ? noEvent : anyEvent },
@@ -68,8 +67,8 @@ type Summary = Breakdown & {
   kind: "total" | "group" | "category" | "delta"
   difference?: ReturnType<typeof arrivalStats>
 }
-export function ArrivalsReport({ data, guests, total, drill, classification, split }: {
-  data: BehaviorData; guests: string[]; total: string; drill: Drill; classification: string | null; split: string | null
+export function ArrivalsReport({ data, guests, total, classification, split }: {
+  data: BehaviorData; guests: string[]; total: string; classification: string | null; split: string | null
 }) {
   const kind = classifications.find((value) => value === classification) ?? classifications[0]
   const separation = splits.find((value) => value === split) ?? splits[0]
@@ -116,21 +115,20 @@ export function ArrivalsReport({ data, guests, total, drill, classification, spl
       : ratio ? percent(value) : decimal(value, 0)
     return <ThinSample n={row.difference ? Math.min(row.stats.n, row.difference.n) : row.stats.n}>{text}</ThinSample>
   }
-  const extreme = (row: Summary, value: number | null, label: string) => isDelta(row) || value === null ? "—" :
-    <TextLink label={`${label} · ${value} phút`} onClick={() => drill(`${row.label} · ${label} (${value} phút)`, { ...row.patch, bExact: String(value) })}>{fmt(value)}</TextLink>
+  const extreme = (row: Summary, value: number | null) => isDelta(row) || value === null ? "—" : fmt(value)
   const columns: TableColumn<Summary>[] = [
     { label: "Nhóm", cell: (row) => row.kind === "group" ?
       <button type="button" className="behavior-expand" aria-expanded={expanded.includes(row.key)}
         onClick={() => setExpanded((current) => current.includes(row.key) ? current.filter((key) => key !== row.key) : [...current, row.key])}>
         {expanded.includes(row.key) ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{row.label}
       </button> : row.label },
-    { label: "Lượt đến", numeric: true, cell: (row) => isDelta(row) ? "—" : <Count n={row.stats.count} label={`${row.label} · Lượt đến`} drill={drill} patch={row.patch} /> },
+    { label: "Lượt đến", numeric: true, cell: (row) => isDelta(row) ? "—" : <Count n={row.stats.count} /> },
     { label: "Tỷ trọng", numeric: true, cell: (row) => isDelta(row) ? "—" : percent(proportion(row.stats.count, row.parent)) },
-    { label: "Có lưu trú", numeric: true, cell: (row) => isDelta(row) ? "—" : <Count n={row.stats.n} label={`${row.label} · Có lưu trú`} drill={drill} patch={{ ...row.patch, bDuration: "eligible" }} /> },
+    { label: "Có lưu trú", numeric: true, cell: (row) => isDelta(row) ? "—" : <Count n={row.stats.n} /> },
     { label: "TB (phút)", numeric: true, cell: (row) => measure(row, "average") },
     { label: "Trung vị (phút)", numeric: true, cell: (row) => measure(row, "median") },
-    { label: "Ngắn nhất", numeric: true, cell: (row) => extreme(row, row.stats.min, "Lưu trú ngắn nhất") },
-    { label: "Dài nhất", numeric: true, cell: (row) => extreme(row, row.stats.max, "Lưu trú dài nhất") },
+    { label: "Ngắn nhất", numeric: true, cell: (row) => extreme(row, row.stats.min) },
+    { label: "Dài nhất", numeric: true, cell: (row) => extreme(row, row.stats.max) },
     { label: "Dưới 30 phút", numeric: true, cell: (row) => measure(row, "brief", true) },
     { label: "Từ 2 giờ", numeric: true, cell: (row) => measure(row, "two", true) },
     { label: "Từ 4 giờ", numeric: true, cell: (row) => measure(row, "four", true) },
@@ -163,8 +161,7 @@ export function ArrivalsReport({ data, guests, total, drill, classification, spl
         ...cohorts.map((cohort, index): TableColumn<typeof buckets[number]> => ({
           label: cohort.label, numeric: true, cell: (bucket) => {
             const count = cohort.rows.filter(bucket.match).length
-            return <span className="behavior-cell-pair"><Count n={count} label={`${cohort.label} · ${bucket.label}`} drill={drill}
-              patch={{ ...cohort.patch, ...bucket.patch }} /><small>{percent(proportion(count, bases[index]))}</small></span>
+            return <span className="behavior-cell-pair"><Count n={count} /><small>{percent(proportion(count, bases[index]))}</small></span>
           },
         })),
         ...(kind === classifications[1] ? [{
@@ -176,8 +173,8 @@ export function ArrivalsReport({ data, guests, total, drill, classification, spl
   </>
 }
 
-export function TimeReport({ data, drill, view, average, change, total }: {
-  data: BehaviorData; drill: Drill; view: string | null; average: boolean; change: (patch: Record<string, string | null>) => void; total: string
+export function TimeReport({ data, view, average, change, total }: {
+  data: BehaviorData; view: string | null; average: boolean; change: (patch: Record<string, string | null>) => void; total: string
 }) {
   const views = ["Ngày", "Loại ngày", "Khung giờ"]
   const active = views.includes(view ?? "") ? view : views[0]
@@ -192,9 +189,7 @@ export function TimeReport({ data, drill, view, average, change, total }: {
   const byDay = [{ day: "", rows: data.arrivals, kind: "", events: [] }, ...data.days]
   const daySets = [...dayKinds.map((kind) => ({ label: kind, days: data.days.filter((day) => day.kind === kind) })),
     ...["Có sự kiện", "Không có sự kiện"].map((label, i) => ({ label, days: data.days.filter(({ events }) => Boolean(events.length) === (i === 0)) }))]
-  const count = (rows: BehaviorArrival[], label: string, patch = {}) =>
-    <Count n={rows.length} label={label} drill={drill} patch={patch} />
-  const datePatch = (day: string) => day ? { start: day, end: day } : {}
+  const count = (rows: BehaviorArrival[]) => <Count n={rows.length} />
   const holidayYears = [...new Set(data.days.map(({ day }) => day.slice(0, 4)))].filter((year) =>
     ![...data.holidays].some((day) => day.startsWith(year)))
   return <BehaviorPanel title="Lượt đến theo thời gian"
@@ -212,14 +207,13 @@ export function TimeReport({ data, drill, view, average, change, total }: {
         { label: "Sự kiện trong ngày", cell: ({ events }) => events.length ? <span className="behavior-tags">{events.map((event) =>
           <span key={event.id} title={`${event.name} · ${estateName(event.estate)}`}>{event.id}</span>)}</span> : "—" },
         { label: "Lượt đến", numeric: true, cell: ({ day, rows }) => <span className="behavior-inline-bar">
-          {day && <i style={{ width: `${rows.length / highest * 65}px` }} />}{count(rows, `${day ? date(day) : total} · Lượt đến`, datePatch(day))}
+          {day && <i style={{ width: `${rows.length / highest * 65}px` }} />}{count(rows)}
         </span> },
         ...eventLabels.map((label, i): TableColumn<typeof byDay[number]> => ({
-          label, numeric: true, cell: ({ day, rows }) => count(rows.filter((row) => includesEvent(row) === (i === 0)),
-            `${date(day)} · ${label}`, { ...datePatch(day), bEvent: i === 0 ? anyEvent : noEvent }),
+          label, numeric: true, cell: ({ rows }) => count(rows.filter((row) => includesEvent(row) === (i === 0))),
         })),
         ...knownVehicles.map((label): TableColumn<typeof byDay[number]> => ({
-          label, numeric: true, cell: ({ day, rows }) => count(matchingVehicle(rows, label), `${date(day)} · ${label}`, { ...datePatch(day), vehicle: label }),
+          label, numeric: true, cell: ({ rows }) => count(matchingVehicle(rows, label)),
         })),
         { label: "Lưu trú TB (phút)", numeric: true, cell: ({ stats }) => <ThinSample n={stats.n}>{decimal(stats.average, 0)}</ThinSample> },
         { label: "Từ 2 giờ", numeric: true, cell: ({ stats }) => <ThinSample n={stats.n}>{percent(stats.two)}</ThinSample> },
@@ -230,7 +224,7 @@ export function TimeReport({ data, drill, view, average, change, total }: {
     })} rowKey={({ label }) => label} rowClass={({ label }) => label === "Có sự kiện" ? "behavior-table-separator" : ""} columns={[
       { label: "Loại ngày", cell: ({ label }) => label },
       { label: "Số ngày", numeric: true, cell: ({ days }) => fmt(days.length) },
-      { label: "Lượt đến", numeric: true, cell: ({ rows, label, days }) => count(rows, label, { bDays: days.map(({ day }) => day).join(",") }) },
+      { label: "Lượt đến", numeric: true, cell: ({ rows }) => count(rows) },
       { label: "Lượt TB mỗi ngày", numeric: true, cell: ({ rows, days }) => days.length ? decimal(rows.length / days.length) : "—" },
       { label: "Lưu trú TB (phút)", numeric: true, cell: ({ stats }) => <ThinSample n={stats.n}>{decimal(stats.average, 0)}</ThinSample> },
       { label: "Từ 2 giờ", numeric: true, cell: ({ stats }) => <ThinSample n={stats.n}>{percent(stats.two)}</ThinSample> },
@@ -240,11 +234,10 @@ export function TimeReport({ data, drill, view, average, change, total }: {
     {active === "Khung giờ" && <ParkingTable rows={hourly} rowKey={({ hour }) => String(hour)} columns={[
       { label: "Khung giờ", cell: ({ hour }) => hourLabel(hour) },
       ...weekdays.map((label, i): TableColumn<typeof hourly[number]> => ({
-        label: `${label} · ${weekly[i].length} ngày`, numeric: true, cell: ({ hour, incoming }) => {
+        label: `${label} · ${weekly[i].length} ngày`, numeric: true, cell: ({ incoming }) => {
           const n = incoming[i], d = weekly[i].length, strength = average ? n / Math.max(1, d) : n
           return <span className="behavior-heat" style={{ backgroundColor: `color-mix(in srgb, var(--chart-1) ${Math.round(strength / heatMax * 28)}%, transparent)` }}>
-            {average ? d ? decimal(n / d) : "—" : <Count n={n} label={`${label} · ${hourLabel(hour)}`} drill={drill}
-              patch={{ bHour: String(hour), bDays: weekly[i].map(({ day }) => day).join(",") }} />}
+            {average ? d ? decimal(n / d) : "—" : <Count n={n} />}
           </span>
         },
       })),
@@ -254,16 +247,15 @@ export function TimeReport({ data, drill, view, average, change, total }: {
           const marker = peak.startsWith(hourLabel(row.hour))
           return <span className="behavior-cell-pair">{marker && <span className="behavior-peak" title="Cao điểm">▲</span>}{average
             ? data.days.length ? decimal(row[key] / data.days.length) : "—"
-            : <Count n={row[key]} label={`Lượt ${key === "totalIn" ? "vào" : "ra"} · ${hourLabel(row.hour)}`} drill={drill}
-              patch={{ [key === "totalIn" ? "bHour" : "bExitHour"]: String(row.hour) }} />}</span>
+            : <Count n={row[key]} />}</span>
         },
       })),
     ]} />}
   </BehaviorPanel>
 }
 
-export function ReturningReport({ data, drill, open, total }: {
-  data: BehaviorData; drill: Drill; open: (title: string, rows: ReturningVehicle[]) => void; total: string
+export function ReturningReport({ data, open, total }: {
+  data: BehaviorData; open: (title: string, rows: ReturningVehicle[]) => void; total: string
 }) {
   const vehicles = useMemo(() => returningVehicles(data), [data])
   const types = [...knownVehicles, ...(data.arrivals.some(({ vehicle }) => vehicle === unknownBehavior) ? [unknownBehavior] : [])]
@@ -285,9 +277,9 @@ export function ReturningReport({ data, drill, open, total }: {
       : "Khách quen là biển số đã gửi xe tại công ty PnL trong 90 ngày trước kỳ. Không áp dụng cho Xe đạp."}>
       <ParkingTable rows={byType} rowKey={({ label }) => label} rowClass={({ label }) => label === total ? "behavior-row-total" : ""} columns={[
         { label: "Loại xe", cell: ({ label }) => label },
-        { label: "Lượt đến", numeric: true, cell: (row) => <Count n={row.arrivals.length} label={`${row.label} · Lượt đến`} drill={drill} patch={row.scope} /> },
+        { label: "Lượt đến", numeric: true, cell: (row) => <Count n={row.arrivals.length} /> },
         { label: "Lượt có biển số", numeric: true, cell: (row) => row.applies ? <span className="behavior-cell-pair">
-          <Count n={row.covered.length} label={`${row.label} · Lượt có biển số`} drill={drill} patch={{ ...row.scope, bValidPlate: "1" }} />
+          <Count n={row.covered.length} />
           <small>{percent(proportion(row.covered.length, row.arrivals.length))}</small></span> : "Không áp dụng" },
         { label: "Số xe", numeric: true, cell: (row) => row.applies ? vehicleLink(row.label, row.items) : "—" },
         { label: "Quay lại từ 2 lần", numeric: true, cell: (row) => row.applies ? <span className="behavior-cell-pair">{vehicleLink(`${row.label} · Quay lại từ 2 lần`, row.repeat)}

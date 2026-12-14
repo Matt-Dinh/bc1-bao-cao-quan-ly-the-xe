@@ -14,12 +14,14 @@ import {
   TrendingUp,
 } from "lucide-react"
 import { Button, Field, Heading, Input, Overlay, Select } from "./ui"
-import { date, fmt } from "./data"
+import { date, estates, fmt } from "./data"
+import { regionName } from "./card-regions"
+import { tripLookupScope } from "./parking-lookup"
+import { tripLookupValues } from "./parking-filter-values"
 import {
   aggregateDays,
   canDeclare,
   dayAt,
-  dayMinutes,
   dayStart,
   dayTypes,
   displayTime,
@@ -34,13 +36,11 @@ import {
   supportsCharging,
 } from "./parking-model"
 import type {
-  Interval,
   ParkingAccess,
   ParkingFilters,
   ParkingReportData,
   ParkingSettings,
   SiteDay,
-  TripDrill,
 } from "./parking-model"
 import {
   allOption,
@@ -100,9 +100,6 @@ type ChartPoint = {
   emptyLabel?: string
   color?: string
   action?: () => void
-  incomingAction?: () => void
-  outgoingAction?: () => void
-  lineAction?: () => void
 }
 
 function Chart({
@@ -297,37 +294,25 @@ function Plot({
               ]
                 .filter(Boolean)
                 .join(" · ")
-              const hasSeriesLinks = !!(point.incomingAction || point.outgoingAction || point.lineAction)
-              const bar = (value: number, color: string, label: string, action?: () => void, text?: string) => {
-                const style = { height: `${(value / scale) * 100}%`, background: color }
-                return action ? (
-                  <button type="button" className="parking-series-bar" style={style} onClick={action}
-                    title={label} aria-label={label}>{text && <b>{text}</b>}</button>
-                ) : <i style={style}>{text && <b>{text}</b>}</i>
-              }
               const pointLabel = <>{point.label}{point.warning && <strong className="text-red"> ▲</strong>}</>
               const content = (
                 <>
                   <span className={`parking-column-track ${point.tint ?? ""}`}>
                     {point.emptyLabel && <span className="parking-column-empty">{point.emptyLabel}</span>}
-                    {point.incoming !== undefined && bar(point.incoming, point.color ?? chartColors[0],
-                      `${point.detail ?? point.label} · Xe vào ${fmt(point.incoming)}`, point.incomingAction, point.value)}
-                    {point.outgoing !== undefined && bar(point.outgoing, chartColors[2],
-                      `${point.detail ?? point.label} · Xe ra ${fmt(point.outgoing)}`, point.outgoingAction)}
-                    {point.line !== undefined && point.lineAction && (
-                      <button type="button" className="parking-series-point"
-                        style={{ top: `${(1 - point.line / scale) * 100}%` }} aria-label={`${point.detail ?? point.label} · Tồn ${fmt(point.line)}`}
-                        title={`${point.detail ?? point.label} · Tồn ${fmt(point.line)}`} onClick={point.lineAction} />
+                    {point.incoming !== undefined && (
+                      <i style={{ height: `${(point.incoming / scale) * 100}%`, background: point.color ?? chartColors[0] }}>
+                        {point.value && <b>{point.value}</b>}
+                      </i>
+                    )}
+                    {point.outgoing !== undefined && (
+                      <i style={{ height: `${(point.outgoing / scale) * 100}%`, background: chartColors[2] }} />
                     )}
                   </span>
-                  {hasSeriesLinks && point.action ? (
-                    <button type="button" className="parking-column-label parking-axis-link"
-                      aria-label={`Xem bảng số liệu ${point.detail ?? point.label}`} onClick={point.action}>{pointLabel}</button>
-                  ) : <span className="parking-column-label">{pointLabel}</span>}
+                  <span className="parking-column-label">{pointLabel}</span>
                   {point.sub && <small>{point.sub}</small>}
                 </>
               )
-              return point.action && !hasSeriesLinks ? (
+              return point.action ? (
                 <button
                   type="button"
                   key={point.id}
@@ -359,7 +344,6 @@ interface Props {
   params: URLSearchParams
   update: UpdateParams
   exportFile: ExportParking
-  drill: (drill: TripDrill) => void
   showCapacity: (tab?: "capacities" | "plans" | "schedules") => void
   resetFilters: () => void
 }
@@ -372,7 +356,6 @@ export default function ParkingDashboard({
   params,
   update,
   exportFile,
-  drill,
   showCapacity,
   resetFilters,
 }: Props) {
@@ -430,13 +413,27 @@ export default function ParkingDashboard({
     .sort((a, b) => Math.abs(dayStart(a.effective) - dayStart(filters.end)) -
       Math.abs(dayStart(b.effective) - dayStart(filters.end)))[0]
   const exceededDays = new Set(total.exceeded.map((row) => row.day)).size
-  const start = dayStart(data.days[0] ?? filters.start),
-    end = dayStart(filters.end) + dayMinutes
   const period = periodText(filters)
-  const scope =
-    siteById(filters.site)?.label ??
-    data.byEstate.find((estate) => estate.id === filters.estate)?.name ??
-    "Tất cả bãi theo bộ lọc"
+  const activeScope = tripLookupScope(params)
+  const selectedEstates = activeScope.estates.length ? activeScope.estates : filters.estate ? [filters.estate] : []
+  const selectedRegions = activeScope.regions?.length
+    ? activeScope.regions
+    : filters.region
+      ? tripLookupValues(new URLSearchParams({ region: filters.region }), "region")
+      : []
+  const selectedSites = activeScope.sites.length ? activeScope.sites : filters.site ? [filters.site] : []
+  const scopeParts = [
+    selectedEstates.length
+      ? selectedEstates.map((id) => estates.find((e) => e.id === id)?.name ?? id).join(", ")
+      : "",
+    selectedRegions.length
+      ? selectedRegions.map((code) => regionName(code)).join(", ")
+      : "",
+    selectedSites.length
+      ? selectedSites.map((id) => siteById(id)?.label ?? id).join(", ")
+      : "",
+  ].filter(Boolean)
+  const scope = scopeParts.length ? scopeParts.join(" · ") : "Tất cả bãi theo bộ lọc"
   const open = (value: Popup) => {
     setPopup(value)
     setExpanded(
@@ -459,45 +456,12 @@ export default function ParkingDashboard({
     if (params.get("focus") === "flow")
       chartRef.current?.scrollIntoView({ block: "start" })
   }, [params.get("focus"), detailDay, detailSite?.id])
-  const navigateDrill = (value: TripDrill) => {
-    setPopup(null)
-    drill(value)
-  }
-  const lookupAction = (
-    enabled: boolean,
-    metric: TripDrill["metric"],
-    label: string,
-    options: Partial<TripDrill> = {},
-  ) => enabled && !security ? () => navigateDrill({ metric, label, start, end, ...options }) : undefined
-  const countLink = (
-    count: number,
-    metric: TripDrill["metric"],
-    label: string,
-    options: Partial<TripDrill> = {},
-    value?: string,
-  ) =>
-    count > 0 && !security ? (
-      <TextLink
-        onClick={() => navigateDrill({ metric, label, start, end, ...options })}
-      >
-        {value ?? fmt(count)}
-      </TextLink>
-    ) : (
-      (value ?? fmt(count))
-    )
-  const windowOptions = (row: Interval, ids: string[]): Partial<TripDrill> => ({
-    start: row.start,
-    end: row.end,
-    sites: ids,
-  })
   const counts = <T extends {
     opening: number
     incoming: number
     outgoing: number
     closing: number
-  },>(
-    options: (row: T) => Partial<TripDrill>,
-  ): TableColumn<T>[] =>
+  },>(): TableColumn<T>[] =>
     ([
       ["Tồn đầu", "opening"],
       ["Xe vào", "incoming"],
@@ -507,9 +471,7 @@ export default function ParkingDashboard({
       label,
       numeric: true,
       cell: (row) =>
-        "incomplete" in row && row.incomplete
-          ? "—"
-          : countLink(row[key], key, label, options(row)),
+        "incomplete" in row && row.incomplete ? "—" : fmt(row[key]),
     }))
   const breakdown = (ids?: string[]): Breakdown[] => {
     const estates = data.byEstate.flatMap((estate) => {
@@ -608,11 +570,7 @@ export default function ParkingDashboard({
             {
               label: "Số khung giờ vượt",
               numeric: true,
-              cell: (row) => countLink(row.exceeded, "exceeded", "Xe trong khung vượt sức chứa", {
-                sites: [row.site],
-                start: dayStart(row.day),
-                end: dayStart(row.day) + dayMinutes,
-              }),
+              cell: (row) => fmt(row.exceeded),
             },
           ]}
         />
@@ -638,7 +596,6 @@ export default function ParkingDashboard({
       rows.map((row) =>
         utilizationExport(row.label, row.total, filters.vehicle),
       )
-    const countOptions = (row: typeof rows[number]) => ({ sites: row.ids })
     popupTable = (
       <ParkingTable
         rows={visibleBreakdown(rows)}
@@ -683,8 +640,7 @@ export default function ParkingDashboard({
             ([label, metric]): TableColumn<typeof rows[number]> => ({
               label,
               numeric: true,
-              cell: (row) =>
-                countLink(row.total[metric], metric, label, countOptions(row)),
+              cell: (row) => fmt(row.total[metric]),
             }),
           ),
           {
@@ -703,15 +659,7 @@ export default function ParkingDashboard({
                     {value}
                   </TextLink>
                 )
-              return at
-                ? countLink(
-                    row.total.peak,
-                    "closing",
-                    "Tồn cao nhất",
-                    { sites: row.ids, end: at },
-                    value,
-                  )
-                : value
+              return value
             },
           },
           {
@@ -728,18 +676,12 @@ export default function ParkingDashboard({
             cell: (row) =>
               row.total.parkedHours === null
                 ? "—"
-                : countLink(
-                    row.total.parkedHours,
-                    "parked",
-                    "Lượt tính giờ đỗ thực tế",
-                    countOptions(row),
-                    numberText(row.total.parkedHours, 1),
-                  ),
+                : numberText(row.total.parkedHours, 1),
           },
           {
             label: "Lấp đầy",
             numeric: true,
-            cell: (row) => countLink(row.total.occupancy ?? 0, "parked", "Lấp đầy", countOptions(row), pct(row.total.occupancy)),
+            cell: (row) => pct(row.total.occupancy),
           },
           {
             label: "Giờ đỗ kế hoạch",
@@ -752,7 +694,7 @@ export default function ParkingDashboard({
           {
             label: "Đạt kế hoạch",
             numeric: true,
-            cell: (row) => countLink(row.total.attainment ?? 0, "planned", "Đạt kế hoạch", countOptions(row), pct(row.total.attainment)),
+            cell: (row) => pct(row.total.attainment),
           },
         ]}
       />
@@ -778,14 +720,7 @@ export default function ParkingDashboard({
           {
             label: "Xe vào TB / ngày",
             numeric: true,
-            cell: (row) =>
-              countLink(
-                row.incoming,
-                "incoming",
-                row.label,
-                { dayKind: dayTypes.find((kind) => kind === row.label) },
-                numberText(row.incoming / row.days.length, 1),
-              ),
+            cell: (row) => numberText(row.incoming / row.days.length, 1),
           },
           {
             label: "Giờ đỗ thực tế TB / ngày",
@@ -793,19 +728,12 @@ export default function ParkingDashboard({
             cell: (row) =>
               row.parkedHours === null
                 ? undeclared
-                : countLink(
-                    row.parkedHours,
-                    "parked",
-                    row.label,
-                    { dayKind: dayTypes.find((kind) => kind === row.label) },
-                    numberText(row.parkedHours / row.days.length, 1),
-                  ),
+                : numberText(row.parkedHours / row.days.length, 1),
           },
           {
             label: "Lấp đầy",
             numeric: true,
-            cell: (row) => countLink(row.occupancy ?? 0, "parked", row.label,
-              { dayKind: dayTypes.find((kind) => kind === row.label) }, pct(row.occupancy)),
+            cell: (row) => pct(row.occupancy),
           },
         ]}
       />
@@ -923,11 +851,7 @@ export default function ParkingDashboard({
                   },
                 ]
               : []),
-            ...counts<typeof rows[number]>((row) => ({
-              sites: row.ids,
-              start: dayStart(row.day),
-              end: dayStart(row.day) + dayMinutes,
-            })),
+            ...counts<typeof rows[number]>(),
             {
               label: "Chỗ quy hoạch",
               numeric: true,
@@ -936,14 +860,7 @@ export default function ParkingDashboard({
             {
               label: "Tồn cao nhất",
               numeric: true,
-              cell: (row) =>
-                row.peakAt
-                  ? countLink(row.peak, "closing", "Tồn cao nhất", {
-                      sites: row.ids,
-                      start: dayStart(row.day),
-                      end: row.peakAt,
-                    })
-                  : "—",
+              cell: (row) => (row.peakAt ? fmt(row.peak) : "—"),
             },
             ...(popup.kind === "daily"
               ? [
@@ -1153,9 +1070,7 @@ export default function ParkingDashboard({
               label: byShift ? "Ca trực" : "Khung giờ",
               cell: (row) => row.label,
             },
-            ...counts<typeof rows[number]>((row) =>
-              windowOptions(row, [row.site]),
-            ),
+            ...counts<typeof rows[number]>(),
             ...(!byShift
               ? [
                   {
@@ -1209,10 +1124,6 @@ export default function ParkingDashboard({
     }))
     popupExport = () =>
       rows.map((row) => durationExport(row.label, filters.vehicle, row.stats))
-    const options = (row: typeof rows[number]) => ({
-      sites: row.ids,
-      group: guest,
-    })
     popupTable = (
       <>
         <div className="parking-inline mb-3">
@@ -1233,77 +1144,40 @@ export default function ParkingDashboard({
                 label,
                 numeric: true,
                 cell: (row) =>
-                  countLink(
-                    row.stats.groups[index].trips.length,
-                    "duration",
-                    label,
-                    { ...options(row), bucket: index + 1 },
-                    showRatios
-                      ? pct(
-                          ratio(
-                            row.stats.groups[index].trips.length,
-                            row.stats.departed.length,
-                          ),
-                        )
-                      : undefined,
-                  ),
+                  showRatios
+                    ? pct(
+                        ratio(
+                          row.stats.groups[index].trips.length,
+                          row.stats.departed.length,
+                        ),
+                      )
+                    : fmt(row.stats.groups[index].trips.length),
               }),
             ),
             {
               label: "Tổng lượt ra",
               numeric: true,
-              cell: (row) =>
-                countLink(
-                  row.stats.departed.length,
-                  "outgoing",
-                  "Ra trong kỳ",
-                  options(row),
-                ),
+              cell: (row) => fmt(row.stats.departed.length),
             },
             {
               label: "TG đỗ TB (giờ)",
               numeric: true,
-              cell: (row) =>
-                countLink(
-                  row.stats.departed.length,
-                  "duration",
-                  "Lượt tính thời gian đỗ",
-                  options(row),
-                  numberText(row.stats.average, 2),
-                ),
+              cell: (row) => numberText(row.stats.average, 2),
             },
             {
               label: "Lượt qua đêm",
               numeric: true,
-              cell: (row) =>
-                countLink(
-                  row.stats.nightly.length,
-                  "nightly",
-                  "Lượt qua đêm",
-                  options(row),
-                ),
+              cell: (row) => fmt(row.stats.nightly.length),
             },
             {
               label: "Xe chưa ra",
               numeric: true,
-              cell: (row) =>
-                countLink(
-                  row.stats.remaining.length,
-                  "closing",
-                  "Xe chưa ra",
-                  options(row),
-                ),
+              cell: (row) => fmt(row.stats.remaining.length),
             },
             {
               label: "Tồn bất thường",
               numeric: true,
-              cell: (row) =>
-                countLink(
-                  row.stats.unusual.length,
-                  "unusual",
-                  "Tồn bất thường",
-                  options(row),
-                ),
+              cell: (row) => fmt(row.stats.unusual.length),
             },
           ]}
         />
@@ -1394,15 +1268,6 @@ export default function ParkingDashboard({
           : "",
     warning: row.exceeded.length > 0,
     action: () => open({ kind: "site-day", day: row.day }),
-    incomingAction: lookupAction(row.incoming > 0, "incoming", "Xe vào", {
-      start: dayStart(row.day), end: dayStart(row.day) + dayMinutes,
-    }),
-    outgoingAction: lookupAction(row.outgoing > 0, "outgoing", "Xe ra", {
-      start: dayStart(row.day), end: dayStart(row.day) + dayMinutes,
-    }),
-    lineAction: lookupAction(row.peak > 0 && !!row.peakAt, "closing", "Tồn cao nhất", {
-      start: dayStart(row.day), end: row.peakAt,
-    }),
   }))
   const chartMetrics = [
     {
@@ -1410,28 +1275,24 @@ export default function ParkingDashboard({
       value: pct(total.occupancy),
       hint: "Giờ đỗ thực tế / tối đa",
       icon: <Gauge size={17} />,
-      action: lookupAction(!!total.occupancy, "parked", "Lượt tính giờ đỗ thực tế"),
     },
     {
       label: "Đạt kế hoạch",
       value: pct(total.attainment),
       hint: "Giờ đỗ thực tế / kế hoạch",
       icon: <Layers3 size={17} />,
-      action: lookupAction(!!total.attainment, "planned", "Lượt tính giờ đỗ so với kế hoạch"),
     },
     {
       label: "Xe vào trong kỳ",
       value: fmt(total.incoming),
       hint: `TB ${numberText(total.incoming / data.days.length)} xe / ngày`,
       icon: <ArrowDownToLine size={17} />,
-      action: lookupAction(total.incoming > 0, "incoming", "Xe vào trong kỳ"),
     },
     {
       label: "Tồn cao nhất",
       value: `${fmt(total.peak)} / ${numberText(total.design)}`,
       hint: total.peakAt ? date(dayAt(total.peakAt - 1)) : "—",
       icon: <TrendingUp size={17} />,
-      action: lookupAction(total.peak > 0 && !!total.peakAt, "closing", "Tồn cao nhất", { end: total.peakAt }),
     },
     {
       label: "Thời gian đỗ trung bình",
@@ -1441,7 +1302,6 @@ export default function ParkingDashboard({
           : `${numberText(allDuration.average, 2)} giờ`,
       hint: `${fmt(allDuration.nightly.length)} lượt qua đêm`,
       icon: <Clock3 size={17} />,
-      action: lookupAction(allDuration.departed.length > 0, "duration", "Lượt tính thời gian đỗ"),
     },
     {
       label: "Ngày có bãi vượt sức chứa",
@@ -1449,29 +1309,22 @@ export default function ParkingDashboard({
       hint: exceededDays > 0 && <TextLink onClick={() => open({ kind: "exceeded" })}>Xem số liệu theo bãi</TextLink>,
       icon: <TriangleAlert size={17} />,
       warning: exceededDays > 0,
-      action: lookupAction(exceededDays > 0, "exceeded", "Xe trong khung vượt sức chứa"),
     },
   ]
   return (
     <>
       {!security && (
         <div className="parking-kpis">
-          {chartMetrics.map((metric) => {
-            const value = <>
+          {chartMetrics.map((metric) => (
+            <div className={`summary-card ${metric.warning ? "parking-kpi-warning" : ""}`} key={metric.label}>
               <div className="summary-top">
                 <span>{metric.label}</span>
                 <span className="summary-icon">{metric.icon}</span>
               </div>
               <div className="summary-value">{metric.value}</div>
-            </>
-            return <div className={`summary-card ${metric.warning ? "parking-kpi-warning" : ""}`} key={metric.label}>
-              {metric.action ? (
-                <button type="button" className="parking-kpi-link" onClick={metric.action}
-                  aria-label={`${metric.label} · ${metric.value} · Tra cứu lượt xe`}>{value}</button>
-              ) : value}
               <div className="summary-sub">{metric.hint}</div>
             </div>
-          })}
+          ))}
         </div>
       )}
       <div className="parking-chart-layout">
@@ -1482,8 +1335,8 @@ export default function ParkingDashboard({
               description={scope}
               icon={<BarChart3 size={18} />}
               note={hasHolidayDays
-                ? "Chọn thanh để xem bảng số liệu, chọn tỷ lệ để tra cứu lượt xe. Vạch cam đánh dấu mốc kế hoạch; ngày lễ lấy theo Sự kiện và ngày lễ → Ngày lễ."
-                : "Chọn thanh để xem bảng số liệu, chọn tỷ lệ để tra cứu lượt xe. Vạch cam đánh dấu mốc kế hoạch; kỳ đang xem không có ngày lễ."}
+                ? "Chọn thanh để xem bảng số liệu. Vạch cam đánh dấu mốc kế hoạch; ngày lễ lấy theo Sự kiện và ngày lễ → Ngày lễ."
+                : "Chọn thanh để xem bảng số liệu. Vạch cam đánh dấu mốc kế hoạch; kỳ đang xem không có ngày lễ."}
               details={() => open({ kind: "use" })}
             >
               <div className="parking-bullet-axis" aria-hidden="true">
@@ -1551,15 +1404,7 @@ export default function ParkingDashboard({
                       )}
                       <div className="parking-bullet-values">
                         <span className="parking-bullet-occ">
-                          {occ === null
-                            ? "—"
-                            : countLink(
-                                occ,
-                                "parked",
-                                "Lấp đầy",
-                                { sites: unit.ids },
-                                pct(occ),
-                              )}
+                          {occ === null ? "—" : pct(occ)}
                         </span>
                         <span className="parking-bullet-sep" aria-hidden="true">
                           ·
@@ -1568,13 +1413,7 @@ export default function ParkingDashboard({
                           className={`parking-bullet-plan${metPlan ? " is-met" : ""}`}
                         >
                           {att !== null ? (
-                            countLink(
-                              att,
-                              "planned",
-                              "Đạt kế hoạch",
-                              { sites: unit.ids },
-                              `Đạt ${pct(att)} KH`,
-                            )
+                            `Đạt ${pct(att)} KH`
                           ) : unit.total.plannedHours === null ? (
                             <small>Chưa có KH</small>
                           ) : (
@@ -1613,12 +1452,6 @@ export default function ParkingDashboard({
                     const row = data.dayGroups.find(
                       (group) => group.label === label,
                     )
-                    const action = lookupAction(
-                      (row?.occupancy ?? 0) > 0,
-                      "parked",
-                      label,
-                      { dayKind: label },
-                    )
                     const delta =
                       row?.occupancy != null && total.occupancy != null
                         ? (row.occupancy - total.occupancy) * 100
@@ -1652,13 +1485,13 @@ export default function ParkingDashboard({
                         </div>
                       </>
                     )
-                    return action ? (
+                    return row ? (
                       <button
                         type="button"
                         key={label}
                         className="parking-daytype-item is-clickable"
-                        onClick={action}
-                        title={`${label} · Lấp đầy ${pct(row?.occupancy ?? null)} · Tra cứu lượt xe`}
+                        onClick={() => open({ kind: "day-type", dayType: label })}
+                        title={`${label} · Lấp đầy ${pct(row.occupancy)} · Xem bảng số liệu`}
                       >
                         {content}
                       </button>
@@ -1700,7 +1533,7 @@ export default function ParkingDashboard({
               title="Lượt xe theo thời gian đỗ"
               description={`${guest ? `${guest} · ` : ""}${fmt(duration.nightly.length)} lượt qua đêm · ${fmt(duration.unusual.length)} xe tồn bất thường`}
               icon={<Clock3 size={18} />}
-              note="Chỉ tính lượt đã ra trong kỳ. Chọn lát biểu đồ hoặc dòng nhóm để tra cứu lượt xe."
+              note="Chỉ tính lượt đã ra trong kỳ."
               details={() => open({ kind: "duration" })}
             >
               {duration.departed.length ? (
@@ -1726,15 +1559,6 @@ export default function ParkingDashboard({
                         const isDimmed = activeSlice !== "" && !isActive
                         const gap = slice.length > 3 ? 1.5 : 0
                         const dash = `${Math.max(0, slice.length - gap)} ${donutCircumference}`
-                        const drillAction = () =>
-                          navigateDrill({
-                            metric: "duration",
-                            label: slice.label,
-                            start,
-                            end,
-                            group: guest,
-                            bucket: slice.bucket,
-                          })
                         return (
                           <circle
                             key={slice.label}
@@ -1750,7 +1574,6 @@ export default function ParkingDashboard({
                             className={`parking-donut-slice${isDimmed ? " is-dimmed" : ""}`}
                             onMouseEnter={() => setActiveSlice(slice.label)}
                             onMouseLeave={() => setActiveSlice("")}
-                            onClick={drillAction}
                           >
                             <title>{`${slice.label} · ${fmt(slice.count)} lượt (${pct(slice.share)})`}</title>
                           </circle>
@@ -1767,20 +1590,14 @@ export default function ParkingDashboard({
                     {donutSlices.map((slice) => {
                       const isActive = activeSlice === slice.label
                       const isDimmed = activeSlice !== "" && !isActive
-                      const drillAction =
-                        slice.count > 0
-                          ? () =>
-                              navigateDrill({
-                                metric: "duration",
-                                label: slice.label,
-                                start,
-                                end,
-                                group: guest,
-                                bucket: slice.bucket,
-                              })
-                          : undefined
-                      const inner = (
-                        <>
+                      const hasCount = slice.count > 0
+                      return (
+                        <div
+                          key={slice.label}
+                          className={`parking-donut-row${hasCount ? (isActive ? " is-active" : "") : " is-zero"}${isDimmed ? " is-dimmed" : ""}`}
+                          onMouseEnter={hasCount ? () => setActiveSlice(slice.label) : undefined}
+                          onMouseLeave={hasCount ? () => setActiveSlice("") : undefined}
+                        >
                           <span className="parking-donut-label">
                             <i style={{ background: slice.color }} />
                             <span>{slice.label}</span>
@@ -1789,26 +1606,6 @@ export default function ParkingDashboard({
                             <strong>{fmt(slice.count)}</strong>
                             <small>{pct(slice.share)}</small>
                           </span>
-                        </>
-                      )
-                      return drillAction ? (
-                        <button
-                          type="button"
-                          key={slice.label}
-                          className={`parking-donut-row${isActive ? " is-active" : ""}${isDimmed ? " is-dimmed" : ""}`}
-                          onMouseEnter={() => setActiveSlice(slice.label)}
-                          onMouseLeave={() => setActiveSlice("")}
-                          onClick={drillAction}
-                          aria-label={`${slice.label} · ${fmt(slice.count)} lượt · ${pct(slice.share)}`}
-                        >
-                          {inner}
-                        </button>
-                      ) : (
-                        <div
-                          key={slice.label}
-                          className="parking-donut-row is-zero"
-                        >
-                          {inner}
                         </div>
                       )
                     })}
@@ -1827,7 +1624,7 @@ export default function ParkingDashboard({
           title="Xe vào, xe ra và tồn cao nhất mỗi ngày"
           description={`${scope} · ${period}`}
           icon={<TrendingUp size={18} />}
-          note="Chọn cột hoặc điểm tồn để tra cứu lượt xe. Chọn nhãn ngày để xem số liệu từng bãi. Ký hiệu ▲ đánh dấu ngày có bãi vượt sức chứa."
+          note="Chọn từng ngày trên biểu đồ để xem số liệu từng bãi. Ký hiệu ▲ đánh dấu ngày có bãi vượt sức chứa."
           details={() => open({ kind: "daily" })}
         >
           <Plot
@@ -1875,15 +1672,6 @@ export default function ParkingDashboard({
                     warning: row.exceeded,
                     sub: row.incomplete ? "Chưa đủ số liệu" : undefined,
                     action: () => open({ kind: "hours", interval: row.id }),
-                    incomingAction: lookupAction(!row.incomplete && row.incoming > 0, "incoming", "Xe vào", {
-                      start: row.start, end: row.end, sites: detailSite ? [detailSite.id] : undefined,
-                    }),
-                    outgoingAction: lookupAction(!row.incomplete && row.outgoing > 0, "outgoing", "Xe ra", {
-                      start: row.start, end: row.end, sites: detailSite ? [detailSite.id] : undefined,
-                    }),
-                    lineAction: lookupAction(!row.incomplete && row.closing > 0, "closing", "Tồn cuối", {
-                      start: row.start, end: row.end, sites: detailSite ? [detailSite.id] : undefined,
-                    }),
                   }))}
                 />
                 <Legend

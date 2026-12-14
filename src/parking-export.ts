@@ -13,6 +13,7 @@ import {
   siteById,
   statusAt,
   supportsCharging,
+  thresholdAt,
   tripAlerts,
   tripOpenModeLabels,
   tripVehicleDisplay,
@@ -26,9 +27,12 @@ import type {
   ParkingAccess,
   ParkingFilters,
   ParkingSettings,
+  ParkingTripScope,
   Trip,
   Vehicle,
 } from "./parking-model"
+import { regionName } from "./card-regions"
+import { tripLookupValues } from "./parking-filter-values"
 import { excelDate } from "./parking-ui"
 import type { ExportRow, Workbook } from "./parking-ui"
 import { estates } from "./data"
@@ -227,14 +231,28 @@ export function summaryWorkbook(
   cutoff: string,
   actor: string,
   exportedAt: number,
+  selection?: ParkingTripScope,
+  parkingLots?: readonly { id: string; regionCode?: string }[],
 ) {
+  const selectedEstates = selection?.estates.length ? selection.estates : filters.estate ? [filters.estate] : []
+  const selectedRegions = selection?.regions?.length
+    ? selection.regions
+    : filters.region
+      ? tripLookupValues(new URLSearchParams({ region: filters.region }), "region")
+      : []
+  const selectedSites = selection?.sites.length ? selection.sites : filters.site ? [filters.site] : []
   const workbook: Record<string, ExportRow[]> = {
     "Thông tin": [
       {
-        "Công ty PnL":
-          estates.find((estate) => estate.id === filters.estate)?.name ??
-          "Tất cả trong phạm vi quyền",
-        "Bãi xe": siteById(filters.site)?.label ?? "Tất cả",
+        "Công ty": selectedEstates.length
+          ? selectedEstates.map((id) => estates.find((estate) => estate.id === id)?.name ?? id).join(", ")
+          : "Tất cả trong phạm vi quyền",
+        "Vùng": selectedRegions.length
+          ? selectedRegions.map((code) => regionName(code)).join(", ")
+          : "Tất cả",
+        "TTTM/Bãi xe": selectedSites.length
+          ? selectedSites.map((id) => siteById(id)?.label ?? id).join(", ")
+          : "Tất cả",
         "Từ ngày": excelDate(dayStart(filters.start)),
         "Đến ngày": excelDate(dayStart(filters.end)),
         "Dữ liệu chốt đến": excelDate(dayStart(cutoff) + dayMinutes - 1 / 60),
@@ -255,7 +273,8 @@ export function summaryWorkbook(
   const scopedSites = new Set<string>()
   for (const vehicle of parkingVehicles) {
     const scope = { ...filters, vehicle }
-    const report = buildParkingReport(trips, settings, scope, access)
+    const vehicleSelection = selection ? { ...selection, vehicles: [vehicle] } : undefined
+    const report = buildParkingReport(trips, settings, scope, access, vehicleSelection, parkingLots)
     if (!report.bySite.length) continue
     workbook["1-KhaiThac"].push(
       utilizationExport("Tổng cộng", report.total, vehicle, true),
@@ -297,8 +316,7 @@ export function summaryWorkbook(
             ? `${schedule.from} – ${schedule.to}`
             : "Chưa khai báo",
           "Ngưỡng tồn bất thường (giờ)":
-            effectiveRecord(settings.thresholds, site.estate, filters.end)
-              ?.hours ?? 72,
+            thresholdAt(settings, site.id, filters.end),
         })
         scopedSites.add(site.id)
       }

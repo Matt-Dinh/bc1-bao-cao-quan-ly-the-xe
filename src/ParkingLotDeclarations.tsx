@@ -17,10 +17,13 @@ import {
   Input,
   Overlay,
   Select,
+  Textarea,
 } from "./ui"
 import { date, fmt } from "./data"
 import {
+  DEFAULT_OVERSTAY_THRESHOLD_HOURS,
   canDeclare,
+  canManageLotThreshold,
   declarationStatus,
   effectiveEnd,
   effectiveRecord,
@@ -29,6 +32,7 @@ import {
   parkingVehicles,
   shiftDay,
   supportsCharging,
+  thresholdAt,
   timeSpan,
   vnNow,
   vnToday,
@@ -42,11 +46,12 @@ import type {
   Plan,
   Schedule,
   Shift,
+  Threshold,
   Vehicle,
 } from "./parking-model"
 import { planWarning } from "./parking-declarations"
 
-export type LotDeclTab = "capacities" | "plans" | "schedules"
+export type LotDeclTab = "capacities" | "plans" | "schedules" | "thresholds"
 
 export interface CreateLotCapacityRow {
   design: string
@@ -68,6 +73,8 @@ export interface CreateLotDeclarationsDraft {
   scheduleTo: string
   shifts: Shift[]
   plans: CreateLotPlanRow[]
+  thresholdHours: string
+  thresholdNote: string
 }
 
 export interface CreateLotDeclarationsErrors {
@@ -78,6 +85,8 @@ export interface CreateLotDeclarationsErrors {
   scheduleTo?: string
   shifts?: string
   plans: Record<string, Partial<Record<"month" | "hours", string>>>
+  thresholdHours?: string
+  thresholdNote?: string
 }
 
 const allowedTime = (value: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
@@ -99,6 +108,8 @@ export function emptyCreateLotDeclarations(): CreateLotDeclarationsDraft {
       { name: "Ca 3", from: "23:00", to: "07:00" },
     ],
     plans: [],
+    thresholdHours: String(DEFAULT_OVERSTAY_THRESHOLD_HOURS),
+    thresholdNote: "",
   }
 }
 
@@ -209,6 +220,19 @@ export function validateCreateLotDeclarations(
     if (Object.keys(rowErr).length) errors.plans[plan.id] = rowErr
   }
 
+  if (draft.thresholdHours.trim() !== "") {
+    if (
+      !whole(draft.thresholdHours) ||
+      Number(draft.thresholdHours) < 1 ||
+      Number(draft.thresholdHours) > 720
+    ) {
+      errors.thresholdHours = "Ngưỡng phải từ 1 đến 720 giờ."
+    }
+  }
+  if (draft.thresholdNote.length > 500) {
+    errors.thresholdNote = "Ghi chú tối đa 500 ký tự."
+  }
+
   return errors
 }
 
@@ -219,6 +243,8 @@ export function hasCreateLotDeclarationErrors(
     errors.scheduleFrom ||
       errors.scheduleTo ||
       errors.shifts ||
+      errors.thresholdHours ||
+      errors.thresholdNote ||
       Object.keys(errors.capacities).length > 0 ||
       Object.keys(errors.plans).length > 0,
   )
@@ -236,6 +262,7 @@ export function commitCreateLotDeclarations(
   const updated = minuteIso(vnNow())
   const newCaps: Capacity[] = []
   const newPlans: Plan[] = []
+  const newThresholds: Threshold[] = []
   const audits: Audit[] = []
 
   for (const vehicle of parkingVehicles) {
@@ -317,13 +344,51 @@ export function commitCreateLotDeclarations(
     })
   }
 
+  if (draft.thresholdHours.trim() !== "") {
+    const thresholdRecord: Threshold = {
+      id: `thr-${crypto.randomUUID()}`,
+      site: lotId,
+      estate: estateId,
+      hours: Number(draft.thresholdHours),
+      note: draft.thresholdNote.trim(),
+      effective: today,
+      actor,
+      updated,
+    }
+    newThresholds.push(thresholdRecord)
+    audits.push({
+      id: crypto.randomUUID(),
+      at: updated,
+      actor,
+      action: "Khai báo ngưỡng tồn bất thường khi tạo bãi",
+      scope: estateId,
+      detail: lotLabel,
+      kind: "thresholds",
+      after: thresholdRecord,
+    })
+  }
+
   return {
     ...latest,
     capacities: [...latest.capacities, ...newCaps],
     schedules: [...latest.schedules, schedule],
     plans: [...latest.plans, ...newPlans],
+    thresholds: [...latest.thresholds, ...newThresholds],
     history: [...audits, ...latest.history],
   }
+}
+
+export function lotThresholdSummary(
+  settings: ParkingSettings | undefined,
+  lotId: string,
+  today = vnToday(),
+): { hours: number; custom: boolean } {
+  if (!settings?.thresholds) {
+    return { hours: DEFAULT_OVERSTAY_THRESHOLD_HOURS, custom: false }
+  }
+  const lotRec = effectiveRecord(settings.thresholds, lotId, today)
+  if (lotRec) return { hours: lotRec.hours, custom: true }
+  return { hours: thresholdAt(settings, lotId, today), custom: false }
 }
 
 export function lotShiftSummary(
@@ -766,6 +831,78 @@ export function CreateLotPlansSection({
   )
 }
 
+/** Standalone "Ngưỡng tồn bất thường" section on Thêm mới bãi xe. */
+export function CreateLotThresholdSection({
+  draft,
+  errors,
+  submitted,
+  readOnly,
+  onChange,
+}: {
+  draft: CreateLotDeclarationsDraft
+  errors: CreateLotDeclarationsErrors
+  submitted: boolean
+  readOnly: boolean
+  onChange: (next: CreateLotDeclarationsDraft) => void
+}) {
+  return (
+    <section className="panel op-form-section">
+      <div className="op-section-aside">
+        <span className="op-section-icon">
+          <TriangleAlert size={16} />
+        </span>
+        <Heading level={3}>Ngưỡng tồn bất thường</Heading>
+        <p>
+          Thời gian đỗ tối đa (giờ) trước khi cảnh báo xe vãng lai tồn bất
+          thường trên báo cáo chỗ đỗ và tra cứu lượt xe (mặc định{" "}
+          {DEFAULT_OVERSTAY_THRESHOLD_HOURS} giờ).
+        </p>
+      </div>
+      <div className="infra-create-stack">
+        <div className="op-field-grid">
+          <Field
+            label="Ngưỡng tồn bất thường (giờ)"
+            error={submitted ? errors.thresholdHours : undefined}
+          >
+            <Input
+              type="number"
+              min={1}
+              max={720}
+              step={1}
+              disabled={readOnly}
+              placeholder={String(DEFAULT_OVERSTAY_THRESHOLD_HOURS)}
+              value={draft.thresholdHours}
+              onChange={(e) =>
+                onChange({ ...draft, thresholdHours: e.target.value })
+              }
+            />
+          </Field>
+        </div>
+        <div className="op-full">
+          <Field
+            label="Ghi chú"
+            error={submitted ? errors.thresholdNote : undefined}
+          >
+            <Textarea
+              rows={2}
+              maxLength={500}
+              disabled={readOnly}
+              placeholder="Ghi chú lý do thiết lập ngưỡng cho bãi xe (nếu có)"
+              value={draft.thresholdNote}
+              onChange={(e) =>
+                onChange({ ...draft, thresholdNote: e.target.value })
+              }
+            />
+            <span className="character-count">
+              {draft.thresholdNote.length}/500
+            </span>
+          </Field>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 // ── EDIT PARKING LOT: REUSED SỨC CHỨA BLOCK + 2 SEPARATE SUB-SECTIONS ──
 
 function renderStatusBadge(
@@ -1144,6 +1281,107 @@ export function LotPlansSection({
   )
 }
 
+/** Standalone "Ngưỡng tồn bất thường" section on Chỉnh sửa bãi xe. */
+export function LotThresholdsSection({
+  lotId,
+  settings,
+  access,
+  onAdd,
+  onEdit,
+  onCancel,
+}: {
+  lotId: string
+  settings: ParkingSettings
+  access: ParkingAccess
+  onAdd: () => void
+  onEdit: (row: Threshold) => void
+  onCancel: (row: Threshold) => void
+}) {
+  const today = vnToday()
+  const editable = canManageLotThreshold(access)
+  const lotThresholds = settings.thresholds
+    .filter((row) => row.site === lotId)
+    .sort((a, b) => b.effective.localeCompare(a.effective))
+
+  return (
+    <section className="infra-sub-section" id="lot-section-thresholds">
+      <div className="infra-sub-header">
+        <div className="infra-sub-title">
+          <span className="infra-sub-icon">
+            <TriangleAlert size={15} />
+          </span>
+          <div>
+            <Heading>Ngưỡng tồn bất thường</Heading>
+            <p>
+              Thiết lập ngưỡng cảnh báo xe vãng lai đỗ quá thời gian quy định cho
+              bãi xe (mặc định {DEFAULT_OVERSTAY_THRESHOLD_HOURS} giờ); bản mới
+              áp dụng từ ngày mai để không làm thay đổi số liệu báo cáo cũ.
+            </p>
+          </div>
+        </div>
+        {editable && (
+          <div className="infra-sub-actions">
+            <Button onClick={onAdd}>
+              <Plus size={14} /> Cập nhật ngưỡng
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {lotThresholds.length ? (
+        <div className="infra-table-box table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th className="infra-table-num">Ngưỡng (giờ)</th>
+                <th>Ghi chú</th>
+                <th>Áp dụng từ</th>
+                <th>Đến</th>
+                <th>Trạng thái</th>
+                <th>Người cập nhật</th>
+                <th className="infra-table-num">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lotThresholds.map((row) => (
+                <tr key={row.id}>
+                  <td className="infra-table-num">
+                    <strong>{fmt(row.hours)} giờ</strong>
+                  </td>
+                  <td>
+                    <span title={row.note} className="parking-truncate">
+                      {row.note || "—"}
+                    </span>
+                  </td>
+                  <td>{date(row.effective)}</td>
+                  <td>{date(effectiveEnd(row, settings.thresholds))}</td>
+                  <td>{renderStatusBadge(row, settings.thresholds, today)}</td>
+                  <td>{row.actor}</td>
+                  <td className="infra-table-num">
+                    {renderVersionActions(
+                      row,
+                      settings.thresholds,
+                      today,
+                      editable,
+                      (item) => onEdit(item as Threshold),
+                      (item) => onCancel(item as Threshold),
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="parking-empty">
+          Bãi xe chưa khai báo ngưỡng tồn bất thường riêng (đang áp dụng mặc
+          định {DEFAULT_OVERSTAY_THRESHOLD_HOURS} giờ).
+        </div>
+      )}
+    </section>
+  )
+}
+
 // ── SHARED MODAL CONTROLLER (MOUNTED OUTSIDE <Form> ON EDIT LOT) ──
 
 export interface LotDeclModalState {
@@ -1157,6 +1395,7 @@ export interface LotDeclModalState {
   actual: string
   charging: string
   hours: string
+  note: string
   from: string
   to: string
   shifts: Shift[]
@@ -1167,6 +1406,7 @@ const KIND_LABELS: Record<LotDeclTab, string> = {
   schedules: "giờ khai thác & ca trực",
   capacities: "sức chứa theo loại xe",
   plans: "kế hoạch giờ đỗ",
+  thresholds: "ngưỡng tồn bất thường",
 }
 
 export function buildLotDeclModalState(
@@ -1190,6 +1430,7 @@ export function buildLotDeclModalState(
       actual: "",
       charging: "0",
       hours: "",
+      note: "",
       from: row.from,
       to: row.to,
       shifts: row.shifts.length
@@ -1210,6 +1451,7 @@ export function buildLotDeclModalState(
       actual: String(row.actual),
       charging: String(row.charging),
       hours: "",
+      note: "",
       from: "00:00",
       to: "00:00",
       shifts: [],
@@ -1228,6 +1470,26 @@ export function buildLotDeclModalState(
       actual: "",
       charging: "0",
       hours: String(row.hours),
+      note: "",
+      from: "00:00",
+      to: "00:00",
+      shifts: [],
+      editingRow: row,
+    }
+  }
+  if (row && "note" in row && "hours" in row) {
+    return {
+      kind: "thresholds",
+      id: row.id,
+      vehicle: "Ô tô",
+      effective: row.effective,
+      month: tomorrow.slice(0, 7),
+      design: "",
+      planned: "",
+      actual: "",
+      charging: "0",
+      hours: String(row.hours),
+      note: row.note,
       from: "00:00",
       to: "00:00",
       shifts: [],
@@ -1245,7 +1507,11 @@ export function buildLotDeclModalState(
     planned: "",
     actual: "",
     charging: "0",
-    hours: "",
+    hours:
+      kind === "thresholds"
+        ? String(thresholdAt(settings, lotId, today))
+        : "",
+    note: "",
     from: activeSch?.from ?? "00:00",
     to: activeSch?.to ?? "00:00",
     shifts: activeSch?.shifts.length
@@ -1368,6 +1634,31 @@ export function LotDeclarationModals({
         errs.duplicate = "Đã có khai báo ca trực cho ngày áp dụng này."
       }
     }
+
+    if (d.kind === "thresholds") {
+      if (
+        !whole(d.hours) ||
+        Number(d.hours) < 1 ||
+        Number(d.hours) > 720
+      ) {
+        errs.hours = "Ngưỡng phải từ 1 đến 720 giờ."
+      }
+      if (d.note.length > 500) {
+        errs.note = "Ghi chú tối đa 500 ký tự."
+      }
+      if (
+        settings.thresholds.some(
+          (item) =>
+            item.id !== d.id &&
+            !item.canceled &&
+            item.site === lotId &&
+            item.effective === d.effective,
+        )
+      ) {
+        errs.duplicate =
+          "Đã có khai báo ngưỡng tồn bất thường cho ngày áp dụng này."
+      }
+    }
     return errs
   }
 
@@ -1439,6 +1730,17 @@ export function LotDeclarationModals({
           actor,
           updated,
         }
+      } else if (kind === "thresholds") {
+        nextRecord = {
+          id,
+          site: lotId,
+          estate: estateId,
+          hours: Number(modalDraft.hours),
+          note: modalDraft.note.trim(),
+          effective: modalDraft.effective,
+          actor,
+          updated,
+        }
       } else {
         nextRecord = {
           id,
@@ -1487,7 +1789,9 @@ export function LotDeclarationModals({
         ? "schedules"
         : "design" in cancelTarget
           ? "capacities"
-          : "plans"
+          : "month" in cancelTarget
+            ? "plans"
+            : "thresholds"
     const ok = save((latest) => {
       const canceledRow = {
         ...cancelTarget,
@@ -1694,6 +1998,24 @@ export function LotDeclarationModals({
                   </Field>
                 </>
               )}
+              {modalDraft.kind === "thresholds" && (
+                <Field
+                  label="Ngưỡng tồn bất thường (giờ)"
+                  required
+                  error={submitted ? modalErrors.hours : undefined}
+                >
+                  <Input
+                    type="number"
+                    min={1}
+                    max={720}
+                    step={1}
+                    value={modalDraft.hours}
+                    onChange={(e) =>
+                      onChangeModal({ ...modalDraft, hours: e.target.value })
+                    }
+                  />
+                </Field>
+              )}
               <Field
                 label="Áp dụng từ"
                 required
@@ -1708,6 +2030,26 @@ export function LotDeclarationModals({
                   }
                 />
               </Field>
+              {modalDraft.kind === "thresholds" && (
+                <div className="op-full">
+                  <Field
+                    label="Ghi chú"
+                    error={submitted ? modalErrors.note : undefined}
+                  >
+                    <Textarea
+                      rows={3}
+                      maxLength={500}
+                      value={modalDraft.note}
+                      onChange={(e) =>
+                        onChangeModal({ ...modalDraft, note: e.target.value })
+                      }
+                    />
+                    <span className="character-count">
+                      {modalDraft.note.length}/500
+                    </span>
+                  </Field>
+                </div>
+              )}
             </div>
 
             {modalDraft.kind === "schedules" && (

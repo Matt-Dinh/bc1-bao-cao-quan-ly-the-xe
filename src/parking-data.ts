@@ -2,8 +2,10 @@ import {
   dayStart,
   daysIn,
   goLive,
+  parkingSites,
   parkingVehicles,
   shiftDay,
+  siteById,
   vnToday,
   laneIssues,
   dayMinutes,
@@ -142,7 +144,8 @@ const sampleThresholds = (): Threshold[] => {
   const today = vnToday()
   return [
     {
-      id: "thr-A-1",
+      id: "thr-A0-1",
+      site: "A:0",
       estate: "A",
       hours: 72,
       note: "Áp dụng ngưỡng mặc định giai đoạn đầu vận hành.",
@@ -151,16 +154,18 @@ const sampleThresholds = (): Threshold[] => {
       updated: "2025-12-20T09:00:00",
     },
     {
-      id: "thr-A-2",
+      id: "thr-A0-2",
+      site: "A:0",
       estate: "A",
       hours: 48,
-      note: "Giảm ngưỡng cảnh báo tồn bất thường cho khu vực hầm S1, S2.",
+      note: "Giảm ngưỡng cảnh báo tồn bất thường cho khu vực hầm S1.",
       effective: "2026-09-01",
       actor: "IT VCR",
       updated: "2026-08-25T14:20:00",
     },
     {
-      id: "thr-A-3",
+      id: "thr-A0-3",
+      site: "A:0",
       estate: "A",
       hours: 36,
       note: "Siết chặt kiểm soát xe vãng lai gửi dài ngày dịp cao điểm cuối năm.",
@@ -169,7 +174,18 @@ const sampleThresholds = (): Threshold[] => {
       updated: `${shiftDay(today, -1)}T10:15:00`,
     },
     {
-      id: "thr-B-1",
+      id: "thr-A1-1",
+      site: "A:1",
+      estate: "A",
+      hours: 48,
+      note: "Áp dụng đồng bộ ngưỡng 48 giờ cho khu vực hầm S2.",
+      effective: "2026-09-01",
+      actor: "IT VCR",
+      updated: "2026-08-25T14:25:00",
+    },
+    {
+      id: "thr-B0-1",
+      site: "B:0",
       estate: "B",
       hours: 72,
       note: "Áp dụng ngưỡng tiêu chuẩn 3 ngày theo quy chế vận hành.",
@@ -178,7 +194,8 @@ const sampleThresholds = (): Threshold[] => {
       updated: "2025-12-20T09:05:00",
     },
     {
-      id: "thr-B-2",
+      id: "thr-B0-2",
+      site: "B:0",
       estate: "B",
       hours: 24,
       note: "Tạm hoãn điều chỉnh theo đề xuất của Ban quản lý.",
@@ -188,7 +205,8 @@ const sampleThresholds = (): Threshold[] => {
       canceled: true,
     },
     {
-      id: "thr-C-1",
+      id: "thr-C0-1",
+      site: "C:0",
       estate: "C",
       hours: 60,
       note: "Điều chỉnh riêng cho bãi triển lãm mật độ cao dịp sự kiện.",
@@ -200,13 +218,14 @@ const sampleThresholds = (): Threshold[] => {
 }
 const sampleThresholdHistory = (thresholds: Threshold[]): Audit[] => {
   const byId = new Map(thresholds.map((row) => [row.id, row]))
-  const a1 = byId.get("thr-A-1"), a2 = byId.get("thr-A-2"), a3 = byId.get("thr-A-3")
-  const b2 = byId.get("thr-B-2"), c1 = byId.get("thr-C-1")
+  const a1 = byId.get("thr-A0-1"), a2 = byId.get("thr-A0-2"), a3 = byId.get("thr-A0-3")
+  const b2 = byId.get("thr-B0-2"), c1 = byId.get("thr-C0-1")
+  const detailOf = (row: Threshold) => siteById(row.site ?? "")?.label ?? row.estate
   const entries: Audit[] = []
-  if (a3) entries.push({ id: "hist-thr-1", kind: "thresholds", at: a3.updated, actor: a3.actor, action: "Thêm khai báo", scope: "A", detail: "Vinhomes", after: a3 })
-  if (b2) entries.push({ id: "hist-thr-2", kind: "thresholds", at: b2.updated, actor: b2.actor, action: "Hủy khai báo", scope: "B", detail: "Vincom Retail", before: { ...b2, canceled: false }, after: b2 })
-  if (c1) entries.push({ id: "hist-thr-3", kind: "thresholds", at: c1.updated, actor: c1.actor, action: "Thêm khai báo", scope: "C", detail: "VEC", after: c1 })
-  if (a1 && a2) entries.push({ id: "hist-thr-4", kind: "thresholds", at: a2.updated, actor: a2.actor, action: "Thêm khai báo", scope: "A", detail: "Vinhomes", before: a1, after: a2 })
+  if (a3) entries.push({ id: "hist-thr-1", kind: "thresholds", at: a3.updated, actor: a3.actor, action: "Thêm khai báo", scope: "A", detail: detailOf(a3), after: a3 })
+  if (b2) entries.push({ id: "hist-thr-2", kind: "thresholds", at: b2.updated, actor: b2.actor, action: "Hủy khai báo", scope: "B", detail: detailOf(b2), before: { ...b2, canceled: false }, after: b2 })
+  if (c1) entries.push({ id: "hist-thr-3", kind: "thresholds", at: c1.updated, actor: c1.actor, action: "Thêm khai báo", scope: "C", detail: detailOf(c1), after: c1 })
+  if (a1 && a2) entries.push({ id: "hist-thr-4", kind: "thresholds", at: a2.updated, actor: a2.actor, action: "Thêm khai báo", scope: "A", detail: detailOf(a2), before: a1, after: a2 })
   return entries
 }
 const sampleSettings = (): ParkingSettings => {
@@ -254,13 +273,62 @@ const sampleSettings = (): ParkingSettings => {
 }
 
 function withDemoThresholds(settings: ParkingSettings): ParkingSettings {
-  if (settings.thresholds.length) return settings
-  const thresholds = sampleThresholds()
-  const history = sampleThresholdHistory(thresholds)
+  if (!settings.thresholds?.length) {
+    const thresholds = sampleThresholds()
+    const history = sampleThresholdHistory(thresholds)
+    return {
+      ...settings,
+      thresholds,
+      history: [...history, ...(settings.history ?? [])],
+    }
+  }
+  if (!settings.thresholds.some((row) => !row.site)) return settings
+  const legacySeedIds = new Set([
+    "thr-A-1",
+    "thr-A-2",
+    "thr-A-3",
+    "thr-B-1",
+    "thr-B-2",
+    "thr-C-1",
+  ])
+  if (
+    settings.thresholds.every((row) => !row.site && legacySeedIds.has(row.id))
+  ) {
+    const thresholds = sampleThresholds()
+    const legacyHistIds = new Set([
+      "hist-thr-1",
+      "hist-thr-2",
+      "hist-thr-3",
+      "hist-thr-4",
+    ])
+    const history = sampleThresholdHistory(thresholds)
+    return {
+      ...settings,
+      thresholds,
+      history: [
+        ...history,
+        ...(settings.history ?? []).filter((h) => !legacyHistIds.has(h.id)),
+      ],
+    }
+  }
+  const migrated: Threshold[] = []
+  for (const row of settings.thresholds) {
+    if (row.site) {
+      migrated.push(row)
+      continue
+    }
+    const sites = parkingSites.filter((s) => s.estate === row.estate)
+    if (!sites.length) {
+      migrated.push(row)
+      continue
+    }
+    for (const site of sites) {
+      migrated.push({ ...row, id: `${row.id}::${site.id}`, site: site.id })
+    }
+  }
   return {
     ...settings,
-    thresholds,
-    history: [...history, ...settings.history],
+    thresholds: migrated,
   }
 }
 

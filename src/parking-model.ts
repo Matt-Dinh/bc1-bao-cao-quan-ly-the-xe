@@ -1,4 +1,5 @@
 import { estates, normalize } from "./data"
+import { siteRegionCode } from "./card-regions"
 import { tripLookupValues } from "./parking-filter-values"
 
 export const parkingVehicles = [
@@ -99,7 +100,7 @@ export const overCapacityTripAlert = {
   label: "Xe có mặt khi bãi vượt sức chứa",
 }
 export const tripAlertOptions = [
-  { value: alertTabs[1], label: "Xe vãng lai đỗ lâu", hint: "Vượt ngưỡng thời gian cảnh báo được cấu hình cho công ty PnL." },
+  { value: alertTabs[1], label: "Xe vãng lai đỗ lâu", hint: "Vượt ngưỡng tồn bất thường được cấu hình cho bãi xe." },
   { value: alertTabs[2], label: "Xe ra chưa thu đủ phí", hint: "Đã ra nhưng số tiền đã thu còn thiếu sau khi tính miễn, giảm." },
   { value: alertTabs[3], label: "Cần kiểm tra tại làn", hint: "Có ghi nhận cần rà soát, như thiếu lượt vào hoặc không đọc được biển số." },
 ] as const
@@ -130,17 +131,15 @@ export const parkingMenus = [
     group: "Quản lý chỗ đỗ",
     title: "Sức chứa và kế hoạch bãi xe",
   },
-  { id: "parking-trips", group: "Quản lý chỗ đỗ", title: "Tra cứu lượt xe" },
   {
     id: "parking-alerts",
     group: "Quản lý chỗ đỗ",
     title: "Cảnh báo xe ra vào",
   },
-  { id: "parking-settings", group: "Cấu hình", title: "Tham số chỗ đỗ" },
 ] as const
-export type ParkingScreen = typeof parkingMenus[number]["id"]
+export type ParkingScreen = typeof parkingMenus[number]["id"] | "parking-trips"
 export const isParkingScreen = (value: string | null): value is ParkingScreen =>
-  parkingMenus.some((menu) => menu.id === value)
+  parkingMenus.some((menu) => menu.id === value) || value === "parking-trips"
 export type Vehicle = typeof parkingVehicles[number]
 export const supportsCharging = (vehicle: Vehicle) =>
   vehicle === "Ô tô" || vehicle === "Xe máy"
@@ -166,15 +165,16 @@ export function allowedSites(access: ParkingAccess) {
   )
 }
 export function canOpen(access: ParkingAccess, screen: ParkingScreen) {
+  if (screen === "parking-trips") return false
   switch (access.role) {
     case "customer":
-      return screen === "parking-trips"
+      return false
     case "reviewer":
-      return screen === "parking-alerts" || screen === "parking-trips"
+      return screen === "parking-alerts"
     case "security":
-      return screen === "parking-report" || screen === "parking-trips"
+      return screen === "parking-report"
     case "finance":
-      return screen !== "parking-capacity" && screen !== "parking-settings"
+      return screen !== "parking-capacity"
     default:
       return true
   }
@@ -184,6 +184,8 @@ export const canDeclare = (access: ParkingAccess) =>
   access.role === "admin" || access.role === "manager"
 export const canConfigure = (access: ParkingAccess) =>
   access.role === "admin" || access.role === "it"
+export const canManageLotThreshold = (access: ParkingAccess) =>
+  canConfigure(access) || canDeclare(access)
 export const canReceiveParkingAlerts = (access: ParkingAccess) =>
   access.role === "admin" || access.role === "manager"
 
@@ -237,6 +239,7 @@ export const isLocked = (day: string, now = vnNow()) =>
 
 export interface ParkingFilters {
   estate: string
+  region?: string
   site: string
   vehicle: Vehicle
   start: string
@@ -244,6 +247,7 @@ export interface ParkingFilters {
 }
 export interface ParkingTripScope {
   estates: readonly string[]
+  regions?: readonly string[]
   sites: readonly string[]
   vehicles: readonly string[]
 }
@@ -358,7 +362,10 @@ export interface Schedule extends Version {
   to: string
   shifts: Shift[]
 }
+export const DEFAULT_OVERSTAY_THRESHOLD_HOURS = 72
+
 export interface Threshold extends Version {
+  site?: string
   estate: string
   hours: number
   note: string
@@ -401,7 +408,7 @@ export interface ParkingSettings {
 export const keyFor = (row: Declaration) => {
   if ("month" in row) return `${row.site}/${row.vehicle}/${row.month}`
   if ("vehicle" in row) return `${row.site}/${row.vehicle}`
-  if ("site" in row) return row.site
+  if ("site" in row && row.site) return row.site
   if ("estate" in row) return row.estate
   return row.effective
 }
@@ -450,9 +457,20 @@ export function declarationStatus(
 }
 export const thresholdAt = (
   settings: ParkingSettings,
-  estate: string,
+  siteOrEstate: string,
   day: string,
-) => effectiveRecord(settings.thresholds, estate, day)?.hours ?? 72
+) => {
+  const direct = effectiveRecord(settings.thresholds, siteOrEstate, day)?.hours
+  if (direct !== undefined) return direct
+  const estate =
+    siteById(siteOrEstate)?.estate ??
+    (siteOrEstate.includes(":") ? siteOrEstate.split(":")[0] : "")
+  return (
+    (estate
+      ? effectiveRecord(settings.thresholds, estate, day)?.hours
+      : undefined) ?? DEFAULT_OVERSTAY_THRESHOLD_HOURS
+  )
+}
 export function dayType(day: string, holidays: Holiday[]) {
   if (
     holidays.some((holiday) => !holiday.canceled && holiday.effective === day)
@@ -524,7 +542,7 @@ export const unusual = (trip: Trip, settings: ParkingSettings, day: string) => {
     trip.group === "Vãng lai" &&
     parkedAt(trip, end) &&
     end - 1 / 60 - trip.entered >
-      thresholdAt(settings, siteById(trip.site)?.estate || "", day) * 60
+      thresholdAt(settings, trip.site, day) * 60
   )
 }
 
@@ -814,14 +832,20 @@ export function buildParkingReport(
   filters: ParkingFilters,
   access: ParkingAccess,
   selection?: ParkingTripScope,
+  parkingLots?: readonly { id: string; regionCode?: string }[],
 ) {
   const first = filters.start < goLive ? goLive : filters.start
   const days = daysIn(first, filters.end)
   const start = dayStart(first),
     end = dayStart(filters.end) + dayMinutes
+  const filterRegions = filters.region
+    ? tripLookupValues(new URLSearchParams({ region: filters.region }), "region")
+    : []
+  const selectedRegions = selection?.regions ?? filterRegions
   const sites = allowedSites(access).filter(
     (site) =>
       (selection ? !selection.estates.length || selection.estates.includes(site.estate) : !filters.estate || filters.estate === site.estate) &&
+      (!selectedRegions.length || selectedRegions.includes(siteRegionCode(site.id, parkingLots))) &&
       (selection ? !selection.sites.length || selection.sites.includes(site.id) : !filters.site || filters.site === site.id),
   )
   const vehicles = selection ? tripBaseVehicles(selection.vehicles) : [filters.vehicle]

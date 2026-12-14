@@ -23,14 +23,12 @@ const sharedReportScreens = new Set([
   "vehicle-histories",
 ])
 const parkingScreens = new Set([
-  "parking-report", "parking-trips", "parking-alerts", "parking-capacity", "parking-settings",
+  "parking-report", "parking-alerts", "parking-capacity",
   "infra-parking-lots",
 ])
 const revenueScreens = new Set([
   "revenue-report", "revenue-lookup", "revenue-close", "revenue-debt", "revenue-paper",
   "revenue-receipt", "revenue-voucher", "revenue-policies",
-  // Revenue detail links need the original trip and its fee/transaction information.
-  "parking-trips",
 ])
 export function modeAllowsScreen(mode: HandoffMode, screen: string, revenueAvailable = true) {
   if (!revenueAvailable && mode === "revenue") return screen === "revenue-report"
@@ -41,7 +39,7 @@ export function modeAllowsScreen(mode: HandoffMode, screen: string, revenueAvail
   if (mode === "cards") return cardScreens.has(screen) || infraScreens.has(screen)
   if (mode === "parking") return parkingScreens.has(screen)
   if (mode === "revenue") return revenueScreens.has(screen)
-  return isBehaviorScreen(screen) || screen === "parking-trips"
+  return isBehaviorScreen(screen)
 }
 export const modeHome = (mode: HandoffMode) =>
   mode === "parking" ? "parking-report" : mode === "revenue" ? "revenue-report" :
@@ -60,6 +58,34 @@ export function initialHandoffLocation(search: string, saved?: string | null, re
     }
     params.delete("configSite")
     params.delete("configTab")
+  }
+  if (params.get("module") === "parking-settings") {
+    params.set("module", "infra-parking-lots")
+    const legacySite = params.get("configSite")
+    if (legacySite) {
+      params.set("lotId", legacySite)
+      params.set("lotSection", "thresholds")
+    }
+    params.delete("configSite")
+    params.delete("configEstate")
+    params.delete("configTab")
+  }
+  if (params.get("module") === "parking-trips") {
+    params.set("module", "vehicle-histories")
+    const legacySite = params.get("site")
+    if (legacySite && !legacySite.includes("|")) {
+      params.set("parkingLotId", legacySite)
+    }
+    const legacyQ = params.get("q")
+    if (legacyQ) params.set("keyword", legacyQ)
+    for (const key of [
+      "site", "q", "trip", "revView", "tripMode", "detailFrom", "origin", "originScreen",
+      "bContext", "bCutoff", "drill", "reportMetric", "hourStart", "hourEnd", "dayKind",
+      "durationGroup", "amount", "source", "balance", "shift", "policy", "review",
+      "reason", "unit", "unitType", "countOnly", "freeOnly", "closeStatus",
+    ]) {
+      params.delete(key)
+    }
   }
   const requested = params.get("mode")
   const route = params.get("module") || params.get("screen") || "stock"

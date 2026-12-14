@@ -1,9 +1,13 @@
 import type { VPActiveFilterChip } from "./FilterUI"
+import { date, estates } from "./data"
+import { regionName, siteRegionCode } from "./card-regions"
 import type { InfraState, LaneRecord, ParkingLotRecord } from "./infra-model"
 import { normalizeSearch } from "./infra-model"
 import type { OperationState } from "./operations-model"
-import { shiftDay, vnToday } from "./parking-model"
-import type { ParkingAccess } from "./parking-model"
+import { clockTime, dayAt, dayMinutes, dayStart, shiftDay, timeMinutes, vnToday } from "./parking-model"
+import type { ParkingAccess, ParkingSettings } from "./parking-model"
+import type { ExportRow, Workbook } from "./parking-ui"
+import { revenueDay as calcRevenueDay, revenueShifts, siteStartHour } from "./revenue-model"
 import { directoryOf } from "./subscription-model"
 import type { ManagedService } from "./subscription-model"
 
@@ -77,13 +81,18 @@ export const vehicleHistoryPaymentTypeLabels: Record<
   MANUAL_VOUCHER: "Vé âm",
 }
 
-export const VEHICLE_HISTORY_TIME_BY_VALUES = ["IN", "OUT"] as const
+export const VEHICLE_HISTORY_TIME_BY_VALUES = [
+  "IN",
+  "OUT",
+  "REVENUE_DAY",
+] as const
 export type VehicleHistoryTimeBy = (typeof VEHICLE_HISTORY_TIME_BY_VALUES)[number]
 
 export const vehicleHistoryTimeByLabels: Record<VehicleHistoryTimeBy, string> =
   {
     IN: "Giờ vào",
     OUT: "Giờ ra",
+    REVENUE_DAY: "Ngày doanh thu",
   }
 
 export const VEHICLE_HISTORY_SERVICE_CATEGORIES = [
@@ -99,6 +108,23 @@ export const vehicleHistoryServiceCategoryLabels: Record<
 > = {
   SUBSCRIBER: "Thuê bao",
   HAUNT: "Vãng lai",
+}
+
+export const VEHICLE_HISTORY_CUSTOMER_GROUPS = [
+  "HAUNT",
+  "SUBSCRIBER",
+  "VIP",
+] as const
+export type VehicleHistoryCustomerGroup =
+  (typeof VEHICLE_HISTORY_CUSTOMER_GROUPS)[number]
+
+export const vehicleHistoryCustomerGroupLabels: Record<
+  VehicleHistoryCustomerGroup,
+  string
+> = {
+  HAUNT: "Vãng lai",
+  SUBSCRIBER: "Thuê bao",
+  VIP: "VIP",
 }
 
 export const VEHICLE_HISTORY_VEHICLE_TYPES = [
@@ -133,11 +159,21 @@ export const vehicleHistoryVehicleTypeLabels: Record<
 export const VEHICLE_HISTORY_SORTABLE_FIELDS = [
   "checkInAt",
   "checkOutAt",
+  "lpn",
 ] as const
 export type VehicleHistorySortableField =
   (typeof VEHICLE_HISTORY_SORTABLE_FIELDS)[number]
 
 // ── Record & Column Models ──
+
+export interface VehicleHistoryEditLog {
+  id: string
+  at: string
+  actor: string
+  action: string
+  detail: string
+  reason: string
+}
 
 export interface VehicleHistoryRecord {
   id: string
@@ -145,9 +181,13 @@ export interface VehicleHistoryRecord {
   lpn: string
   lpnCameraIn: string
   lpnCameraOut: string
+  lpnInEdited?: string
+  lpnOutEdited?: string
+  forced?: boolean
   serviceId?: string
   serviceName: string
   serviceCategory?: VehicleHistoryServiceCategory
+  customerGroup?: VehicleHistoryCustomerGroup
   credentialRuleName: string
   checkinCustomerCode: string
   parkingLotId: string
@@ -166,6 +206,10 @@ export interface VehicleHistoryRecord {
   description: string
   paymentType?: VehicleHistoryPaymentType
   useVoucher?: boolean
+  voucherCode?: string
+  voucherMerchantName?: string
+  revenueDay?: string
+  revenueShiftName?: string
   parkingFee?: number
   promotionAmount?: number
   promotionVinfastAmount?: number
@@ -174,12 +218,15 @@ export interface VehicleHistoryRecord {
   manualVoucherApplied?: number
   lostCardFee?: number
   amountDue?: number
+  netAmount?: number
+  vatAmount?: number
   bankTransfer?: number
   walletAmount?: number
   cashAmount?: number
   checkInImageId?: string
   checkOutImageId?: string
   isBlacklisted?: boolean
+  editLogs?: VehicleHistoryEditLog[]
 }
 
 export const VEHICLE_HISTORY_COLUMN_ORDER = [
@@ -188,6 +235,7 @@ export const VEHICLE_HISTORY_COLUMN_ORDER = [
   "vehicleType",
   "service",
   "serviceCategory",
+  "customerGroup",
   "credentialRule",
   "customerCode",
   "laneIn",
@@ -196,18 +244,26 @@ export const VEHICLE_HISTORY_COLUMN_ORDER = [
   "checkOutAt",
   "parkDuration",
   "lpnCameraIn",
+  "lpnInEdited",
   "lpnCameraOut",
+  "lpnOutEdited",
   "openModeIn",
   "openModeOut",
+  "forced",
+  "revenueDay",
+  "revenueShift",
   "paymentType",
   "parkingFee",
   "promotionVinfast",
   "promotion",
+  "voucherCode",
   "reservationAmount",
   "manualVoucher",
   "manualVoucherAmount",
   "lostCardFee",
   "amountDue",
+  "netAmount",
+  "vatAmount",
   "bankTransfer",
   "wallet",
   "cash",
@@ -225,6 +281,7 @@ export const VEHICLE_HISTORY_COLUMNS: Record<VehicleHistoryColumnKey, string> = 
   vehicleType: "Loại xe",
   service: "Dịch vụ",
   serviceCategory: "Kiểu dịch vụ",
+  customerGroup: "Loại khách",
   credentialRule: "Chế độ kiểm soát",
   customerCode: "Mã khách hàng vào",
   laneIn: "Làn vào",
@@ -233,18 +290,26 @@ export const VEHICLE_HISTORY_COLUMNS: Record<VehicleHistoryColumnKey, string> = 
   checkOutAt: "Thời gian ra",
   parkDuration: "Thời gian gửi",
   lpnCameraIn: "Biển số chiều vào",
+  lpnInEdited: "Biển sửa chiều vào",
   lpnCameraOut: "Biển số chiều ra",
+  lpnOutEdited: "Biển sửa chiều ra",
   openModeIn: "Chế độ mở chiều vào",
   openModeOut: "Chế độ mở chiều ra",
+  forced: "Lượt ngoại lệ",
+  revenueDay: "Ngày doanh thu",
+  revenueShift: "Ca doanh thu",
   paymentType: "Hình thức thanh toán",
   parkingFee: "Phí gửi xe",
   promotionVinfast: "Miễn phí lượt đầu",
   promotion: "Voucher",
+  voucherCode: "Mã voucher",
   reservationAmount: "Trả trước đặt chỗ",
   manualVoucher: "Vé âm (trừ phí)",
   manualVoucherAmount: "Vé âm (mệnh giá)",
   lostCardFee: "Phí mất thẻ",
   amountDue: "Phải trả khi ra",
+  netAmount: "Chưa VAT",
+  vatAmount: "VAT",
   bankTransfer: "Chuyển khoản",
   wallet: "Ví",
   cash: "Tiền mặt",
@@ -256,21 +321,30 @@ export const VEHICLE_HISTORY_COLUMNS: Record<VehicleHistoryColumnKey, string> = 
 export const DEFAULT_HIDDEN_VEHICLE_HISTORY_COLUMNS: ReadonlySet<VehicleHistoryColumnKey> =
   new Set<VehicleHistoryColumnKey>([
     "serviceCategory",
+    "customerGroup",
     "credentialRule",
     "customerCode",
     "laneIn",
     "laneOut",
     "lpnCameraIn",
+    "lpnInEdited",
     "lpnCameraOut",
+    "lpnOutEdited",
     "openModeIn",
     "openModeOut",
+    "forced",
+    "revenueDay",
+    "revenueShift",
     "paymentType",
     "parkingFee",
     "lostCardFee",
     "promotion",
+    "voucherCode",
     "reservationAmount",
     "manualVoucher",
     "manualVoucherAmount",
+    "netAmount",
+    "vatAmount",
     "bankTransfer",
     "wallet",
     "cash",
@@ -293,6 +367,8 @@ export const VEHICLE_HISTORY_CURRENCY_COLUMNS: ReadonlySet<VehicleHistoryColumnK
     "manualVoucherAmount",
     "lostCardFee",
     "amountDue",
+    "netAmount",
+    "vatAmount",
     "bankTransfer",
     "wallet",
     "cash",
@@ -494,10 +570,16 @@ export interface VehicleHistoryFilterValues {
   openModeOut: "" | VehicleHistoryOpenMode
   serviceId: string
   isBlacklisted: VehicleHistoryBooleanFilter
+  customerGroup: "" | VehicleHistoryCustomerGroup
+  paymentType: "" | VehicleHistoryPaymentType
+  hasVoucher: VehicleHistoryBooleanFilter
+  hasEditedPlate: VehicleHistoryBooleanFilter
+  forcedOnly: VehicleHistoryBooleanFilter
 }
 
 export interface VehicleHistoryFilterDraft extends VehicleHistoryFilterValues {
   companyId: string
+  regionCode: string
 }
 
 export interface VehicleHistorySort {
@@ -522,6 +604,11 @@ export const emptyVehicleHistoryFilters = (
   openModeOut: "",
   serviceId: "",
   isBlacklisted: "",
+  customerGroup: "",
+  paymentType: "",
+  hasVoucher: "",
+  hasEditedPlate: "",
+  forcedOnly: "",
 })
 
 export function readVehicleHistoryParams(
@@ -540,6 +627,11 @@ export function readVehicleHistoryParams(
   const rawOpenModeOut = params.get("openModeOut")
   const rawParkedOnly = params.get("parkedOnly")
   const rawBlacklisted = params.get("isBlacklisted")
+  const rawCustomerGroup = params.get("customerGroup")
+  const rawPaymentType = params.get("paymentType")
+  const rawHasVoucher = params.get("hasVoucher")
+  const rawHasEditedPlate = params.get("hasEditedPlate")
+  const rawForcedOnly = params.get("forcedOnly")
   const rawSort = params.get("sort") ?? ""
   const [rawField, rawDir] = rawSort.split(",")
   const field: VehicleHistorySortableField =
@@ -551,6 +643,8 @@ export function readVehicleHistoryParams(
   const dir: "asc" | "desc" = rawDir === "asc" ? "asc" : "desc"
   const parsedPage = Number(params.get("page"))
   const parsedPageSize = Number(params.get("pageSize"))
+  const parseBool = (raw: string | null): VehicleHistoryBooleanFilter =>
+    raw === "true" || raw === "false" ? raw : ""
   return {
     filters: {
       parkingLotId: params.get("parkingLotId") ?? "",
@@ -570,10 +664,7 @@ export function readVehicleHistoryParams(
         params.get("toDate") ?? undefined,
         "to",
       ),
-      parkedOnly:
-        rawParkedOnly === "true" || rawParkedOnly === "false"
-          ? rawParkedOnly
-          : "",
+      parkedOnly: parseBool(rawParkedOnly),
       state: VEHICLE_HISTORY_STATE_VALUES.includes(
         rawState as VehicleHistoryState,
       )
@@ -595,10 +686,20 @@ export function readVehicleHistoryParams(
         ? (rawOpenModeOut as VehicleHistoryOpenMode)
         : "",
       serviceId: params.get("serviceId") ?? "",
-      isBlacklisted:
-        rawBlacklisted === "true" || rawBlacklisted === "false"
-          ? rawBlacklisted
-          : "",
+      isBlacklisted: parseBool(rawBlacklisted),
+      customerGroup: VEHICLE_HISTORY_CUSTOMER_GROUPS.includes(
+        rawCustomerGroup as VehicleHistoryCustomerGroup,
+      )
+        ? (rawCustomerGroup as VehicleHistoryCustomerGroup)
+        : "",
+      paymentType: VEHICLE_HISTORY_PAYMENT_TYPE_VALUES.includes(
+        rawPaymentType as VehicleHistoryPaymentType,
+      )
+        ? (rawPaymentType as VehicleHistoryPaymentType)
+        : "",
+      hasVoucher: parseBool(rawHasVoucher),
+      hasEditedPlate: parseBool(rawHasEditedPlate),
+      forcedOnly: parseBool(rawForcedOnly),
     },
     sort: { field, dir },
     page: Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1,
@@ -627,6 +728,11 @@ export function toVehicleHistoryParamPatch(
     openModeOut: filters.openModeOut || null,
     serviceId: filters.serviceId || null,
     isBlacklisted: filters.isBlacklisted || null,
+    customerGroup: filters.customerGroup || null,
+    paymentType: filters.paymentType || null,
+    hasVoucher: filters.hasVoucher || null,
+    hasEditedPlate: filters.hasEditedPlate || null,
+    forcedOnly: filters.forcedOnly || null,
   }
 }
 
@@ -745,7 +851,57 @@ export function buildVehicleHistoryFilterChips(
       values: [yesNo(filters.isBlacklisted)],
     })
   }
+  if (filters.customerGroup) {
+    chips.push({
+      key: "customerGroup",
+      label: "Loại khách",
+      values: [vehicleHistoryCustomerGroupLabels[filters.customerGroup]],
+    })
+  }
+  if (filters.paymentType) {
+    chips.push({
+      key: "paymentType",
+      label: "Hình thức thanh toán",
+      values: [vehicleHistoryPaymentTypeLabels[filters.paymentType]],
+    })
+  }
+  if (filters.hasVoucher) {
+    chips.push({
+      key: "hasVoucher",
+      label: "Có dùng voucher / vé âm",
+      values: [yesNo(filters.hasVoucher)],
+    })
+  }
+  if (filters.hasEditedPlate) {
+    chips.push({
+      key: "hasEditedPlate",
+      label: "Có sửa biển số",
+      values: [yesNo(filters.hasEditedPlate)],
+    })
+  }
+  if (filters.forcedOnly) {
+    chips.push({
+      key: "forcedOnly",
+      label: "Lượt ngoại lệ",
+      values: [yesNo(filters.forcedOnly)],
+    })
+  }
   return chips
+}
+
+export function getLotRevenueDayWindow(
+  lotId: string,
+  revenueDayStr: string,
+  settings?: ParkingSettings,
+): { fromDate: string; toDate: string; startHour: string } {
+  const startHour = siteStartHour(lotId, revenueDayStr, settings)
+  const nextStartHour = siteStartHour(lotId, shiftDay(revenueDayStr, 1), settings)
+  const endMinute = dayStart(shiftDay(revenueDayStr, 1)) + timeMinutes(nextStartHour) - 1
+  return {
+    fromDate: `${revenueDayStr}T${startHour}`,
+    toDate: `${dayAt(endMinute)}T${clockTime(endMinute)}`,
+    startHour,
+  }
 }
 
 const plateCompareKey = (raw: string) =>
@@ -781,18 +937,27 @@ export function filterVehicleHistories(
 
     if (keywordNorm) {
       const textHit = [
+        row.id,
         row.lpn,
         formatVehicleLpn(row.lpn, row.vehicleType),
         row.lpnCameraIn,
+        row.lpnInEdited ?? "",
         row.lpnCameraOut,
+        row.lpnOutEdited ?? "",
         row.cardNumber,
         row.checkinCustomerCode,
+        row.voucherCode ?? "",
+        row.voucherMerchantName ?? "",
       ].some((field) => normalizeSearch(field).includes(keywordNorm))
       const plateHit =
         keywordPlate.length > 0 &&
-        [row.lpn, row.lpnCameraIn, row.lpnCameraOut].some((field) =>
-          plateCompareKey(field).includes(keywordPlate),
-        )
+        [
+          row.lpn,
+          row.lpnCameraIn,
+          row.lpnInEdited ?? "",
+          row.lpnCameraOut,
+          row.lpnOutEdited ?? "",
+        ].some((field) => plateCompareKey(field).includes(keywordPlate))
       if (!textHit && !plateHit) return false
     }
 
@@ -811,15 +976,61 @@ export function filterVehicleHistories(
     if (filters.isBlacklisted === "true" && !row.isBlacklisted) return false
     if (filters.isBlacklisted === "false" && row.isBlacklisted !== false)
       return false
+    if (filters.customerGroup && row.customerGroup !== filters.customerGroup)
+      return false
+    if (filters.paymentType && row.paymentType !== filters.paymentType)
+      return false
+
+    const usedVoucher =
+      (row.promotionAmount ?? 0) > 0 ||
+      (row.manualVoucherApplied ?? 0) > 0 ||
+      Boolean(row.voucherCode)
+    if (filters.hasVoucher === "true" && !usedVoucher) return false
+    if (filters.hasVoucher === "false" && usedVoucher) return false
+
+    const hasEdited = Boolean(row.lpnInEdited || row.lpnOutEdited)
+    if (filters.hasEditedPlate === "true" && !hasEdited) return false
+    if (filters.hasEditedPlate === "false" && hasEdited) return false
+
+    if (filters.forcedOnly === "true" && !row.forced) return false
+    if (filters.forcedOnly === "false" && row.forced) return false
 
     if (!skipPeriod) {
-      const targetIso =
-        filters.timeBy === "OUT" ? row.checkOutAt : row.checkInAt
-      if (!targetIso) return false
-      const targetMs = Date.parse(targetIso)
-      if (!Number.isFinite(targetMs)) return false
-      if (windowFrom !== undefined && targetMs < windowFrom) return false
-      if (windowTo !== undefined && targetMs > windowTo) return false
+      if (filters.timeBy === "REVENUE_DAY") {
+        if (!row.revenueDay) return false
+        const useExactClockWindow =
+          hasExplicitRange &&
+          ((Boolean(filters.fromDate) && filters.fromDate.slice(11) !== "00:00") ||
+            (Boolean(filters.toDate) && filters.toDate.slice(11) !== "23:59"))
+        if (useExactClockWindow) {
+          if (!row.checkOutAt) return false
+          const targetMs = Date.parse(row.checkOutAt)
+          if (!Number.isFinite(targetMs)) return false
+          if (windowFrom !== undefined && targetMs < windowFrom) return false
+          if (windowTo !== undefined && targetMs > windowTo) return false
+        } else {
+          const fromDay = hasExplicitRange
+            ? filters.fromDate.slice(0, 10)
+            : new Date((windowFrom ?? nowMs) + VN_OFFSET_MS)
+                .toISOString()
+                .slice(0, 10)
+          const toDay = hasExplicitRange
+            ? filters.toDate.slice(0, 10)
+            : new Date((windowTo ?? nowMs) + VN_OFFSET_MS)
+                .toISOString()
+                .slice(0, 10)
+          if (fromDay && row.revenueDay < fromDay) return false
+          if (toDay && row.revenueDay > toDay) return false
+        }
+      } else {
+        const targetIso =
+          filters.timeBy === "OUT" ? row.checkOutAt : row.checkInAt
+        if (!targetIso) return false
+        const targetMs = Date.parse(targetIso)
+        if (!Number.isFinite(targetMs)) return false
+        if (windowFrom !== undefined && targetMs < windowFrom) return false
+        if (windowTo !== undefined && targetMs > windowTo) return false
+      }
     }
 
     return true
@@ -832,6 +1043,15 @@ export function sortVehicleHistories(
 ): VehicleHistoryRecord[] {
   const factor = sort.dir === "asc" ? 1 : -1
   return [...records].sort((a, b) => {
+    if (sort.field === "lpn") {
+      const aVal = formatVehicleLpn(a.lpn, a.vehicleType) || a.lpn
+      const bVal = formatVehicleLpn(b.lpn, b.vehicleType) || b.lpn
+      if (!aVal && !bVal) return a.id.localeCompare(b.id)
+      if (!aVal) return 1
+      if (!bVal) return -1
+      const cmp = aVal.localeCompare(bVal, "vi", { numeric: true }) * factor
+      return cmp !== 0 ? cmp : a.id.localeCompare(b.id)
+    }
     const aRaw = a[sort.field]
     const bRaw = b[sort.field]
     if (!aRaw && !bRaw) return 0
@@ -856,6 +1076,16 @@ export function buildVehicleHistoryPaymentItems(
   const show = (val: number | undefined) => formatVnd(val) || "—"
   return [
     {
+      key: "revenueDay",
+      label: "Ngày doanh thu",
+      value: history.revenueDay ? date(history.revenueDay) : "—",
+    },
+    {
+      key: "revenueShift",
+      label: "Ca doanh thu",
+      value: history.revenueShiftName || "—",
+    },
+    {
       key: "paymentType",
       label: "Hình thức thanh toán",
       value: history.paymentType
@@ -876,6 +1106,16 @@ export function buildVehicleHistoryPaymentItems(
       key: "promotion",
       label: "Voucher",
       value: show(history.promotionAmount),
+    },
+    {
+      key: "voucherCode",
+      label: "Mã voucher",
+      value: history.voucherCode || "—",
+    },
+    {
+      key: "voucherMerchantName",
+      label: "Gian hàng voucher",
+      value: history.voucherMerchantName || "—",
     },
     {
       key: "reservationAmount",
@@ -903,6 +1143,16 @@ export function buildVehicleHistoryPaymentItems(
       value: show(history.amountDue),
     },
     {
+      key: "netAmount",
+      label: "Chưa VAT",
+      value: show(history.netAmount),
+    },
+    {
+      key: "vatAmount",
+      label: "VAT",
+      value: show(history.vatAmount),
+    },
+    {
       key: "bankTransfer",
       label: "Chuyển khoản",
       value: show(history.bankTransfer),
@@ -918,6 +1168,170 @@ export function buildVehicleHistoryPaymentItems(
       value: show(history.cashAmount),
     },
   ]
+}
+
+// ── Plate Edit & Excel Export Helpers ──
+
+export function canEditVehicleHistoryPlate(access: ParkingAccess): boolean {
+  return ["admin", "manager", "operations", "customer", "it"].includes(
+    access.role,
+  )
+}
+
+export function validateEditedPlate(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return "Vui lòng nhập biển số mới"
+  if (trimmed.length > 32 || !/^[A-Za-z0-9Đđ ._-]{1,32}$/.test(trimmed)) {
+    return "Biển số chỉ gồm chữ, số, Đ và dấu phân cách (- . _ khoảng trắng), tối đa 32 ký tự"
+  }
+  return ""
+}
+
+export function applyVehicleHistoryPlateEdit(
+  record: VehicleHistoryRecord,
+  input: {
+    target: "LPN" | "IN" | "OUT"
+    plate: string
+    reason: string
+    actor: string
+    atIso?: string
+  },
+): VehicleHistoryRecord {
+  const cleaned = input.plate.trim().toUpperCase()
+  const at = input.atIso ?? new Date().toISOString()
+  const reason = input.reason.trim()
+  const prevValue =
+    input.target === "IN"
+      ? record.lpnInEdited || record.lpnCameraIn || "—"
+      : input.target === "OUT"
+        ? record.lpnOutEdited || record.lpnCameraOut || "—"
+        : record.lpn || "—"
+  const actionLabel =
+    input.target === "IN"
+      ? "Sửa biển chiều vào"
+      : input.target === "OUT"
+        ? "Sửa biển chiều ra"
+        : "Sửa biển định danh"
+  const nextLog: VehicleHistoryEditLog = {
+    id: `log-${record.id}-${Date.parse(at) || Date.now()}`,
+    at,
+    actor: input.actor,
+    action: actionLabel,
+    detail: `${prevValue} → ${cleaned}`,
+    reason,
+  }
+  return {
+    ...record,
+    lpn:
+      input.target === "LPN" || input.target === "IN" ? cleaned : record.lpn,
+    lpnInEdited: input.target === "IN" ? cleaned : record.lpnInEdited,
+    lpnOutEdited: input.target === "OUT" ? cleaned : record.lpnOutEdited,
+    editLogs: [nextLog, ...(record.editLogs ?? [])],
+  }
+}
+
+export function buildVehicleHistoryExportWorkbook(
+  rows: readonly VehicleHistoryRecord[],
+  context: {
+    lot: ParkingLotRecord
+    filters: VehicleHistoryFilterValues
+    actor: string
+    exportedAtIso?: string
+    names?: { service?: string; laneIn?: string; laneOut?: string }
+  },
+): Workbook {
+  const exportedAtIso = context.exportedAtIso ?? new Date().toISOString()
+  const estateName =
+    estates.find((estate) => estate.id === context.lot.estateId)?.name ??
+    context.lot.estateId
+  const regionLabel = regionName(
+    siteRegionCode(context.lot.id, [context.lot]),
+  )
+  const infoRow: ExportRow = {
+    "Công ty PnL": estateName,
+    "Vùng": regionLabel,
+    "Bãi xe": `${context.lot.name} (${context.lot.code})`,
+    "Từ khóa": context.filters.keyword || "Tất cả",
+    "Lọc thời gian theo": context.filters.timeBy
+      ? vehicleHistoryTimeByLabels[context.filters.timeBy]
+      : "Giờ vào (mặc định)",
+    "Khoảng thời gian":
+      formatPeriodLabel(context.filters.fromDate, context.filters.toDate) ??
+      "1 tháng gần nhất",
+    "Bộ lọc bổ sung":
+      buildVehicleHistoryFilterChips(context.filters, context.names ?? {})
+        .map((chip) =>
+          chip.values?.length
+            ? `${chip.label}: ${chip.values.join(", ")}`
+            : chip.label,
+        )
+        .join(" | ") || "Không",
+    "Số dòng xuất": rows.length,
+    "Người xuất": context.actor,
+    "Thời điểm xuất": formatHistoryDateTime(exportedAtIso),
+  }
+  const exportRows: ExportRow[] = rows.map((row) => ({
+    "Mã lượt": row.id,
+    "Mã thẻ": row.cardNumber,
+    "Biển số": formatVehicleLpn(row.lpn, row.vehicleType) || row.lpn || "",
+    "Loại xe": row.vehicleType
+      ? vehicleHistoryVehicleTypeLabels[row.vehicleType]
+      : "",
+    "Dịch vụ": row.serviceName,
+    "Kiểu dịch vụ": row.serviceCategory
+      ? vehicleHistoryServiceCategoryLabels[row.serviceCategory]
+      : "",
+    "Loại khách": row.customerGroup
+      ? vehicleHistoryCustomerGroupLabels[row.customerGroup]
+      : "",
+    "Chế độ kiểm soát": row.credentialRuleName,
+    "Mã khách hàng vào": row.checkinCustomerCode,
+    "Làn vào": row.laneInName,
+    "Làn ra": row.laneOutName,
+    "Thời gian vào": formatHistoryDateTime(row.checkInAt),
+    "Thời gian ra": formatHistoryDateTime(row.checkOutAt),
+    "Thời gian gửi": formatParkDuration(row.parkDurationMs),
+    "Biển số chiều vào": row.lpnCameraIn,
+    "Biển sửa chiều vào": row.lpnInEdited ?? "",
+    "Biển số chiều ra": row.lpnCameraOut,
+    "Biển sửa chiều ra": row.lpnOutEdited ?? "",
+    "Chế độ mở chiều vào": row.openModeIn
+      ? vehicleHistoryOpenModeLabels[row.openModeIn]
+      : "",
+    "Chế độ mở chiều ra": row.openModeOut
+      ? vehicleHistoryOpenModeLabels[row.openModeOut]
+      : "",
+    "Lượt ngoại lệ": row.forced ? "Có" : "Không",
+    "Ngày doanh thu": row.revenueDay ? date(row.revenueDay) : "",
+    "Ca doanh thu": row.revenueShiftName ?? "",
+    "Hình thức thanh toán": row.paymentType
+      ? vehicleHistoryPaymentTypeLabels[row.paymentType]
+      : "",
+    "Phí gửi xe (₫)": row.parkingFee ?? null,
+    "Miễn phí lượt đầu (₫)": row.promotionVinfastAmount ?? null,
+    "Voucher (₫)": row.promotionAmount ?? null,
+    "Mã voucher": row.voucherCode ?? "",
+    "Gian hàng voucher": row.voucherMerchantName ?? "",
+    "Trả trước đặt chỗ (₫)": reservationDisplayValue(row) ?? null,
+    "Vé âm (trừ phí) (₫)":
+      manualVoucherDisplayValue(row, row.manualVoucherApplied) ?? null,
+    "Vé âm (mệnh giá) (₫)":
+      manualVoucherDisplayValue(row, row.manualVoucherAmount) ?? null,
+    "Phí mất thẻ (₫)": row.lostCardFee ?? null,
+    "Phải trả khi ra (₫)": row.amountDue ?? null,
+    "Chưa VAT (₫)": row.netAmount ?? null,
+    "VAT (₫)": row.vatAmount ?? null,
+    "Chuyển khoản (₫)": row.bankTransfer ?? null,
+    "Ví (₫)": row.walletAmount ?? null,
+    "Tiền mặt (₫)": row.cashAmount ?? null,
+    "Danh sách đen": formatYesNo(row.isBlacklisted),
+    "Trạng thái": row.state ? vehicleHistoryStateLabels[row.state] : "",
+    "Ghi chú": row.description,
+  }))
+  return {
+    "Thông tin": [infoRow],
+    LichSuVaoRa: exportRows,
+  }
 }
 
 // ── Scope & Lot Helpers ──
@@ -1035,12 +1449,17 @@ interface ScenarioTemplate {
   lpn: string
   lpnCameraIn?: string
   lpnCameraOut?: string
+  lpnInEdited?: string
+  lpnOutEdited?: string
+  forced?: boolean
   openModeIn: VehicleHistoryOpenMode
   openModeOut?: VehicleHistoryOpenMode
   paymentType?: VehicleHistoryPaymentType
   parkingFee?: number
   promotionVinfastAmount?: number
   promotionAmount?: number
+  voucherCode?: string
+  voucherMerchantName?: string
   reservationAmount?: number
   manualVoucherAmount?: number
   manualVoucherApplied?: number
@@ -1048,9 +1467,11 @@ interface ScenarioTemplate {
   isBlacklisted?: boolean
   checkinCustomerCode?: string
   preferSubscriber?: boolean
+  customerGroup?: VehicleHistoryCustomerGroup
   hasInImage?: boolean
   hasOutImage?: boolean
   description?: string
+  editLogs?: VehicleHistoryEditLog[]
 }
 
 const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
@@ -1108,6 +1529,8 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     parkingFee: 60000,
     promotionVinfastAmount: 0,
     promotionAmount: 20000,
+    voucherCode: "VCR-CGV-26018",
+    voucherMerchantName: "CGV Vincom",
     reservationAmount: 0,
     manualVoucherAmount: 0,
     manualVoucherApplied: 0,
@@ -1231,6 +1654,7 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     lostCardFee: 0,
     checkinCustomerCode: "KH-CD-1205",
     preferSubscriber: true,
+    customerGroup: "SUBSCRIBER",
     hasInImage: true,
     hasOutImage: true,
     description: "Thuê bao tháng cư dân S1.01",
@@ -1259,6 +1683,7 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     lpn: "30F77120",
     lpnCameraIn: "30F77128",
     lpnCameraOut: "30F77120",
+    lpnInEdited: "30F77120",
     openModeIn: "MANUAL",
     openModeOut: "MANUAL",
     paymentType: "CASH",
@@ -1297,6 +1722,7 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     lostCardFee: 0,
     checkinCustomerCode: "KH-CD-0802",
     preferSubscriber: true,
+    customerGroup: "SUBSCRIBER",
     hasInImage: false,
     hasOutImage: false,
     description: "Xe không biển số đăng ký mã định danh nội khu",
@@ -1355,7 +1781,9 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     cardNumber: "THE-VH01-014",
     lpn: "30K22109",
     openModeIn: "AUTO",
+    forced: true,
     hasInImage: true,
+    description: "Lượt ngoại lệ mở barrier khi mất điện làn vào",
   },
   {
     dayOffset: -4,
@@ -1378,8 +1806,10 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     lostCardFee: 0,
     checkinCustomerCode: "KH-VP-0311",
     preferSubscriber: true,
+    customerGroup: "VIP",
     hasInImage: true,
     hasOutImage: true,
+    description: "Thuê bao VIP cư dân S1.02",
   },
   {
     dayOffset: -5,
@@ -1396,6 +1826,8 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     parkingFee: 40000,
     promotionVinfastAmount: 0,
     promotionAmount: 10000,
+    voucherCode: "VCR-HLC-26042",
+    voucherMerchantName: "Highlands Coffee",
     reservationAmount: 0,
     manualVoucherAmount: 0,
     manualVoucherApplied: 0,
@@ -1484,6 +1916,8 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     parkingFee: 180000,
     promotionVinfastAmount: 0,
     promotionAmount: 30000,
+    voucherCode: "VCR-VIN-26099",
+    voucherMerchantName: "Vincom Mega Mall",
     reservationAmount: 0,
     manualVoucherAmount: 0,
     manualVoucherApplied: 0,
@@ -1513,6 +1947,9 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     vehicleType: "CAR",
     cardNumber: "THE-VH01-022",
     lpn: "30H55667",
+    lpnCameraOut: "30H55661",
+    lpnOutEdited: "30H55667",
+    forced: true,
     openModeIn: "AUTO",
     openModeOut: "AUTO",
     paymentType: "CASH",
@@ -1525,6 +1962,7 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     lostCardFee: 0,
     hasInImage: true,
     hasOutImage: true,
+    description: "Bảo vệ sửa biển chiều ra và cho qua ngoại lệ khi LPR nhận thiếu ký tự",
   },
   {
     dayOffset: -14,
@@ -1547,8 +1985,10 @@ const DEFAULT_LOT_SCENARIOS: ScenarioTemplate[] = [
     lostCardFee: 0,
     checkinCustomerCode: "KH-CD-0912",
     preferSubscriber: true,
+    customerGroup: "VIP",
     hasInImage: true,
     hasOutImage: true,
+    description: "Thuê bao VIP khối văn phòng",
   },
   {
     dayOffset: -18,
@@ -1645,6 +2085,8 @@ const OTHER_LOT_SCENARIOS: ScenarioTemplate[] = [
     vehicleType: "ELECTRIC_CAR",
     cardNumber: "CARD-LOT-02",
     lpn: "30K99102",
+    lpnCameraIn: "30K99108",
+    lpnInEdited: "30K99102",
     openModeIn: "AUTO",
     openModeOut: "AUTO",
     paymentType: "BANK",
@@ -1701,6 +2143,7 @@ const OTHER_LOT_SCENARIOS: ScenarioTemplate[] = [
     lostCardFee: 0,
     checkinCustomerCode: "KH-LOT-102",
     preferSubscriber: true,
+    customerGroup: "VIP",
     hasInImage: true,
     hasOutImage: true,
   },
@@ -1732,6 +2175,8 @@ const OTHER_LOT_SCENARIOS: ScenarioTemplate[] = [
     parkingFee: 50000,
     promotionVinfastAmount: 0,
     promotionAmount: 20000,
+    voucherCode: "VCR-VIN-31005",
+    voucherMerchantName: "Vincom Plaza",
     reservationAmount: 0,
     manualVoucherAmount: 0,
     manualVoucherApplied: 0,
@@ -1787,6 +2232,7 @@ function buildRecordFromTemplate({
   tplIndex,
   lanes,
   services,
+  settings,
   referenceDay,
   referenceNowMs,
 }: {
@@ -1797,6 +2243,7 @@ function buildRecordFromTemplate({
   tplIndex: number
   lanes: readonly LaneRecord[]
   services: readonly ManagedService[]
+  settings?: ParkingSettings
   referenceDay: string
   referenceNowMs: number
 }): VehicleHistoryRecord {
@@ -1893,6 +2340,77 @@ function buildRecordFromTemplate({
   const laneInName = laneIn?.name ?? "Làn vào 1"
   const laneOutName = isExited ? (laneOut?.name ?? "Làn ra 1") : ""
 
+  let revenueDay: string | undefined
+  let revenueShiftName: string | undefined
+  let netAmount: number | undefined
+  let vatAmount: number | undefined
+  if (isExited && checkOutMs !== null) {
+    const checkOutMinuteVn = Math.floor(checkOutMs / 60_000) + 7 * 60
+    const revDay = calcRevenueDay(
+      checkOutMinuteVn,
+      lot.estateId,
+      settings,
+      lot.id,
+    )
+    revenueDay = revDay
+    const shiftList = revenueShifts(
+      lot.id,
+      revDay,
+      settings ?? {
+        capacities: [],
+        plans: [],
+        schedules: [],
+        thresholds: [],
+        holidays: [],
+        history: [],
+      },
+    )
+    const matchedShift =
+      shiftList.find((shift) =>
+        shift.parts.some(
+          (part) =>
+            checkOutMinuteVn >= part.from && checkOutMinuteVn < part.until,
+        ),
+      ) ?? shiftList[0]
+    revenueShiftName = matchedShift?.name ?? ""
+    const effectiveRevenue =
+      (amountDue ?? 0) +
+      (reservationAmount ?? 0) +
+      (manualVoucherApplied ?? 0)
+    netAmount = Math.round(effectiveRevenue / 1.1)
+    vatAmount = effectiveRevenue - netAmount
+  }
+
+  const customerGroup: VehicleHistoryCustomerGroup =
+    tpl.customerGroup ??
+    (tpl.preferSubscriber || svc?.category === "Thuê bao"
+      ? "SUBSCRIBER"
+      : "HAUNT")
+
+  const initialLogs: VehicleHistoryEditLog[] = [...(tpl.editLogs ?? [])]
+  if (initialLogs.length === 0) {
+    if (tpl.lpnInEdited) {
+      initialLogs.push({
+        id: `${id}-log-in`,
+        at: new Date(checkInMs + 2 * 60_000).toISOString(),
+        actor: "Trực chốt cổng (Bảo vệ)",
+        action: "Sửa biển số chiều vào",
+        detail: `${tpl.lpnCameraIn || "—"} → ${tpl.lpnInEdited}`,
+        reason: "Camera LPR đọc nhầm ký tự tại làn vào",
+      })
+    }
+    if (tpl.lpnOutEdited && checkOutMs !== null) {
+      initialLogs.push({
+        id: `${id}-log-out`,
+        at: new Date(checkOutMs + 60_000).toISOString(),
+        actor: "Trực chốt cổng (Bảo vệ)",
+        action: "Sửa biển số chiều ra",
+        detail: `${tpl.lpnCameraOut || "—"} → ${tpl.lpnOutEdited}`,
+        reason: "Đối chiếu hình ảnh thực tế tại làn ra",
+      })
+    }
+  }
+
   return {
     id,
     cardNumber,
@@ -1903,6 +2421,9 @@ function buildRecordFromTemplate({
         ? tpl.lpnCameraOut
         : tpl.lpn
       : "",
+    lpnInEdited: tpl.lpnInEdited,
+    lpnOutEdited: isExited ? tpl.lpnOutEdited : undefined,
+    forced: Boolean(tpl.forced),
     serviceId: svc?.id,
     serviceName:
       svc?.name ??
@@ -1914,6 +2435,7 @@ function buildRecordFromTemplate({
       : tpl.preferSubscriber
         ? "SUBSCRIBER"
         : "HAUNT",
+    customerGroup,
     credentialRuleName: svc?.control ?? "Thẻ + Biển số",
     checkinCustomerCode: tpl.checkinCustomerCode ?? "",
     parkingLotId: lot.id,
@@ -1931,7 +2453,13 @@ function buildRecordFromTemplate({
     parkDurationMs,
     description: tpl.description ?? "",
     paymentType,
-    useVoucher: isExited ? (promotionAmount ?? 0) > 0 : undefined,
+    useVoucher: isExited
+      ? (promotionAmount ?? 0) > 0 || (manualVoucherApplied ?? 0) > 0
+      : undefined,
+    voucherCode: isExited ? tpl.voucherCode : undefined,
+    voucherMerchantName: isExited ? tpl.voucherMerchantName : undefined,
+    revenueDay,
+    revenueShiftName,
     parkingFee,
     promotionAmount,
     promotionVinfastAmount,
@@ -1940,6 +2468,8 @@ function buildRecordFromTemplate({
     manualVoucherApplied,
     lostCardFee,
     amountDue,
+    netAmount,
+    vatAmount,
     bankTransfer,
     walletAmount,
     cashAmount,
@@ -1968,6 +2498,7 @@ function buildRecordFromTemplate({
           })
         : undefined,
     isBlacklisted: Boolean(tpl.isBlacklisted),
+    editLogs: initialLogs.length ? initialLogs : undefined,
   }
 }
 
@@ -1975,6 +2506,7 @@ export function seedVehicleHistories(
   infraState: InfraState,
   operations: OperationState,
   referenceDay?: string,
+  settings?: ParkingSettings,
 ): VehicleHistoryRecord[] {
   const resolvedDay = referenceDay ?? vnToday()
   const referenceNowMs = referenceDay
@@ -2001,6 +2533,7 @@ export function seedVehicleHistories(
           tplIndex,
           lanes: infraState.lanes,
           services,
+          settings,
           referenceDay: resolvedDay,
           referenceNowMs,
         }),

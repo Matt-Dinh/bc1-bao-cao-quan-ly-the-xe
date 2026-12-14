@@ -342,7 +342,7 @@ function App() {
     trips: parkingModel.trips,
     updates: behaviorTripUpdates,
     cutoff: parkingModel.cutoff,
-    open: modeAllows("parking-trips") && canOpen(parkingAccess, "parking-trips") ? openRelatedTrip : undefined,
+    open: modeAllows("vehicle-histories") ? openRelatedTrip : undefined,
   } : undefined
   const detailDay = lookupFromReport && lookupFilters ? lookupSnapshotDay(lookupFilters) : applied.end
   const detailTrips = useCardTripEvents(detail, detailDay, cardTripSource, !localDemo)
@@ -679,8 +679,15 @@ function App() {
   }
   function openRelatedTrip(trip: string, day: string) {
     const reportDay = day > parkingModel.cutoff ? parkingModel.cutoff : day
+    const matched =
+      parkingModel.trips?.find((row) => row.id === trip) ??
+      behaviorTripUpdates?.find((row) => row.id === trip)
     setDetail(null)
-    chooseParking("parking-trips", { trip, start: reportDay, end: reportDay })
+    chooseParking("vehicle-histories", {
+      parkingLotId: matched?.site ?? null,
+      keyword: matched?.plate || matched?.ticket || trip,
+      ...(reportDay ? { fromDate: `${reportDay}T00:00`, toDate: `${reportDay}T23:59` } : {}),
+    })
   }
   function openReportLookup(selection: ReportLookupSelection) {
     chooseOperation("lookup")
@@ -2067,9 +2074,9 @@ function App() {
       })
   }
   function renderParkingMenu(group: typeof parkingMenus[number]["group"]) {
-    const icons = {
-      "parking-report": FileBarChart2, "parking-alerts": TriangleAlert, "parking-trips": Search,
-      "parking-capacity": Warehouse, "parking-settings": Settings2,
+    const icons: Record<typeof parkingMenus[number]["id"], typeof FileBarChart2> = {
+      "parking-report": FileBarChart2, "parking-alerts": TriangleAlert,
+      "parking-capacity": Warehouse,
     }
     return parkingMenus.filter((menu) => menu.id !== "parking-alerts" && menu.id !== "parking-capacity" && menu.group === group && modeAllows(menu.id) && canOpen(parkingAccess, menu.id)).map((menu) => {
       const Icon = icons[menu.id]
@@ -2106,10 +2113,8 @@ function App() {
         </Button>
       })
   }
-  const firstParkingOperation = parkingMenus.find(menu => menu.group === "Quản lý chỗ đỗ" && menu.id !== "parking-alerts" && menu.id !== "parking-capacity" && modeAllows(menu.id) && canOpen(parkingAccess, menu.id))
   const firstConfiguration = infraMenus.find((menu) => menu.group === "Cấu hình" && modeAllows(menu.id))?.id ??
-    (modeAllows("settings") ? "settings" : parkingMenus.find(menu => menu.group === "Cấu hình" && modeAllows(menu.id) && canOpen(parkingAccess, menu.id))?.id ??
-    revenueMenus.find(menu => menu.group === "Cấu hình" && modeAllows(menu.id) && revenueAccess(parkingAccess, menu.id))?.id)
+    (modeAllows("settings") ? "settings" : revenueMenus.find(menu => menu.group === "Cấu hình" && modeAllows(menu.id) && revenueAccess(parkingAccess, menu.id))?.id)
 
   return (
     <div className={`app ${collapsed ? "sidebar-collapsed" : ""}`}>
@@ -2166,7 +2171,7 @@ function App() {
             {notifications && (
               <div className="popover notifications-popover">
                 <Heading level={3}>Thông báo</Heading>
-                {modeAllows("parking-trips") && parkingModel.notices.map((notice) => <div className="notification-entry" key={notice.id}>
+                {modeAllows("parking-report") && parkingModel.notices.map((notice) => <div className="notification-entry" key={notice.id}>
                   <span className="notification-icon amber"><TriangleAlert size={18} /></span>
                   <div><strong>Vượt sức chứa · {siteById(notice.site)?.label}</strong>
                     <span>{notice.vehicle} · {fmt(notice.count)} xe / {fmt(notice.design)} chỗ quy hoạch</span>
@@ -2174,16 +2179,18 @@ function App() {
                     <Button variant="link" onClick={() => {
                       const filters = defaultParkingFilters(parkingModel.cutoff)
                       const day = dayAt(notice.at)
-                      chooseParking("parking-trips", {
+                      chooseParking("parking-report", {
                         ...filters,
                         estate: siteById(notice.site)?.estate ?? "",
                         site: notice.site,
                         vehicle: notice.vehicle,
-                        alert: overCapacityTripAlert.value,
-                        ...(day <= filters.end ? { start: day, end: day } : {}),
+                        flowDay: day <= filters.end ? day : filters.end,
+                        flowSite: notice.site,
+                        flow: "Giờ",
+                        focus: "flow",
                       })
                       setNotifications(false)
-                    }}>{dayAt(notice.at) <= parkingModel.cutoff ? "Xem lượt xe" : "Xem lượt xe kỳ gần nhất"} <ArrowRight size={12} /></Button>
+                    }}>{dayAt(notice.at) <= parkingModel.cutoff ? "Xem lưu lượng" : "Xem báo cáo kỳ gần nhất"} <ArrowRight size={12} /></Button>
                   </div>
                 </div>)}
                 {parkingModel.exports.map((file) => <div className="notification-entry" key={file.id}>
@@ -2325,13 +2332,6 @@ function App() {
               {renderOperationMenu("Quản lý thẻ")}
             </div>
           </div>}
-          {firstParkingOperation && <div className="nav-section" role="group" aria-label="Quản lý chỗ đỗ">
-            <Button variant="ghost" className="nav-item nav-section-label" aria-label="Quản lý chỗ đỗ" title="Quản lý chỗ đỗ"
-              onClick={() => chooseParking(firstParkingOperation.id)}>
-              <ParkingSquare size={18} /><span>Quản lý chỗ đỗ</span><ChevronDown size={14} />
-            </Button>
-            <div className="subnav">{renderParkingMenu("Quản lý chỗ đỗ")}</div>
-          </div>}
           {((modeAllows("revenue-voucher") && revenueAccess(parkingAccess, "revenue-voucher")) || (modeAllows("revenue-debt") && revenueAccess(parkingAccess, "revenue-debt"))) && <VoucherNavigation active={parking === "revenue-voucher"} params={parkingParams}
             canBrowse={modeAllows("revenue-voucher") && revenueAccess(parkingAccess, "revenue-voucher")}
             debt={modeAllows("revenue-debt") && revenueAccess(parkingAccess, "revenue-debt") ? { active: parking === "revenue-debt", open: () => chooseParking("revenue-debt") } : undefined}
@@ -2433,7 +2433,6 @@ function App() {
                 <span>Tham số báo cáo thẻ xe</span>
                 {!operation && !parking && screen === "settings" && <span className="active-dot" />}
               </Button>}
-              {renderParkingMenu("Cấu hình")}
               {renderRevenueMenu("Cấu hình")}
             </div>
           </div>}
@@ -2464,6 +2463,7 @@ function App() {
           <main>
           {operation && isManagementScreen(operation) && <SubscriptionManagement screen={operation} state={sharedCards}
             access={parkingAccess}
+            parkingLots={infraState.parkingLots}
             onChange={updateCardOperations} onNavigate={navigateManagement} onCard={openManagedCard}
             notify={setToast} onDirty={setOperationDirty} focusId={operationFocus} onFocused={() => setOperationFocus(null)} />}
           {operation === "lookup" && managementOrigin && <Button className="sm-back-link" variant="ghost" onClick={() => navigateManagement("subscriptions", managementOrigin)}><ArrowLeft size={14} />Quay lại thuê bao</Button>}
@@ -2488,6 +2488,7 @@ function App() {
             access={parkingAccess} model={parkingModel} update={updateParking} navigate={chooseParking}
             home={navigateHome} onDirty={setParkingDirty} notify={setToast} revenue={modeAllows("revenue-close") ? revenueModel : undefined}
             operations={sharedCards}
+            parkingLots={infraState.parkingLots}
             tripUpdates={modeAllows(behaviorReport) ? behaviorTripUpdates : undefined} />}
           {parking && isRevenueScreen(parking) && <Revenue key={`${parking}/${parkingAccess.role}/${parkingAccess.estate}`}
             screen={parking} params={parkingParams} access={parkingAccess} model={parkingModel}
@@ -2499,7 +2500,6 @@ function App() {
           {parking && isBehaviorScreen(parking) && <Behavior key={`${parking}/${parkingAccess.role}/${parkingAccess.estate}`} screen={parking}
             access={parkingAccess} params={parkingParams} model={parkingModel} tripUpdates={behaviorTripUpdates}
             update={updateParking} notify={setToast} onDirty={setParkingDirty}
-            openTrips={(patch) => chooseParking("parking-trips", patch)}
             manageEvent={(id, origin) => chooseParking(behaviorOperations, { configView: "Sự kiện", focusEvent: id, fromEvent: origin })}
             backToReport={(origin) => chooseParking(behaviorReport, Object.fromEntries(new URLSearchParams(origin)))} />}
           {parking && isInfraScreen(parking) && <Infrastructure key={`${parking}/${parkingAccess.role}/${parkingAccess.estate}`}
@@ -2510,7 +2510,9 @@ function App() {
             notify={setToast} onDirty={setParkingDirty} />}
           {parking && isVehicleHistoryScreen(parking) && <VehicleHistory key={`${parkingAccess.role}/${parkingAccess.estate}`}
             access={parkingAccess} infraState={infraState} operations={sharedCards}
-            params={parkingParams} update={updateParking} />}
+            params={parkingParams} update={updateParking}
+            parkingSettings={parkingModel.settings} exportFile={parkingModel.exportFile}
+            actor={parkingModel.actor} notify={setToast} />}
           <div hidden={!!operation || !!parking}>
             <div className="breadcrumbs">
               <span>{screen === "settings" ? "Cấu hình" : "Báo cáo"}</span>
