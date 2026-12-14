@@ -223,25 +223,25 @@ test("voucher pages keep their existing entry points without a replacement hub, 
   assert.throws(() => vouchers.issueVoucherSource(workspace(), draft("", { origin: "BILL", billAmount: 200000, paidAt: "2026-11-19" }), access, "Test", undefined, now), /loại nghiệp vụ/)
 })
 
-test("Voucher has four menus and invoice creation and edits highlight the invoice list", () => {
+test("Voucher has five production menus when creatable and highlights create vs invoice list", () => {
   const Navigation = load("VoucherNavigation").default
   const nav = load("voucher-navigation")
-  assert.deepEqual(nav.voucherPages.map((page) => page.title), ["Quản lý voucher hóa đơn", "Quản lý gian hàng", "Lịch sử voucher", "Báo cáo Voucher"])
+  assert.deepEqual(nav.voucherPages.map((page) => page.title), ["Quản lý voucher hoá đơn", "Quản lý gian hàng", "Lịch sử voucher", "Báo cáo voucher"])
   const calls = []
   controls = []
   const html = renderToStaticMarkup(React.createElement(Navigation, { active: true, params: new URLSearchParams({ voucherEdit: "SRC-EXISTING" }), canCreate: true,
     open(patch) { calls.push(patch) } }))
   assert.ok(html.includes('aria-label="Voucher"'))
   const items = controls.filter((control) => control.className?.split(" ").includes("subnav-item"))
-  assert.equal(items.length, 4)
-  assert.equal(items[0]["aria-current"], "page")
+  assert.equal(items.length, 5)
+  assert.equal(items[1]["aria-current"], "page")
   items.forEach((item) => item.onClick())
-  assert.deepEqual(calls, nav.voucherPages.map((page) => nav.voucherPageParams(page.id)))
-  assert.equal(nav.voucherPage(new URLSearchParams(calls[0])).id, "sources")
-  assert.deepEqual(nav.voucherPageParams("create"), { voucherTab: "sources", voucherEdit: "new" })
-  assert.equal(nav.voucherPage(new URLSearchParams(nav.voucherPageParams("create"))).id, "sources")
+  assert.deepEqual(calls, [nav.voucherPageParams("create"), ...nav.voucherPages.map((page) => nav.voucherPageParams(page.id))])
+  assert.equal(nav.voucherPage(new URLSearchParams(calls[1])).id, "sources")
+  assert.deepEqual(nav.voucherPageParams("create"), { voucherTab: "sources", voucherEdit: "new", merchantEdit: null })
+  assert.equal(nav.voucherNavItem(new URLSearchParams(nav.voucherPageParams("create"))), "create")
   assert.equal(nav.voucherPage(new URLSearchParams({ voucherTab: "history" })).title, "Lịch sử voucher")
-  assert.equal(nav.voucherPage(new URLSearchParams({ voucherTab: "report" })).title, "Báo cáo Voucher")
+  assert.equal(nav.voucherPage(new URLSearchParams({ voucherTab: "report" })).title, "Báo cáo voucher")
   const readOnly = renderToStaticMarkup(React.createElement(Navigation, { active: false, params: new URLSearchParams(), canCreate: false, open() {} }))
   assert.ok(!readOnly.includes("Tạo voucher"))
   assert.equal(revenue.revenueMenus.find((menu) => menu.id === "revenue-voucher").group, "Voucher")

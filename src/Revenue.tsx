@@ -95,6 +95,8 @@ export default function Revenue({ screen, params, access, model, state, save, up
   const [reportActions, setReportActions] = useState<HTMLDivElement | null>(null)
   const [closeActions, setCloseActions] = useState<HTMLDivElement | null>(null)
   const [voucherActions, setVoucherActions] = useState<HTMLDivElement | null>(null)
+  const [voucherBack, setVoucherBack] = useState<HTMLDivElement | null>(null)
+  const [voucherDesc, setVoucherDesc] = useState<HTMLDivElement | null>(null)
   const [configActions, setConfigActions] = useState<HTMLDivElement | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [loaded, setLoaded] = useState<{ state: RevenueState; trips: typeof model.trips; settings: typeof model.settings; rows: ReturnType<typeof buildLedger>; error?: boolean } | null>(null)
@@ -116,8 +118,14 @@ export default function Revenue({ screen, params, access, model, state, save, up
   const error = ["revenue-policies", "revenue-settings", "revenue-voucher", "revenue-close"].includes(screen) || (screen === "revenue-debt" && params.get("debtPeriod") !== "1") ? "" : revenuePeriodError(filter, filterCutoff)
   const limited = ["revenue-report", "revenue-debt"].includes(screen)
   const menu = revenueMenus.find((item) => item.id === screen)!
-  const title = screen === "revenue-voucher" ? params.get("merchantEdit") ? params.get("merchantEdit") === "new" ? "Thêm mới gian hàng" : "Chỉnh sửa gian hàng"
-    : params.get("voucherEdit") ? params.get("voucherEdit") === "new" ? "Tạo voucher" : "Sửa voucher" : voucherPage(params).title : menu.title
+  const voucherEditId = screen === "revenue-voucher" ? params.get("voucherEdit") : null
+  const merchantEditId = screen === "revenue-voucher" ? params.get("merchantEdit") : null
+  const voucherSubpage = Boolean(voucherEditId || merchantEditId)
+  const title = screen === "revenue-voucher"
+    ? merchantEditId ? (merchantEditId === "new" ? "Thêm gian hàng" : "Chi tiết gian hàng")
+      : voucherEditId ? (voucherEditId === "new" ? "Tạo voucher" : "Chi tiết voucher hoá đơn")
+      : voucherPage(params).title
+    : menu.title
   const exportFile: ExportParking = (name, make, count) => {
     save((latest) => auditRevenue(latest, actor, "Xuất dữ liệu", estate || access.estate, `${name} · ${params}`))
     model.exportFile(name, make, count, { rows: 1000000, simultaneous: 3, days: 7 })
@@ -132,21 +140,39 @@ export default function Revenue({ screen, params, access, model, state, save, up
   const isSingleLotSummary = screen === "revenue-close" && (revenueValues(filter.site).length === 1 || accessible.length === 1)
   const operationProps = { state, ledger, parking: settings, trips: trips ?? [], access, filter, cutoff, actor, params, update, navigate, exportFile, save, notify, operations, parkingLots }
   return <div className="parking-module revenue-module">
-    <div className="breadcrumbs"><span>{menu.group}</span><ChevronRight size={12} /><span className="current-crumb">{title}</span></div>
-    <div className="page-heading parking-heading"><div><Heading level={1}>{title}</Heading>
-      <p className="page-description">{screen === "revenue-policies"
-        ? "Thiết lập chính sách miễn, giảm phí gửi xe và thứ tự áp dụng theo bãi xe, phương tiện."
-        : screen === "revenue-settings"
-          ? "Thiết lập giờ bắt đầu ngày doanh thu, thuế suất VAT và mã SAP theo công ty PnL."
-          : screen === "revenue-close"
-            ? isSingleLotSummary
-              ? "Phiếu kế toán doanh thu cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Gồm cả ca đang chạy, tính đến thời điểm xem; bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng."
-              : "Tổng hợp doanh thu vãng lai theo phân cấp Công ty → Vùng → TTTM/Bãi xe. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem Phiếu kế toán chi tiết (17 cột)."
-            : screen === "revenue-voucher" ? "Dữ liệu minh họa · GMT+7"
-            : `Số liệu đến hết ngày doanh thu ${date(cutoff)} · GMT+7 · Dữ liệu minh họa`}</p></div>
+    <div className="breadcrumbs">
+      <span>{menu.group}</span><ChevronRight size={12} />
+      {screen === "revenue-voucher" && (merchantEditId || (voucherEditId && voucherEditId !== "new")) ? (
+        <>
+          <span>{voucherPage(params).title}</span><ChevronRight size={12} />
+        </>
+      ) : null}
+      <span className="current-crumb">{title}</span>
+    </div>
+    <div className="page-heading parking-heading">
+      <div className="voucher-heading-title-row">
+        {screen === "revenue-voucher" && voucherSubpage && <div ref={setVoucherBack} className="voucher-heading-back" />}
+        <div>
+          <Heading level={1}>{title}</Heading>
+          {screen === "revenue-voucher" && voucherSubpage ? (
+            <div ref={setVoucherDesc} className="page-description" />
+          ) : (
+            <p className="page-description">{screen === "revenue-policies"
+              ? "Thiết lập chính sách miễn, giảm phí gửi xe và thứ tự áp dụng theo bãi xe, phương tiện."
+              : screen === "revenue-settings"
+                ? "Thiết lập giờ bắt đầu ngày doanh thu, thuế suất VAT và mã SAP theo công ty PnL."
+                : screen === "revenue-close"
+                  ? isSingleLotSummary
+                    ? "Phiếu kế toán doanh thu cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Gồm cả ca đang chạy, tính đến thời điểm xem; bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng."
+                    : "Tổng hợp doanh thu vãng lai theo phân cấp Công ty → Vùng → TTTM/Bãi xe. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem Phiếu kế toán chi tiết (17 cột)."
+                  : screen === "revenue-voucher" ? "Dữ liệu minh họa · GMT+7"
+                  : `Số liệu đến hết ngày doanh thu ${date(cutoff)} · GMT+7 · Dữ liệu minh họa`}</p>
+          )}
+        </div>
+      </div>
       {screen === "revenue-report" && <div ref={setReportActions} className="parking-actions" />}
       {screen === "revenue-close" && <div ref={setCloseActions} className="parking-actions op-heading-actions" />}
-      {screen === "revenue-voucher" && !params.get("voucherEdit") && !params.get("merchantEdit") && params.get("voucherTab") !== "report" && <div ref={setVoucherActions} className="op-heading-actions voucher-heading-actions" />}
+      {screen === "revenue-voucher" && <div ref={setVoucherActions} className="op-heading-actions voucher-heading-actions" />}
       {(screen === "revenue-policies" || screen === "revenue-settings") && <div ref={setConfigActions} className="parking-actions op-heading-actions" />}
       {origin && ["revenue-close", "revenue-debt"].includes(screen) && <Button onClick={() => {
         const old = new URLSearchParams(origin)
@@ -171,6 +197,8 @@ export default function Revenue({ screen, params, access, model, state, save, up
       {screen === "revenue-debt" && <RevenueDebt {...operationProps} />}
       {screen === "revenue-voucher" && <VoucherManagement access={access} params={params} update={update} exportFile={exportFile} actor={actor} notify={notify} onDirty={onDirty}
         openParking={openParking}
+        headerBack={(back) => voucherBack ? createPortal(back, voucherBack) : null}
+        headerMeta={(meta) => voucherDesc ? createPortal(meta, voucherDesc) : null}
         headerActions={(actions) => voucherActions ? createPortal(actions, voucherActions) : null} />}
       {(screen === "revenue-policies" || screen === "revenue-settings") && <RevenueConfiguration key={screen} {...operationProps}
         policies={screen === "revenue-policies"} onDirty={onDirty}
