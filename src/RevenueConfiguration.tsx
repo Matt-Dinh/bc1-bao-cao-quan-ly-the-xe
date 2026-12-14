@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import type { ReactNode } from "react"
-import { History, Info, Pencil, Plus, Power } from "lucide-react"
+import { History, Info, Pencil, Plus } from "lucide-react"
 import { Badge, Button, Field, Form, Heading, Input, Overlay, Select, Textarea } from "./ui"
 import { date, estates, fmt, normalize } from "./data"
 import { allowedSites, displayTime, isDay, parkingVehicles, siteById, vnToday } from "./parking-model"
@@ -8,7 +8,7 @@ import { allOption, ExportButton, NoMatches, TextLink } from "./parking-ui"
 import { auditRevenue, dateCell, estateName, policyTypes, revenueWrite } from "./revenue-model"
 import type { Policy } from "./revenue-model"
 import { isPositiveMoney, referencePattern } from "./revenue-operations"
-import { PagedData, ReasonDialog } from "./RevenueOperations"
+import { PagedData } from "./RevenueOperations"
 import type { RevenueOperationProps } from "./RevenueOperations"
 import {
   VPActiveFilters,
@@ -134,7 +134,6 @@ export function RevenueConfiguration({
   const [discard, setDiscard] = useState(false)
   const [error, setError] = useState("")
   const [siteSearch, setSiteSearch] = useState("")
-  const [toggle, setToggle] = useState<Policy | null>(null)
   const [scopeNotice, setScopeNotice] = useState("")
   const [filterOpen, setFilterOpen] = useState(false)
 
@@ -228,6 +227,28 @@ export function RevenueConfiguration({
 
   const policyEditable = (row: Policy) =>
     editable && (!access.estate || (row.sites.length > 0 && row.sites.every((id) => sites.some((site) => site.id === id))))
+
+  const togglePolicy = (row: Policy) => {
+    if (!policyEditable(row)) return
+    const nextActive = !row.active
+    if (
+      save((latest) => {
+        const current = latest.policies.find((item) => item.code === row.code)
+        if (!current || current.active !== row.active || !policyEditable(current))
+          throw new Error("Chính sách đã thay đổi.")
+        const value = { ...current, active: nextActive }
+        return auditRevenue(
+          { ...latest, policies: latest.policies.map((item) => (item.code === current.code ? value : item)) },
+          actor,
+          nextActive ? `Bật chính sách · ${current.code}` : `Ngưng chính sách · ${current.code}`,
+          access.estate,
+          JSON.stringify({ before: current, after: value }),
+        )
+      })
+    ) {
+      notify(nextActive ? `Đã bật chính sách ${row.code}.` : `Đã ngưng chính sách ${row.code}.`)
+    }
+  }
 
   const saveConfig = () => {
     if (!draft || !editable || (draft.original && !dirty)) return
@@ -566,18 +587,38 @@ export function RevenueConfiguration({
           link={(row, key) => {
             if (key === "Trạng thái") {
               const stateLabel = statusOf(row, today)
+              const canEdit = policyEditable(row)
+              const actionLabel = row.active ? "Ngưng hoạt động" : "Hoạt động lại"
               return (
-                <Badge
-                  tone={
-                    stateLabel === "Hoạt động"
-                      ? "green"
-                      : stateLabel === "Sắp áp dụng"
-                        ? "amber"
-                        : "neutral"
-                  }
-                >
-                  {stateLabel}
-                </Badge>
+                <div className="revenue-policy-status">
+                  <button
+                    type="button"
+                    role="switch"
+                    className="revenue-policy-switch"
+                    aria-checked={row.active}
+                    aria-label={`${actionLabel} chính sách ${row.code}`}
+                    title={
+                      canEdit
+                        ? `${actionLabel} ${row.code}`
+                        : "Không có quyền thay đổi trạng thái chính sách này"
+                    }
+                    disabled={!canEdit}
+                    onClick={() => togglePolicy(row)}
+                  >
+                    <span className="revenue-policy-switch-thumb" aria-hidden="true" />
+                  </button>
+                  <Badge
+                    tone={
+                      stateLabel === "Hoạt động"
+                        ? "green"
+                        : stateLabel === "Sắp áp dụng"
+                          ? "amber"
+                          : "neutral"
+                    }
+                  >
+                    {stateLabel}
+                  </Badge>
+                </div>
               )
             }
             if (key === "Mã chính sách" && policyEditable(row)) {
@@ -593,14 +634,6 @@ export function RevenueConfiguration({
                     onClick={() => startPolicy(row)}
                   >
                     <Pencil size={14} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    title={row.active ? "Ngưng hoạt động" : "Hoạt động lại"}
-                    aria-label={`${row.active ? "Ngưng hoạt động" : "Hoạt động lại"} ${row.code}`}
-                    onClick={() => setToggle(row)}
-                  >
-                    <Power size={14} />
                   </Button>
                 </div>
               ) : (
@@ -712,13 +745,24 @@ export function RevenueConfiguration({
                       onChange={(e) => updateDraft({ vehicle: e.target.value })}
                     />
                   </Field>
-                  <Field label="Trạng thái">
-                    <Select
-                      value={draft.value.active ? "Hoạt động" : "Ngưng hoạt động"}
-                      options={["Hoạt động", "Ngưng hoạt động"]}
-                      onChange={(e) => updateDraft({ active: e.target.value === "Hoạt động" })}
-                    />
-                  </Field>
+                  <div className="field">
+                    <span className="field-label">Trạng thái</span>
+                    <div className="revenue-policy-switch-row">
+                      <button
+                        type="button"
+                        role="switch"
+                        className="revenue-policy-switch"
+                        aria-checked={draft.value.active}
+                        aria-label="Trạng thái chính sách"
+                        onClick={() => updateDraft({ active: !draft.value.active })}
+                      >
+                        <span className="revenue-policy-switch-thumb" aria-hidden="true" />
+                      </button>
+                      <Badge tone={draft.value.active ? "green" : "neutral"}>
+                        {draft.value.active ? "Hoạt động" : "Ngưng hoạt động"}
+                      </Badge>
+                    </div>
+                  </div>
                   <Field label="Từ ngày" required>
                     <Input
                       type="date"
@@ -833,35 +877,6 @@ export function RevenueConfiguration({
             <div className="parking-empty">Chưa có thay đổi</div>
           )}
         </Overlay>
-      )}
-
-      {toggle && (
-        <ReasonDialog
-          title={toggle.active ? "Ngưng hoạt động" : "Hoạt động lại"}
-          description={`${toggle.code} · ${toggle.name}`}
-          action="Xác nhận"
-          close={() => setToggle(null)}
-          submit={(reason) => {
-            if (
-              save((latest) => {
-                const current = latest.policies.find((row) => row.code === toggle.code)
-                if (!current || current.active !== toggle.active || !policyEditable(current))
-                  throw new Error("Chính sách đã thay đổi.")
-                const value = { ...current, active: !current.active }
-                return auditRevenue(
-                  { ...latest, policies: latest.policies.map((row) => (row.code === current.code ? value : row)) },
-                  actor,
-                  value.active ? "Bật chính sách" : "Ngưng chính sách",
-                  access.estate,
-                  JSON.stringify({ before: current, after: value, reason }),
-                )
-              })
-            ) {
-              setToggle(null)
-              notify("Đã cập nhật chính sách.")
-            }
-          }}
-        />
       )}
     </>
   )
