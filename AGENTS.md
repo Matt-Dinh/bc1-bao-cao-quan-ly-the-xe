@@ -39,7 +39,7 @@ Repo áp dụng chuẩn **Gitflow** (chỉ áp dụng cho `BC1 Báo cáo quản 
 - Trước khi merge vào `develop` hoặc `main`: đảm bảo `git status` sạch, chạy kiểm tra liên quan (`npm run build` / các `npm test` phù hợp), và tuyệt đối không commit file dữ liệu/tài liệu binary local (`*.docx`, `data-import-*/`, `plans/`).
 
 ### Git Hooks
-- Repo dùng thư mục hooks versioned tại `.githooks/` (kích hoạt local bằng `git config core.hooksPath .githooks`), đồng thời giữ nguyên chuyển tiếp cho Git LFS (`post-checkout`, `post-commit`, `post-merge`, `pre-push`).
+- Repo lưu nguồn hooks versioned tại `.githooks/` và cài vào `.git/hooks/` (không dùng `core.hooksPath`, để hook luôn hoạt động kể cả khi checkout `main` hoặc tag cũ), đồng thời giữ nguyên chuyển tiếp cho Git LFS (`post-checkout`, `post-commit`, `post-merge`, `pre-push`). Khi clone mới hoặc sau khi sửa `.githooks/`, chạy: `Copy-Item .githooks/* .git/hooks/ -Force` (PowerShell) hoặc `cp .githooks/* .git/hooks/` (bash).
 - `pre-commit`: Chặn commit trực tiếp trên `main` (chỉ cho phép kết thúc merge commit khi có `MERGE_HEAD`).
 - `pre-push`: Chặn xóa hoặc force-push lên `main` và `develop`; chặn push lên `main` nếu commit đầu không phải merge commit (`>= 2` parents).
 
