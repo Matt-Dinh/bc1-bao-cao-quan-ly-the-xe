@@ -30,7 +30,8 @@ Repo áp dụng chuẩn **Gitflow** (chỉ áp dụng cho `BC1 Báo cáo quản 
 ### Các nhánh & vai trò
 - `main`: Nhánh production ổn định; tự động deploy lên GitHub Pages qua `.github/workflows/deploy.yml`. Chỉ nhận merge commit (`--no-ff`) từ `release/*` hoặc `hotfix/*`, kèm annotated tag SemVer (`vX.Y.Z`). Không commit hay push trực tiếp.
 - `develop`: Nhánh tích hợp mặc định cho toàn bộ thay đổi đang phát triển. Mọi nhánh công việc hằng ngày đều tách từ `develop`.
-- `feature/*`, `bugfix/*`, `chore/*`, `docs/*`: Nhánh công việc ngắn hạn tách từ `develop` (ví dụ `feature/card-region-filter`). Sau khi xong, merge `--no-ff` vào `develop` rồi xóa nhánh.
+- `feature/*`: Nhánh tính năng tách từ `develop` (ví dụ `feature/card-region-filter`). Sau khi xong, push nhánh `feature/*` lên `origin` (`git push -u origin feature/<ten>`), merge `--no-ff` vào `develop`, và **giữ lại** nhánh `feature/*` (không xóa sau khi merge) để lưu vết trên GitHub.
+- `bugfix/*`, `chore/*`, `docs/*`: Nhánh công việc ngắn hạn tách từ `develop`. Sau khi xong, merge `--no-ff` vào `develop` rồi xóa nhánh.
 - `release/vX.Y.Z`: Nhánh chuẩn bị phát hành tách từ `develop` (chỉ sửa bug nhỏ, cập nhật version/changelog). Hoàn tất thì merge `--no-ff` vào `main`, tạo tag `vX.Y.Z`, và merge ngược `--no-ff` về `develop` rồi xóa nhánh.
 - `hotfix/*`: Nhánh sửa lỗi khẩn cấp trên production tách từ `main`. Hoàn tất thì merge `--no-ff` vào `main`, tạo patch tag `vX.Y.(Z+1)`, và merge ngược `--no-ff` về `develop` rồi xóa nhánh.
 
