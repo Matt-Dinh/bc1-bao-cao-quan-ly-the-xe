@@ -1,21 +1,23 @@
 import { date } from "./data"
+import type { ParkingLotRecord } from "./infra-model"
 import { displayTime, parkingVehicles, shiftDay, siteById, vnNow } from "./parking-model"
 import type { ExportCell, ExportRow, Workbook } from "./parking-ui"
 import {
-  configAt,
+  DEFAULT_REVENUE_VAT,
   dateCell,
+  defaultSapConfigs,
   estateName,
   methods,
   timestampCell,
   totals,
 } from "./revenue-model"
 import type {
-  Config,
   ExcessRecord,
   LedgerRow,
   RevenueChange,
   RevenueShift,
   RevenueState,
+  SapConfig,
 } from "./revenue-model"
 import { changeRow, groupRows, percentage, selectAmounts } from "./revenue-tables"
 import {
@@ -85,7 +87,27 @@ export function sapContractFields(raw: string): { assignment: string; contract: 
   return { assignment: value, contract: value }
 }
 
-export function isSapConfigComplete(config: Pick<Config, "mall" | "company" | "branch" | "customer">): boolean {
+export type ParkingLotSapSource = Pick<
+  ParkingLotRecord,
+  "estateId" | "sapProfitCenter" | "sapBusinessPlace" | "sapContractNumber"
+>
+
+export function resolveEstateSap(estate: string, parkingLots?: readonly ParkingLotSapSource[]): SapConfig {
+  const fallback = defaultSapConfigs[estate] ?? { mall: "", company: "", branch: "", customer: "" }
+  const lot = parkingLots?.find(
+    (item) =>
+      item.estateId === estate &&
+      Boolean(item.sapProfitCenter?.trim() || item.sapBusinessPlace?.trim() || item.sapContractNumber?.trim()),
+  )
+  return {
+    mall: lot?.sapProfitCenter?.trim() || fallback.mall,
+    company: fallback.company,
+    branch: lot?.sapBusinessPlace?.trim() || fallback.branch,
+    customer: lot?.sapContractNumber?.trim() || fallback.customer,
+  }
+}
+
+export function isSapConfigComplete(config: SapConfig): boolean {
   return Boolean(
     config.mall.trim() &&
       config.company.trim() &&
@@ -105,7 +127,7 @@ export function zfi014HeaderRows(): ExportCell[][] {
 export function buildZfi014DocumentLines(params: {
   day: string
   reference: number
-  config: Pick<Config, "mall" | "company" | "branch" | "customer" | "vat">
+  config: SapConfig & { vat: number }
   totalAmount: number
   docType?: "X1" | "X2"
   text?: string
@@ -282,8 +304,9 @@ export function buildCmsZfi014Entries(params: {
   estates: string[]
   days: string[]
   statusOverrides?: Record<string, Zfi014MallStatus>
+  parkingLots?: readonly ParkingLotSapSource[]
 }): Zfi014MallEntry[] {
-  const { state, ledger, scopedLedger, estates: estateIds, days, statusOverrides } = params
+  const { state, ledger, scopedLedger, estates: estateIds, days, statusOverrides, parkingLots } = params
   const byEstateDay = groupRows(scopedLedger, (row) => `${row.estate}/${row.revenueDay}`)
   const allByEstateDay = groupRows(ledger, (row) => `${row.estate}/${row.revenueDay}`)
   const sortedDays = [...days].sort()
@@ -294,7 +317,7 @@ export function buildCmsZfi014Entries(params: {
     const prevDay = shiftDay(day, -1)
     for (const estate of estateIds) {
       stt += 1
-      const config = configAt(state, estate, day)
+      const sap = resolveEstateSap(estate, parkingLots)
       const dayRows = byEstateDay.get(`${estate}/${day}`) ?? []
       const sum = totals(dayRows)
       const cash = sum.moneyByMethod[cashIndex] ?? 0
@@ -305,8 +328,8 @@ export function buildCmsZfi014Entries(params: {
       const t2Amount = cashAndQrTotal(prevSum)
 
       const override =
-        statusOverrides?.[`${config.mall}/${day}`] ??
-        statusOverrides?.[config.mall] ??
+        statusOverrides?.[`${sap.mall}/${day}`] ??
+        statusOverrides?.[sap.mall] ??
         statusOverrides?.[`${estate}/${day}`] ??
         statusOverrides?.[estate]
 
@@ -316,12 +339,12 @@ export function buildCmsZfi014Entries(params: {
       entries.push({
         stt,
         day,
-        mall: config.mall,
+        mall: sap.mall,
         name: estateName(estate),
-        company: config.company,
-        branch: config.branch,
-        assignment: config.customer,
-        vat: config.vat,
+        company: sap.company,
+        branch: sap.branch,
+        assignment: sap.customer,
+        vat: DEFAULT_REVENUE_VAT,
         t1Cash: cash,
         t1Qr: qr,
         t1Amount,
@@ -389,6 +412,7 @@ export interface Zfi014ExportInput {
   entries?: Zfi014MallEntry[]
   statusOverrides?: Record<string, Zfi014MallStatus>
   mergeCmsIntoVcr71?: boolean
+  parkingLots?: readonly ParkingLotSapSource[]
 }
 
 export function buildZfi014Workbook(input: Zfi014ExportInput): Workbook {
@@ -405,6 +429,7 @@ export function buildZfi014Workbook(input: Zfi014ExportInput): Workbook {
     entries: explicitEntries,
     statusOverrides,
     mergeCmsIntoVcr71 = false,
+    parkingLots,
   } = input
 
   const sortedDays = [...days].sort()
@@ -422,6 +447,7 @@ export function buildZfi014Workbook(input: Zfi014ExportInput): Workbook {
                 scopedLedger,
                 estates: estateIds,
                 days: primaryDay ? [primaryDay] : [],
+                parkingLots,
               })
             : [],
           mergeCms: mergeCmsIntoVcr71,
@@ -434,6 +460,7 @@ export function buildZfi014Workbook(input: Zfi014ExportInput): Workbook {
           estates: estateIds,
           days: sortedDays,
           statusOverrides,
+          parkingLots,
         }))
 
   const resolved = rawEntries.map(resolveZfi014Entry)
@@ -513,21 +540,21 @@ export function buildZfi014Workbook(input: Zfi014ExportInput): Workbook {
     const deltaCashQr =
       (item.delta.moneyByMethod[cashIndex] ?? 0) + (item.delta.moneyByMethod[qrIndex] ?? 0)
     if (!deltaCashQr) continue
-    const config = configAt(state, item.estate, item.recorded)
-    if (!isSapConfigComplete(config)) continue
+    const sap = resolveEstateSap(item.estate, parkingLots)
+    if (!isSapConfigComplete(sap)) continue
     x2Ref += 1
     const absAmount = Math.abs(Math.round(deltaCashQr))
-    const net = roundUpNet(absAmount, config.vat)
+    const net = roundUpNet(absAmount, DEFAULT_REVENUE_VAT)
     const vat = absAmount - net
-    const { assignment, contract } = sapContractFields(config.customer)
+    const { assignment, contract } = sapContractFields(sap.customer)
     x2Docs.push({
       day: item.recorded,
       formattedDate: sapDate(item.recorded),
       reference: x2Ref,
       docType: deltaCashQr < 0 ? "X2" : "X1",
-      company: config.company.trim(),
-      branch: config.branch.trim(),
-      mall: config.mall.trim(),
+      company: sap.company.trim(),
+      branch: sap.branch.trim(),
+      mall: sap.mall.trim(),
       assignment,
       contract,
       totalAmount: absAmount,
@@ -594,6 +621,7 @@ export interface RevenueSummaryExportInput {
   window?: SummaryTimeWindow
   includesRunningShift?: boolean
   excessRecords?: ExcessRecord[]
+  parkingLots?: readonly ParkingLotSapSource[]
 }
 
 export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): Workbook {
@@ -611,6 +639,7 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
     window: summaryWindow,
     includesRunningShift = false,
     excessRecords = [],
+    parkingLots,
   } = input
   const sortedDays = [...days].sort()
   const byEstateDay = groupRows(scopedLedger, (row) => `${row.estate}/${row.revenueDay}`)
@@ -624,21 +653,21 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
 
   for (const day of [...sortedDays].reverse()) {
     for (const estate of estateIds) {
-      const config = configAt(state, estate, day)
+      const sap = resolveEstateSap(estate, parkingLots)
       const rows = byEstateDay.get(`${estate}/${day}`) ?? []
       const sum = totals(rows)
       const lostCard = rows.filter((row) => row.source === "MT").reduce((acc, row) => acc + row.revenue, 0)
       const reservation = rows.filter((row) => row.source === "DC").reduce((acc, row) => acc + row.revenue, 0)
       const cashQr = cashAndQrTotal(sum)
-      const netZfi = roundUpNet(cashQr, config.vat)
+      const netZfi = roundUpNet(cashQr, DEFAULT_REVENUE_VAT)
       const vatZfi = cashQr - netZfi
       totalNetZfi += netZfi
       totalVatZfi += vatZfi
       detailSummaryRows.push({
-        "Mã TTTM": config.mall || "Chưa khai báo",
+        "Mã TTTM": sap.mall || "Chưa khai báo",
         "Công ty PnL / TTTM": estateName(estate),
         "Ngày doanh thu": dateCell(day),
-        "Số hợp đồng": sapContractFields(config.customer).contract || "Chưa khai báo",
+        "Số hợp đồng": sapContractFields(sap.customer).contract || "Chưa khai báo",
         "Số lượt": sum.count,
         ...selectAmounts(sum, ["gross", "reduction", "revenue"]),
         "Chưa VAT (₫)": netZfi,
@@ -697,7 +726,7 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
     .map((shift) => summaryShiftRow(shift, byShift.get(shift.id) ?? [], true, shiftRunState(shift, cutoff, exportedAt)))
 
   const vehicleRows: ExportRow[] = estateIds.flatMap((estate) => {
-    const config = configAt(state, estate, sortedDays[sortedDays.length - 1] ?? cutoff)
+    const sap = resolveEstateSap(estate, parkingLots)
     const estateRows = scopedLedger.filter((row) => row.estate === estate)
     return parkingVehicles.map((vehicle) => {
       const rows = estateRows.filter((row) => row.vehicle === vehicle)
@@ -705,7 +734,7 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
       const lostCard = rows.filter((row) => row.source === "MT").reduce((acc, row) => acc + row.revenue, 0)
       const reservation = rows.filter((row) => row.source === "DC").reduce((acc, row) => acc + row.revenue, 0)
       return {
-        "Mã TTTM": config.mall || "Chưa khai báo",
+        "Mã TTTM": sap.mall || "Chưa khai báo",
         "Công ty PnL / TTTM": estateName(estate),
         "Loại phương tiện": vehicle,
         "Số lượt tính doanh thu": sum.count,

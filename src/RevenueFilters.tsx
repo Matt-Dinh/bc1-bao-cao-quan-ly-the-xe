@@ -179,14 +179,14 @@ export default function RevenueFilters({
 
   const debtHistory = screen === "revenue-debt" && params.get("tab") === "history"
   const voucherTab = params.get("voucherTab") || "sources"
-  const configuration = screen === "revenue-policies" || screen === "revenue-settings"
-  const showSite = screen !== "revenue-settings" && (screen !== "revenue-voucher" || voucherTab !== "units") && !debtHistory
+  const configuration = screen === "revenue-policies"
+  const showSite = (screen !== "revenue-voucher" || voucherTab !== "units") && !debtHistory
   const showVehicle = showSite && !history && !(screen === "revenue-voucher" && ["sources", "report"].includes(voucherTab))
   const showPeriod =
     !configuration &&
     (screen === "revenue-voucher" ? voucherTab !== "units" : screen !== "revenue-debt" || params.get("debtPeriod") === "1")
   const isReportBar = screen === "revenue-report" || (screen === "revenue-voucher" && voucherTab === "report")
-  const showSearch = !["revenue-report", "revenue-settings"].includes(screen) && !(screen === "revenue-voucher" && voucherTab === "report")
+  const showSearch = screen !== "revenue-report" && !(screen === "revenue-voucher" && voucherTab === "report")
 
   const resetKeys = [
     ...revenueLookupKeys,

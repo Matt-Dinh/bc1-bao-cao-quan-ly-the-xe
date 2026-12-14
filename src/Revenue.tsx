@@ -80,7 +80,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
   }, [screen, params, access, navigate])
   const estate = params.get("estate") ?? ""
   const site = params.get("site") ?? ""
-  const cutoff = revenueCutoff(state, estate)
+  const cutoff = revenueCutoff(model.settings, estate)
   const filterCutoff = screen === "revenue-voucher" && (!params.get("voucherTab") || params.get("voucherTab") === "sources") ? vnToday() : cutoff
   const filter = useMemo<RevenueFilter>(
     () => ({
@@ -103,7 +103,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
   const accessible = allowedSites(access)
   const denied = !revenueAccess(access, screen) || revenueValues(filter.estate).some((estate) => !accessible.some((item) => item.estate === estate)) ||
     revenueValues(filter.site).some((site) => !accessible.some((item) => item.id === site && revenueMatches(item.estate, filter.estate)))
-  const needsLedger = screen !== "revenue-settings" && screen !== "revenue-voucher"
+  const needsLedger = screen !== "revenue-voucher"
   const { trips, settings } = model
   const incidents = useMemo(() => incidentCharges(operations), [operations])
   useEffect(() => {
@@ -115,7 +115,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
     return () => window.clearTimeout(timer)
   }, [state, trips, settings, incidents, denied, needsLedger, attempt])
   const ledger = loaded?.rows ?? []
-  const error = ["revenue-policies", "revenue-settings", "revenue-voucher", "revenue-close"].includes(screen) || (screen === "revenue-debt" && params.get("debtPeriod") !== "1") ? "" : revenuePeriodError(filter, filterCutoff)
+  const error = ["revenue-policies", "revenue-voucher", "revenue-close"].includes(screen) || (screen === "revenue-debt" && params.get("debtPeriod") !== "1") ? "" : revenuePeriodError(filter, filterCutoff)
   const limited = ["revenue-report", "revenue-debt"].includes(screen)
   const menu = revenueMenus.find((item) => item.id === screen)!
   const voucherEditId = screen === "revenue-voucher" ? params.get("voucherEdit") : null
@@ -159,9 +159,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
           ) : (
             <p className="page-description">{screen === "revenue-policies"
               ? "Thiết lập chính sách miễn, giảm phí gửi xe và thứ tự áp dụng theo bãi xe, phương tiện."
-              : screen === "revenue-settings"
-                ? "Thiết lập giờ bắt đầu ngày doanh thu, thuế suất VAT và mã SAP theo công ty PnL."
-                : screen === "revenue-close"
+              : screen === "revenue-close"
                   ? isSingleLotSummary
                     ? "Phiếu kế toán doanh thu cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Gồm cả ca đang chạy, tính đến thời điểm xem; bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng."
                     : "Tổng hợp doanh thu vãng lai theo phân cấp Công ty → Vùng → TTTM/Bãi xe. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem Phiếu kế toán chi tiết (17 cột)."
@@ -173,7 +171,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
       {screen === "revenue-report" && <div ref={setReportActions} className="parking-actions" />}
       {screen === "revenue-close" && <div ref={setCloseActions} className="parking-actions op-heading-actions" />}
       {screen === "revenue-voucher" && <div ref={setVoucherActions} className="op-heading-actions voucher-heading-actions" />}
-      {(screen === "revenue-policies" || screen === "revenue-settings") && <div ref={setConfigActions} className="parking-actions op-heading-actions" />}
+      {screen === "revenue-policies" && <div ref={setConfigActions} className="parking-actions op-heading-actions" />}
       {origin && ["revenue-close", "revenue-debt"].includes(screen) && <Button onClick={() => {
         const old = new URLSearchParams(origin)
         const target = old.get("module")
@@ -200,8 +198,8 @@ export default function Revenue({ screen, params, access, model, state, save, up
         headerBack={(back) => voucherBack ? createPortal(back, voucherBack) : null}
         headerMeta={(meta) => voucherDesc ? createPortal(meta, voucherDesc) : null}
         headerActions={(actions) => voucherActions ? createPortal(actions, voucherActions) : null} />}
-      {(screen === "revenue-policies" || screen === "revenue-settings") && <RevenueConfiguration key={screen} {...operationProps}
-        policies={screen === "revenue-policies"} onDirty={onDirty}
+      {screen === "revenue-policies" && <RevenueConfiguration key={screen} {...operationProps}
+        onDirty={onDirty}
         headerActions={(actions) => configActions ? createPortal(actions, configActions) : null} />}
     </>}
     <footer className="page-footer"><span>VParking CMS · {menu.title}</span><span>Dữ liệu minh họa · GMT+7</span></footer>

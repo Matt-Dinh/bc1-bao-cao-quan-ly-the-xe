@@ -1,12 +1,12 @@
 import { allowedSites, dayAt, dayMinutes, dayStart, daysIn, displayTime, isDay, shiftDay, timeMinutes, vnNow } from "./parking-model"
 import type { ParkingAccess, ParkingSettings } from "./parking-model"
 import type { ExportRow } from "./parking-ui"
-import { configAt, dateCell, estateName, inputTime, methods, monthEnd, revenueShifts, timeInput, timestampCell } from "./revenue-model"
+import { DEFAULT_REVENUE_START_HOUR, dateCell, estateName, estateStartHour, inputTime, methods, monthEnd, revenueShifts, siteStartHour, timeInput, timestampCell } from "./revenue-model"
 import type { ExcessRecord, LedgerRow, RevenueShift, RevenueState } from "./revenue-model"
 import { revenueMatches } from "./revenue-filter-values"
 import { siteById } from "./parking-model"
 
-export const REVENUE_DAY_START_HOUR = "07:00"
+export const REVENUE_DAY_START_HOUR = DEFAULT_REVENUE_START_HOUR
 const SHIFT_BOUNDARY_HOURS = [7, 15, 23] as const
 
 export const REVENUE_LINE_TYPE = {
@@ -544,8 +544,14 @@ export function excessRecordExportRow(row: ExcessRecord): ExportRow {
   }
 }
 
-export function defaultStartHourForEstates(state: RevenueState, estates: string[], day: string): string {
-  if (estates.length === 1) return configAt(state, estates[0], day).hour || REVENUE_DAY_START_HOUR
+export function defaultStartHourForEstates(
+  parking: ParkingSettings,
+  estates: string[],
+  day: string,
+  siteId?: string,
+): string {
+  if (siteId) return siteStartHour(siteId, day, parking)
+  if (estates.length === 1) return estateStartHour(estates[0], day, parking)
   return REVENUE_DAY_START_HOUR
 }
 

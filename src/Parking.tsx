@@ -251,7 +251,7 @@ export default function Parking({
     () => new Map(revenueLedger.filter((row) => row.trip).map((row) => [row.id, row])),
     [revenueLedger],
   )
-  const revCutoff = revenue ? revenueCutoff(revenue.state, params.get("estate") ?? "") : cutoff
+  const revCutoff = revenue ? revenueCutoff(settings, params.get("estate") ?? "") : cutoff
   const effectiveCutoff = revenueActive ? revCutoff : cutoff
   const trip = tripId
     ? [...model.changes.map((row) => row.trip), ...(trips ?? []), ...revenueLedger.flatMap((row) => (row.trip ? [row.trip] : []))].find(

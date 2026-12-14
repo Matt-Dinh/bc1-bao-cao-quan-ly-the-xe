@@ -514,7 +514,6 @@ test("the complete demo is idempotent, preserves edits, and connects voucher use
   assert.ok(owed.some((row) => row.remaining === 0 && row.paid > 0))
   assert.ok(owed.some((row) => row.remaining > 0 && row.paid > 0))
   assert.ok(owed.every((row) => !("overdue" in row)))
-  assert.ok(demo.configs.every((row) => !("overdue" in row)))
   assert.ok(owed.some((row) => row.name === "Chưa xác định đơn vị"))
   assert.ok(demo.papers.some((row) => row.canceled))
   assert.ok(demo.receipts.some((row) => row.canceled))
@@ -544,41 +543,17 @@ test("multi-selection matches a union within each filter and an intersection bet
   assert.ok(issued.every(({ source }) => ["A", "B"].includes(source.recipient.estate) && ["NEGATIVE_TICKET", "REIMBURSABLE"].includes(source.purpose)))
 })
 
-test("revenue settings and voucher debt omit payment-term overdue configuration and strip legacy overdue fields", () => {
-  const { RevenueConfiguration } = load("RevenueConfiguration")
+test("revenue-settings is removed, revenue day aligns with site shift schedule, and voucher debt omits overdue", () => {
   const { RevenueDebt } = load("RevenueOperations")
   const settings = readSettings()
   const state = revenue.initialRevenueState()
-  const legacyState = {
-    ...state,
-    configs: state.configs.map((cfg) => ({ ...cfg, overdue: 45 })),
-  }
-  const normalized = revenue.configAt(legacyState, "A", "2026-11-25")
-  assert.equal("overdue" in normalized, false)
-
-  const configHtml = renderToStaticMarkup(React.createElement(RevenueConfiguration, {
-    policies: false,
-    state,
-    ledger: [],
-    parking: settings,
-    trips: [],
-    access,
-    filter: { estate: "", site: "", vehicle: "", start: "2026-11-19", end: "2026-11-25" },
-    cutoff: "2026-11-25",
-    actor: "Admin",
-    params: new URLSearchParams(),
-    update() {},
-    navigate() {},
-    exportFile() {},
-    save() { return true },
-    notify() {},
-    operations: load("operations-model").seedOperations(),
-    onDirty() {},
-  }))
-  assert.ok(!configHtml.includes("Ngưỡng quá hạn"))
-  for (const label of ["Giờ bắt đầu", "VAT (%)", "Mã TTTM", "Công ty", "Chi nhánh", "Số hợp đồng (Assignment)"]) {
-    assert.ok(configHtml.includes(label), label)
-  }
+  assert.equal(revenue.revenueMenus.some((m) => m.id === "revenue-settings"), false)
+  assert.equal(revenue.isRevenueScreen("revenue-settings"), false)
+  assert.equal(revenue.siteStartHour("A:0", "2026-11-25", settings), "06:00")
+  assert.equal(revenue.siteStartHour("C:0", "2026-11-25", settings), "07:00")
+  const shifts = revenue.revenueShifts("A:0", "2026-11-25", settings)
+  assert.equal(shifts[0].from, parking.dayStart("2026-11-25") + 360)
+  assert.equal(shifts[0].parts.length, 1)
 
   const { next, source, code } = issue("NEGATIVE_TICKET")
   const row = revenue.buildLedger([], settings, {

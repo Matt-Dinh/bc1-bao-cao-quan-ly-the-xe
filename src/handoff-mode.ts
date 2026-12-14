@@ -25,7 +25,7 @@ const parkingScreens = new Set([
 ])
 const revenueScreens = new Set([
   "revenue-report", "revenue-lookup", "revenue-close", "revenue-debt", "revenue-paper",
-  "revenue-receipt", "revenue-voucher", "revenue-policies", "revenue-settings",
+  "revenue-receipt", "revenue-voucher", "revenue-policies",
   // Revenue detail links need the original trip and its fee/transaction information.
   "parking-trips",
 ])

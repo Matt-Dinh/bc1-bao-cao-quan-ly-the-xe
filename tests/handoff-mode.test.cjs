@@ -76,8 +76,9 @@ test("old deep links remain usable when another mode was saved, invalid modes fa
 test("the public scope excludes unpublished revenue screens, including direct deep links", () => {
   assert.ok(modeAllowsScreen("revenue", "revenue-report", false))
   for (const mode of ["all", "revenue"]) {
-    for (const screen of ["revenue-lookup", "revenue-close", "revenue-receipt", "revenue-voucher", "revenue-settings"])
+    for (const screen of ["revenue-lookup", "revenue-close", "revenue-receipt", "revenue-voucher"])
       assert.equal(modeAllowsScreen(mode, screen, false), false, `${mode}: ${screen}`)
+    assert.equal(modeAllowsScreen(mode, "revenue-settings", true), false, `${mode}: revenue-settings removed`)
   }
   assert.equal(modeAllowsScreen("revenue", "parking-trips", false), false)
   const result = initialHandoffLocation("?mode=revenue&module=revenue-lookup&detail=PRIVATE-1", "all", false)
@@ -106,6 +107,7 @@ test("each mode has the expected navigation and behavior keeps one report apart 
       assert.equal(present("Tra cứu lượt xe"), ["parking", "all", "behavior"].includes(mode) || mode === "revenue" && !revenuePending, mode)
       assert.equal(present("Cấu hình"), mode !== "behavior" && !revenuePending, mode)
       assert.equal(present("Đối soát doanh thu"), false, mode)
+      assert.equal(present("Cấu hình doanh thu"), false, mode)
       if (mode === "behavior") {
         for (const page of ["Báo cáo phân tích hành vi", "Phân tích hành vi khách hàng", "Sự kiện và ngày lễ"])
           assert.ok(present(page), page)

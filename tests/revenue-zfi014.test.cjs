@@ -179,6 +179,28 @@ test("ZFI014 workbook serializes cleanly to styled SAP XLSX with 3.TEMP DO, 2.da
   assert.equal(grid[6][20], "O4")
   assert.equal(grid[7][15], 3331100000)
   assert.equal(grid[7][22], grid[6][19])
+
+  const lotSapWb = zfi.buildZfi014Workbook({
+    state,
+    ledger,
+    scopedLedger: scoped,
+    estates: ["A"],
+    days: ["2026-11-18"],
+    adjustments: [],
+    actor: "Kế toán",
+    parkingLots: [
+      {
+        estateId: "A",
+        sapProfitCenter: "429999",
+        sapBusinessPlace: "B999",
+        sapContractNumber: "0000300099999",
+      },
+    ],
+  })
+  const lotTempDoRow = lotSapWb["3.TEMP DO"].rows[5].cells
+  assert.equal(lotTempDoRow[5]?.v, "B999")
+  assert.equal(lotTempDoRow[37]?.v, "429999")
+  assert.equal(lotTempDoRow[53]?.v, "0000300099999")
 })
 
 test("Doanh thu tổng hợp single-lot mode (site=B:0) renders 17-column production accounting table with Tải xuống only (no SAP TEMP DO) and back button", () => {
