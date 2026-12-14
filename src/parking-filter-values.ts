@@ -1,4 +1,4 @@
-export const tripLookupScopeKeys = ["estate", "site", "vehicle"] as const
+export const tripLookupScopeKeys = ["estate", "region", "site", "vehicle"] as const
 export const tripLookupOptionKeys = [
   ...tripLookupScopeKeys,
   "state",

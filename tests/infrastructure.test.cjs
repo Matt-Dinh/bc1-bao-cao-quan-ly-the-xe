@@ -524,6 +524,7 @@ test("App sidebar places Bãi xe and Làn xe under Cấu hình and Quản lý kh
     assert.ok(configGroup.includes("<span>Làn xe</span>"))
     assert.ok(nav.includes("<span>Quản lý khu vực</span>"))
     assert.ok(!nav.includes("<span>Sức chứa và kế hoạch bãi xe</span>"))
+    assert.ok(!nav.includes("<span>Tham số chỗ đỗ</span>"))
     assert.ok(html.includes("<h1>Bãi xe</h1>"))
   } finally {
     for (const [k, v] of Object.entries(prev)) {
@@ -554,25 +555,52 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.equal(legacySiteShifts.params.get("configSite"), null)
   assert.equal(legacySiteShifts.params.get("configTab"), null)
 
+  const legacySettingsDefault = initialHandoffLocation("?module=parking-settings", "all")
+  assert.equal(legacySettingsDefault.params.get("module"), "infra-parking-lots")
+  assert.equal(legacySettingsDefault.params.get("configEstate"), null)
+  assert.equal(legacySettingsDefault.params.get("configTab"), null)
+
+  const legacySettingsSite = initialHandoffLocation(
+    "?mode=parking&module=parking-settings&configSite=A:0&configEstate=A",
+    "parking",
+  )
+  assert.equal(legacySettingsSite.mode, "parking")
+  assert.equal(legacySettingsSite.params.get("module"), "infra-parking-lots")
+  assert.equal(legacySettingsSite.params.get("lotId"), "A:0")
+  assert.equal(legacySettingsSite.params.get("lotSection"), "thresholds")
+  assert.equal(legacySettingsSite.params.get("configSite"), null)
+  assert.equal(legacySettingsSite.params.get("configEstate"), null)
+
   // Validation & commit for Create Lot declarations (defaults to 24/24 operating hours 00:00–00:00)
   const validDraft = lotDecl.emptyCreateLotDeclarations()
   assert.equal(validDraft.scheduleFrom, "00:00")
   assert.equal(validDraft.scheduleTo, "00:00")
+  assert.equal(validDraft.thresholdHours, "72")
   validDraft.capacities["Ô tô"] = { design: "300", planned: "280", actual: "260", charging: "20" }
   validDraft.capacities["Xe máy"] = { design: "90", planned: "80", actual: "70", charging: "12" }
   validDraft.plans = [{ id: "p-1", vehicle: "Ô tô", month: "2027-01", hours: "95000" }]
+  validDraft.thresholdHours = "48"
+  validDraft.thresholdNote = "Ngưỡng thử nghiệm"
   assert.equal(lotDecl.hasCreateLotDeclarationErrors(lotDecl.validateCreateLotDeclarations(validDraft)), false)
 
   const badDraft = lotDecl.emptyCreateLotDeclarations()
   badDraft.capacities["Ô tô"] = { design: "100", planned: "120", actual: "80", charging: "90" }
   badDraft.capacities["Xe máy"] = { design: "90", planned: "80", actual: "70", charging: "71" }
   badDraft.shifts = [{ name: "Ca 1", from: "07:00", to: "15:00" }]
+  badDraft.thresholdHours = "0"
+  badDraft.thresholdNote = "x".repeat(501)
   const badErrors = lotDecl.validateCreateLotDeclarations(badDraft)
   assert.equal(lotDecl.hasCreateLotDeclarationErrors(badErrors), true)
   assert.ok(badErrors.capacities["Ô tô"].planned)
   assert.ok(badErrors.capacities["Ô tô"].charging)
   assert.ok(badErrors.capacities["Xe máy"].charging)
   assert.ok(badErrors.shifts)
+  assert.ok(badErrors.thresholdHours)
+  assert.ok(badErrors.thresholdNote)
+
+  const overMaxDraft = lotDecl.emptyCreateLotDeclarations()
+  overMaxDraft.thresholdHours = "721"
+  assert.ok(lotDecl.validateCreateLotDeclarations(overMaxDraft).thresholdHours)
 
   const baseSettings = readSettings()
   const committed = lotDecl.commitCreateLotDeclarations(
@@ -589,7 +617,32 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.equal(motorcycleCapacity?.charging, 12)
   assert.ok(committed.schedules.some((s) => s.site === "C:99" && s.shifts.length === 3))
   assert.ok(committed.plans.some((p) => p.site === "C:99" && p.month === "2027-01" && p.hours === 95000))
-  assert.equal(committed.history.length, baseSettings.history.length + 4)
+  assert.ok(committed.thresholds.some((t) => t.site === "C:99" && t.estate === "C" && t.hours === 48 && t.note === "Ngưỡng thử nghiệm"))
+  assert.equal(committed.history.length, baseSettings.history.length + 5)
+
+  const { thresholdAt, unusual, dayStart } = load("parking-model")
+  assert.equal(thresholdAt(committed, "C:99", "2026-12-10"), 48)
+  assert.equal(thresholdAt(committed, "B:2", "2026-12-10"), 72)
+  const withLegacyEstateOnly = {
+    ...committed,
+    thresholds: [
+      ...committed.thresholds,
+      { id: "thr-legacy-b", estate: "B", hours: 36, note: "", effective: "2026-01-01", actor: "Admin", updated: "2026-01-01T00:00:00" },
+    ],
+  }
+  assert.equal(thresholdAt(withLegacyEstateOnly, "B:2", "2026-12-10"), 36)
+  assert.equal(thresholdAt(withLegacyEstateOnly, "B:0", "2026-12-10"), 72)
+
+  // Per-lot unusual overstay check: same entry time can exceed on one lot (48h) and stay normal on another (72h)
+  const checkDay = "2026-12-10"
+  const entered60HoursAgo = dayStart(checkDay) + 1440 - 60 * 60
+  const baseTrip = {
+    vehicle: "Ô tô", group: "Vãng lai", plate: "30A-99999", ticket: "T1",
+    owner: "", phone: "", entered: entered60HoursAgo, exited: null,
+    laneIn: "L1", laneOut: "", sourceIn: "Làn tự động", sourceOut: "", due: 0, paid: 0, voucher: 0,
+  }
+  assert.equal(unusual({ ...baseTrip, id: "u-1", site: "C:99" }, committed, checkDay), true)
+  assert.equal(unusual({ ...baseTrip, id: "u-2", site: "B:0" }, committed, checkDay), false)
 
   // SSR: Danh sách bãi xe is ONE single screen (no top-level tablist) with Ca trực column
   const state = infra.seedInfraState()
@@ -689,6 +742,41 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.ok(createPlansHtml.includes("Kế hoạch giờ đỗ"))
   assert.ok(createPlansHtml.includes("Thêm kế hoạch"))
 
+  const createThresholdHtml = renderToStaticMarkup(
+    React.createElement(lotDecl.CreateLotThresholdSection, {
+      draft: validDraft,
+      errors: { capacities: {}, plans: {} },
+      submitted: false,
+      readOnly: false,
+      onChange: () => {},
+    }),
+  )
+  assert.ok(createThresholdHtml.includes("Ngưỡng tồn bất thường"))
+  assert.match(createThresholdHtml, /Ngưỡng tồn bất thường \(giờ\).*value="48"/)
+  assert.ok(createThresholdHtml.includes("Ngưỡng thử nghiệm"))
+
+  const thresholdModal = lotDecl.buildLotDeclModalState("thresholds", "C:99", committed)
+  assert.equal(thresholdModal.kind, "thresholds")
+  assert.equal(thresholdModal.hours, "48")
+  const thresholdModalHtml = renderToStaticMarkup(
+    React.createElement(lotDecl.LotDeclarationModals, {
+      lotId: "C:99",
+      lotLabel: "Bãi mới · VEC",
+      estateId: "C",
+      settings: committed,
+      actor: "Admin Local",
+      modalDraft: thresholdModal,
+      onChangeModal: () => {},
+      cancelTarget: null,
+      onChangeCancel: () => {},
+      save: () => true,
+      notify: () => {},
+    }),
+  )
+  assert.ok(thresholdModalHtml.includes("Khai báo ngưỡng tồn bất thường"))
+  assert.match(thresholdModalHtml, /Ngưỡng tồn bất thường \(giờ\).*value="48"/)
+  assert.ok(thresholdModalHtml.includes("Ghi chú"))
+
   // SSR: Edit Lot via deep link (?lotId=A:0) reuses Sức chứa without redundant Tổng chỗ inputs and renders separate Giờ khai thác & Ca trực and Kế hoạch giờ đỗ sections with no tablist
   const editHtml = renderToStaticMarkup(
     React.createElement(Infrastructure, {
@@ -722,4 +810,8 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.ok(editHtml.includes("Ca 1 06:00–14:00"))
   assert.ok(editHtml.includes("Kế hoạch giờ đỗ"))
   assert.ok(editHtml.includes("Thêm kế hoạch"))
+  assert.ok(editHtml.includes("Ngưỡng tồn bất thường"))
+  assert.ok(editHtml.includes("Cập nhật ngưỡng"))
+  assert.ok(editHtml.includes("48 giờ"))
+  assert.ok(editHtml.includes("36 giờ"))
 })

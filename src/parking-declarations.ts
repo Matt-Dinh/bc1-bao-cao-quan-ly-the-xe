@@ -87,7 +87,7 @@ export function editDraft(row: Declaration): DeclarationDraft {
   }
 }
 export const declarationScope = (row: Declaration) =>
-  "site" in row ? row.site.split(":")[0] : "estate" in row ? row.estate : ""
+  "site" in row && row.site ? row.site.split(":")[0] : "estate" in row ? row.estate : ""
 
 export function validateDeclaration(
   kind: DeclarationKind,
@@ -253,6 +253,7 @@ export function fromDraft(
     case "thresholds":
       return {
         ...version,
+        ...(draft.site ? { site: draft.site } : {}),
         estate: draft.estate,
         hours: Number(draft.hours),
         note: draft.note.trim(),

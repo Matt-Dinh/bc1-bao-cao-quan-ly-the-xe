@@ -32,43 +32,11 @@
   min-height: 32px;
 }
 
-/* Unavailable Export Action + Tooltip (matches VPUnavailableAction) */
-.vh-unavailable-wrap {
-  position: relative;
-  display: inline-flex;
-  outline: none;
-}
-
-.vh-unavailable-wrap .button:disabled {
-  pointer-events: none;
-  opacity: 0.55;
-}
-
-.vh-unavailable-tip {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 30;
-  width: max-content;
-  max-width: 300px;
-  padding: 6px 10px;
-  border-radius: var(--radius-md);
-  background: var(--popover);
-  color: var(--popover-foreground);
-  border: 1px solid var(--border);
-  box-shadow: 0 8px 20px -6px rgb(0 0 0 / 0.16);
-  font-size: 12px;
-  line-height: 1.4;
-  pointer-events: none;
-  opacity: 0;
-  transform: translateY(-2px);
-  transition: opacity 0.14s ease, transform 0.14s ease;
-}
-
-.vh-unavailable-wrap:hover .vh-unavailable-tip,
-.vh-unavailable-wrap:focus-visible .vh-unavailable-tip {
-  opacity: 1;
-  transform: translateY(0);
+.vh-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* SingleLotViewingLabel chip */
@@ -152,6 +120,18 @@
   font-weight: 500;
   color: var(--foreground);
   margin-bottom: 4px;
+}
+
+.vh-period-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vh-period-presets .button {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
 }
 
 /* Searchable Service Combobox inside VPFilterSheet */
@@ -485,6 +465,22 @@
   max-height: 75vh;
   object-fit: contain;
   border-radius: var(--radius-sm);
+}
+
+.vh-edit-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vh-logs-table th,
+.vh-logs-table td {
+  vertical-align: top;
+}
+
+.vh-logs-empty {
+  margin: 0;
+  font-size: 13px;
 }
 
 @media (max-width: 1200px) {

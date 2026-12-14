@@ -17,6 +17,7 @@ import {
 import type { VPActiveFilterChip } from "./FilterUI"
 import { tripLookupScope, tripLookupScopeKeys, tripLookupValue, tripLookupValues } from "./parking-lookup"
 import { date, estates, fmt } from "./data"
+import { cardRegionOptions, regionName, siteRegionCode } from "./card-regions"
 import { allowedSites, defaultParkingFilters, expandTripVehicleSelection, hasLookupHours, parkingVehicles, periodError, tripLookupMode, tripVehicleTypeOptions } from "./parking-model"
 import type { ParkingAccess, ParkingFilters } from "./parking-model"
 
@@ -35,6 +36,7 @@ export const undeclared = "Chưa khai báo"
 export const allOption = (label: string) => ({ value: "", label })
 export const parkingFilterKeys = [
   "estate",
+  "region",
   "site",
   "vehicle",
   "start",
@@ -159,6 +161,7 @@ export function ParkingFiltersBar({
   lookup,
   report = false,
   reportParams,
+  parkingLots,
   loading = false,
   defaultOpen = false,
 }: {
@@ -180,6 +183,7 @@ export function ParkingFiltersBar({
   }
   report?: boolean
   reportParams?: URLSearchParams
+  parkingLots?: readonly { id: string; name?: string; regionCode?: string }[]
   loading?: boolean
   defaultOpen?: boolean
 }) {
@@ -187,10 +191,17 @@ export function ParkingFiltersBar({
   const [draft, setDraft] = useState(filters)
   useEffect(() => setDraft(filters), [filters])
   const query = lookup?.params.toString() ?? ""
-  const reportScopeInit = report && reportParams ? tripLookupScope(reportParams) : { estates: [] as string[], sites: [] as string[], vehicles: [] as string[] }
-  const reportScopeSig = JSON.stringify({ estates: reportScopeInit.estates, sites: reportScopeInit.sites })
-  const [reportScopeDraft, setReportScopeDraft] = useState<{ estates: string[]; sites: string[] }>(() => ({
+  const reportScopeInit = report && reportParams
+    ? tripLookupScope(reportParams)
+    : { estates: [] as string[], regions: [] as string[], sites: [] as string[], vehicles: [] as string[] }
+  const reportScopeSig = JSON.stringify({
+    estates: reportScopeInit.estates,
+    regions: reportScopeInit.regions ?? [],
+    sites: reportScopeInit.sites,
+  })
+  const [reportScopeDraft, setReportScopeDraft] = useState<{ estates: string[]; regions: string[]; sites: string[] }>(() => ({
     estates: [...reportScopeInit.estates],
+    regions: [...(reportScopeInit.regions ?? [])],
     sites: [...reportScopeInit.sites],
   }))
   const [lookupDraft, setLookupDraft] = useState(() => new URLSearchParams(query))
@@ -222,14 +233,24 @@ export function ParkingFiltersBar({
   function apply(next = draft, nextLookup = lookupDraft, nextReportScope = reportScopeDraft) {
     if (report && !lookup) {
       change({
-        ...next,
+        start: next.start,
+        end: next.end,
+        vehicle: next.vehicle,
         estate: tripLookupValue(nextReportScope.estates),
+        region: tripLookupValue(nextReportScope.regions),
         site: tripLookupValue(nextReportScope.sites),
       })
       return
     }
     const keys = [...new Set([...(lookup ? tripLookupScopeKeys : []), ...(lookup?.params.keys() ?? []), ...nextLookup.keys()])]
-    change({ ...next, ...Object.fromEntries(keys.map((key) => [key, nextLookup.get(key)])) })
+    change({
+      start: next.start,
+      end: next.end,
+      vehicle: next.vehicle,
+      estate: next.estate,
+      site: next.site,
+      ...Object.fromEntries(keys.map((key) => [key, nextLookup.get(key)])),
+    })
   }
   const applyLookupNow: UpdateParams = (patch) => {
     const nextLookup = patchParams(lookup?.params ?? lookupDraft, patch)
@@ -240,12 +261,26 @@ export function ParkingFiltersBar({
   const lookupScope = tripLookupScope(lookupDraft)
   const appliedLookupScope = lookup ? tripLookupScope(lookup.params) : { estates: [] as string[], sites: [] as string[], vehicles: [] as string[] }
   const lookupSites = allowedSites(access).filter((site) => !lookupScope.estates.length || lookupScope.estates.includes(site.estate))
-  const reportSites = allowedSites(access).filter((site) => !reportScopeDraft.estates.length || reportScopeDraft.estates.includes(site.estate))
+  const sitesForReportScope = (nextEstates: readonly string[], nextRegions: readonly string[]) =>
+    allowedSites(access).filter(
+      (site) =>
+        (!nextEstates.length || nextEstates.includes(site.estate)) &&
+        (!nextRegions.length || nextRegions.includes(siteRegionCode(site.id, parkingLots))),
+    )
+  const reportSites = sitesForReportScope(reportScopeDraft.estates, reportScopeDraft.regions)
   const estateOptions = estates.filter((estate) =>
     allowedSites(access).some((site) => site.estate === estate.id),
   )
   const estateNameOf = (id: string) => estateOptions.find((e) => e.id === id)?.name || id
-  const siteNameOf = (id: string) => allowedSites(access).find((s) => s.id === id)?.label || id
+  const siteNameOf = (id: string) => {
+    const site = allowedSites(access).find((s) => s.id === id)
+    const lotName = parkingLots?.find((lot) => lot.id === id)?.name?.trim()
+    if (lotName && site) {
+      const short = estates.find((e) => e.id === site.estate)?.short ?? site.estate
+      return `${lotName} · ${short}`
+    }
+    return site?.label || id
+  }
   const vehicleOptionLabel = (v: string) => tripVehicleTypeOptions.find((o) => o.value === v)?.label || v
   const presets = standardPeriodPresets(cutoff)
 
@@ -486,10 +521,13 @@ export function ParkingFiltersBar({
   const reportChips: VPActiveFilterChip[] = report
     ? [
         ...(reportScopeInit.estates.length
-          ? [{ key: "estate", label: "Công ty PnL", values: reportScopeInit.estates.map(estateNameOf) }]
+          ? [{ key: "estate", label: "Công ty", values: reportScopeInit.estates.map(estateNameOf) }]
+          : []),
+        ...(reportScopeInit.regions?.length
+          ? [{ key: "region", label: "Vùng", values: reportScopeInit.regions.map(regionName) }]
           : []),
         ...(reportScopeInit.sites.length
-          ? [{ key: "site", label: "Bãi xe", values: reportScopeInit.sites.map(siteNameOf) }]
+          ? [{ key: "site", label: "TTTM/Bãi xe", values: reportScopeInit.sites.map(siteNameOf) }]
           : []),
         ...(filters.vehicle
           ? [{ key: "vehicle", label: `Phương tiện: ${filters.vehicle}`, editable: true }]
@@ -502,7 +540,10 @@ export function ParkingFiltersBar({
       ]
 
   const activeBadgeCount = report
-    ? reportScopeInit.estates.length + reportScopeInit.sites.length + (filters.vehicle !== parkingVehicles[0] ? 1 : 0)
+    ? reportScopeInit.estates.length +
+      (reportScopeInit.regions?.length ?? 0) +
+      reportScopeInit.sites.length +
+      (filters.vehicle !== parkingVehicles[0] ? 1 : 0)
     : (filters.estate ? 1 : 0) + (filters.site ? 1 : 0) + (filters.vehicle !== parkingVehicles[0] ? 1 : 0)
 
   return (
@@ -521,6 +562,7 @@ export function ParkingFiltersBar({
                 if (report) {
                   apply(next, lookupDraft, {
                     estates: [...reportScopeInit.estates],
+                    regions: [...(reportScopeInit.regions ?? [])],
                     sites: [...reportScopeInit.sites],
                   })
                 } else {
@@ -549,12 +591,12 @@ export function ParkingFiltersBar({
             busy={loading}
             onReset={() => {
               setDraft(defaultParkingFilters(cutoff))
-              setReportScopeDraft({ estates: [], sites: [] })
+              setReportScopeDraft({ estates: [], regions: [], sites: [] })
               setScopeNotice("")
             }}
             onApply={() => {
               if (report) apply(draft, lookupDraft, reportScopeDraft)
-              else change({ ...draft })
+              else change({ start: draft.start, end: draft.end, vehicle: draft.vehicle, estate: draft.estate || null, site: draft.site || null })
             }}
           >
             <ReportPeriodFields
@@ -567,28 +609,62 @@ export function ParkingFiltersBar({
             {report ? (
               <>
                 <CardLookupMultiFilter
-                  label="Công ty PnL"
+                  label="Công ty"
                   value={reportScopeDraft.estates}
-                  allLabel="Tất cả công ty PnL"
+                  allLabel="Tất cả công ty"
+                  searchPlaceholder="Tìm công ty"
+                  emptyMessage="Không tìm thấy công ty."
                   options={estateOptions.map(({ id, name }) => ({ value: id, label: name }))}
                   onChange={(nextEstates) => {
-                    const keptSites = reportScopeDraft.sites.filter((id) =>
-                      allowedSites(access).some((site) => site.id === id && (!nextEstates.length || nextEstates.includes(site.estate))),
-                    )
+                    const allowed = new Set(sitesForReportScope(nextEstates, reportScopeDraft.regions).map((site) => site.id))
+                    const keptSites = reportScopeDraft.sites.filter((id) => allowed.has(id))
+                    const removed = reportScopeDraft.sites.length - keptSites.length
                     setScopeNotice(
-                      keptSites.length !== reportScopeDraft.sites.length
-                        ? "Đã bỏ các bãi xe không thuộc công ty PnL vừa chọn."
+                      removed > 0
+                        ? `Đã bỏ ${removed} TTTM/bãi xe không thuộc phạm vi Công ty / Vùng vừa chọn.`
                         : "",
                     )
-                    setReportScopeDraft({ estates: nextEstates, sites: keptSites })
+                    setReportScopeDraft({
+                      estates: nextEstates,
+                      regions: reportScopeDraft.regions,
+                      sites: keptSites,
+                    })
                   }}
                 />
                 <CardLookupMultiFilter
-                  label="Bãi xe"
+                  label="Vùng"
+                  value={reportScopeDraft.regions}
+                  allLabel="Tất cả vùng"
+                  searchPlaceholder="Tìm vùng"
+                  emptyMessage="Không tìm thấy vùng."
+                  options={cardRegionOptions}
+                  onChange={(nextRegions) => {
+                    const allowed = new Set(sitesForReportScope(reportScopeDraft.estates, nextRegions).map((site) => site.id))
+                    const keptSites = reportScopeDraft.sites.filter((id) => allowed.has(id))
+                    const removed = reportScopeDraft.sites.length - keptSites.length
+                    setScopeNotice(
+                      removed > 0
+                        ? `Đã bỏ ${removed} TTTM/bãi xe không thuộc phạm vi Công ty / Vùng vừa chọn.`
+                        : "",
+                    )
+                    setReportScopeDraft({
+                      estates: reportScopeDraft.estates,
+                      regions: nextRegions,
+                      sites: keptSites,
+                    })
+                  }}
+                />
+                <CardLookupMultiFilter
+                  label="TTTM/Bãi xe"
                   value={reportScopeDraft.sites}
-                  allLabel="Tất cả bãi xe"
-                  options={reportSites.map((site) => ({ value: site.id, label: site.label }))}
-                  onChange={(nextSites) => setReportScopeDraft((current) => ({ ...current, sites: nextSites }))}
+                  allLabel="Tất cả TTTM/bãi xe"
+                  searchPlaceholder="Tìm TTTM/bãi xe"
+                  emptyMessage="Không có TTTM/bãi xe trong phạm vi đã chọn."
+                  options={reportSites.map((site) => ({ value: site.id, label: siteNameOf(site.id) }))}
+                  onChange={(nextSites) => {
+                    setScopeNotice("")
+                    setReportScopeDraft((current) => ({ ...current, sites: nextSites }))
+                  }}
                 />
                 {scopeNotice ? <p className="lookup-multi-notice" role="status">{scopeNotice}</p> : null}
                 <VPChipSingleSelect
@@ -646,14 +722,22 @@ export function ParkingFiltersBar({
         }}
         onRemove={(key) => {
           if (key === "estate") change({ estate: null, site: null })
+          else if (key === "region") change({ region: null })
           else if (key === "site") change({ site: null })
           else if (key === "vehicle") change({ vehicle: parkingVehicles[0] })
         }}
         onClearAll={() => {
           const resetFilters = defaultParkingFilters(cutoff)
           setDraft(resetFilters)
-          setReportScopeDraft({ estates: [], sites: [] })
-          change({ ...resetFilters, estate: null, site: null })
+          setReportScopeDraft({ estates: [], regions: [], sites: [] })
+          change({
+            start: resetFilters.start,
+            end: resetFilters.end,
+            vehicle: resetFilters.vehicle,
+            estate: null,
+            region: null,
+            site: null,
+          })
         }}
       />
     </div>

@@ -1,5 +1,5 @@
 import { normalize } from "./data"
-import { chargeMatches, revenueUnits, amountKeys, amountLabels, methods, scopeRows, subscriptionRevenue } from "./revenue-model"
+import { chargeMatches, revenueUnits, amountKeys, amountLabels, methodDisplayName, methods, scopeRows, subscriptionRevenue } from "./revenue-model"
 import type { AmountKey, LedgerRow, RevenueFilter, RevenueState } from "./revenue-model"
 import type { ParkingAccess } from "./parking-model"
 import { siteById } from "./parking-model"
@@ -40,11 +40,13 @@ export function revenueLookupPatch(filter: RevenueFilter, drill: RevenueDrill): 
   const site = drill.site || drill.shift?.split("/")[0] || filter.site
   return {
     ...revenueLookupReset, ...filter,
-    estate: drill.estate || siteById(site)?.estate || filter.estate, site,
+    estate: drill.estate || siteById(site)?.estate || filter.estate,
+    region: filter.region || null,
+    site,
     vehicle: drill.vehicle === "*" ? "" : drill.vehicle || filter.vehicle,
     start: drill.day || filter.start, end: drill.day || filter.end,
     ...Object.fromEntries(revenueLookupKeys.filter((key) => key in drill).map((key) => [key, drill[key as keyof RevenueDrill] || null])),
-    countOnly: drill.countOnly || (drill.label.endsWith("Số lượt") ? "1" : null),
+    countOnly: drill.countOnly || (drill.label.endsWith("Số lượt") || drill.label.endsWith("Số lượt tính phí") ? "1" : null),
     freeOnly: drill.freeOnly || (drill.label.endsWith("Miễn toàn bộ") ? "1" : null),
     drill: null, detail: null, page: null, q: null, tab: null,
   }
@@ -59,12 +61,20 @@ export function readRevenueLookup(params: URLSearchParams, filter: RevenueFilter
   return values
 }
 
-export function selectRevenueLookup(ledger: LedgerRow[], state: RevenueState, filter: RevenueFilter, access: ParkingAccess, cutoff: string, params: URLSearchParams) {
+export function selectRevenueLookup(
+  ledger: LedgerRow[],
+  state: RevenueState,
+  filter: RevenueFilter,
+  access: ParkingAccess,
+  cutoff: string,
+  params: URLSearchParams,
+  parkingLots?: readonly { id: string; regionCode?: string }[],
+) {
   const values = readRevenueLookup(params, filter)
-  const scope = { ...filter, ...Object.fromEntries(["estate", "site", "vehicle", "start", "end"].filter((key) => values.has(key)).map((key) => [key, values.get(key)!])) }
+  const scope = { ...filter, ...Object.fromEntries(["estate", "region", "site", "vehicle", "start", "end"].filter((key) => values.has(key)).map((key) => [key, values.get(key)!])) }
   const get = (key: string) => values.get(key) || ""
   const measure = get("amount"), query = get("q")
-  const base = scopeRows(ledger, scope, access).filter((row) => {
+  const base = scopeRows(ledger, scope, access, true, parkingLots).filter((row) => {
     const unit = row.voucher?.recipient ?? revenueUnits(state).find((item) => item.id === row.voucher?.unit)
     const source = get("source"), balance = get("balance"), policy = get("policy")
     const closed = state.periods[`${row.estate}/${row.revenueDay.slice(0, 7)}`] ? "period" : state.closes[row.shiftId] ? "shift" : "open"
@@ -82,7 +92,7 @@ export function selectRevenueLookup(ledger: LedgerRow[], state: RevenueState, fi
   const debtValues = ["debtPaid", "debtRemaining"].includes(measure)
     ? new Map(balances(ledger, base, state, cutoff).flatMap((unit) => unit.amounts.map((item) => [item.row.id,
       measure === "debtPaid" ? item.paid : item.remaining] as const))) : null
-  const method = methods.findIndex((method) => `${method} (₫)` === measure)
+  const method = methods.findIndex((m) => `${m} (₫)` === measure || `${methodDisplayName(m)} (₫)` === measure)
   const valueFor = (row: LedgerRow) => {
     if (measure === "receivedOrVoucher") return row.collected + row.debt
     if (measure === "receivable") return row.debt + row.lost
@@ -94,7 +104,7 @@ export function selectRevenueLookup(ledger: LedgerRow[], state: RevenueState, fi
   }
   const list = base.filter((row) => !measure || measure === "gross" || valueFor(row) !== 0)
     .sort((a, b) => get("sort") === "old" ? a.at - b.at : get("sort") === "amount" ? b.revenue - a.revenue : b.at - a.at)
-  const subscriptions = get("month") ? subscriptionRevenue(get("month"), scope, access)
+  const subscriptions = get("month") ? subscriptionRevenue(get("month"), scope, access, parkingLots)
     .filter((row) => revenueMatches(row.group, get("group")) &&
       (measure === "subPaid" ? row.paid : measure === "subUnpaid" ? !row.paid : true) &&
       (!query || normalize(`${row.id} ${row.customer}`).includes(normalize(query)))) : null

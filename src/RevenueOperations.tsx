@@ -340,8 +340,11 @@ const paymentData = (row: Payment, state: RevenueState): ExportRow => ({
   "Số chứng từ": row.document, "Kỳ được trả": row.month || "Kỳ cũ nhất còn nợ", "Người ghi nhận": row.actor,
   "Thời điểm": timestampCell(row.at), "Trạng thái": row.canceled ? "Đã hủy" : "Hiệu lực", "Lý do hủy": row.canceled, "Thao tác": "",
 })
-export function RevenueDebt({ state, ledger, access, filter, cutoff, actor, params, update, exportFile, save, notify }: RevenueOperationProps) {
-  const scoped = useMemo(() => scopeRows(ledger, { ...filter, start: "2026-01-01", end: cutoff }, access), [ledger, filter.estate, filter.site, filter.vehicle, cutoff, access])
+export function RevenueDebt({ state, ledger, access, filter, cutoff, actor, params, update, exportFile, save, notify, parkingLots }: RevenueOperationProps) {
+  const scoped = useMemo(
+    () => scopeRows(ledger, { ...filter, start: "2026-01-01", end: cutoff }, access, true, parkingLots),
+    [ledger, filter.estate, filter.region, filter.site, filter.vehicle, cutoff, access, parkingLots],
+  )
   const selected = params.get("debtPeriod") === "1" ? scoped.filter((row) => row.revenueDay >= filter.start && row.revenueDay <= filter.end) : scoped
   const allBalances = balances(ledger, scoped, state, vnToday())
   const asOfParam = params.get("debtAsOf") || ""

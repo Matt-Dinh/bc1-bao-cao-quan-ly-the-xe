@@ -227,15 +227,17 @@ export default function ParkingDeclarations({
     return (
       (!id || !access.estate || id === access.estate) &&
       (!id || !estateList.length || estateList.includes(id)) &&
-      (!site || !("site" in row) || row.site === site)
+      (!site || !("site" in row && row.site) || row.site === site)
     )
   }
   const label = (row: Declaration) =>
-    "site" in row
+    "site" in row && row.site
       ? (siteById(row.site)?.label ?? "—")
       : "estate" in row
         ? (estates.find((item) => item.id === row.estate)?.name ?? "—")
-        : row.name
+        : "name" in row
+          ? row.name
+          : "—"
   const searchTarget = (row: Declaration) =>
     "estate" in row
       ? `${label(row)} ${estates.find((item) => item.id === row.estate)?.code ?? ""} ${row.note}`

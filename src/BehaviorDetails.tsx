@@ -10,7 +10,6 @@ import {
 } from "./behavior-model"
 import type { BehaviorEvent, EventSummary, ReturningVehicle } from "./behavior-model"
 import { BehaviorPanel, Count, decimal, knownVehicles, percent, signed, ThinSample } from "./BehaviorTables"
-import type { Drill } from "./BehaviorTables"
 
 export const eventPeriod = (event: BehaviorEvent) => event.windows.length === 1
   ? `${displayTime(eventStart(event))} → ${dayAt(eventStart(event)) === dayAt(eventEnd(event)) ? displayTime(eventEnd(event)).slice(11) : displayTime(eventEnd(event))}`
@@ -18,15 +17,14 @@ export const eventPeriod = (event: BehaviorEvent) => event.windows.length === 1
 const eventScope = (event: BehaviorEvent) => event.sites.map((id) => siteById(id)?.name ?? id).join(", ")
 const noteTime = (iso: string) => displayTime(Date.parse(iso) / 60_000 + 7 * 60)
 
-export function EventsReport({ summaries, total, drill, open }: {
-  summaries: EventSummary[]; total: string; drill: Drill; open: (id: string) => void
+export function EventsReport({ summaries, total, open }: {
+  summaries: EventSummary[]; total: string; open: (id: string) => void
 }) {
   const unique = [...new Map(summaries.flatMap(({ rows }) => rows).map((row) => [row.trip.id, row])).values()]
   const rows = [
     ...(summaries.length ? [{ event: null, stats: arrivalStats(unique), rows: unique, expected: null, gain: null, partial: false }] : []),
     ...summaries.map((row) => ({ ...row, stats: arrivalStats(row.rows) })),
   ]
-  const patch = (event: BehaviorEvent | null) => ({ bEvent: event?.id ?? summaries.map(({ event }) => event.id).join(",") })
   return <BehaviorPanel title="Hiệu quả sự kiện" note="Lượt tăng thêm so với cùng thứ và khung giờ ở các tuần đủ điều kiện.">
     <ParkingTable rows={rows} rowKey={({ event }) => event?.id ?? "total"} rowClass={({ event }) => event ? "" : "behavior-row-total"}
       empty="Không có sự kiện phù hợp trong kỳ báo cáo." columns={[
@@ -35,10 +33,9 @@ export function EventsReport({ summaries, total, drill, open }: {
         { label: "Công ty PnL / Bãi xe", cell: ({ event }) => event ? <div className="behavior-stacked">{estateName(event.estate)}
           <small className="behavior-wrap">{eventScope(event)}</small></div> : "—" },
         { label: "Thời gian", cell: ({ event, partial }) => event ? <div className="behavior-stacked">{eventPeriod(event)}{partial && <small>Một phần ngoài kỳ</small>}</div> : "—" },
-        { label: "Lượt sự kiện", numeric: true, cell: ({ event, rows }) => <Count n={rows.length} label={event?.name ?? total} drill={drill} patch={patch(event)} /> },
+        { label: "Lượt sự kiện", numeric: true, cell: ({ rows }) => <Count n={rows.length} /> },
         ...knownVehicles.map((vehicle): TableColumn<typeof rows[number]> => ({
-          label: vehicle, numeric: true, cell: ({ event, rows }) => <Count n={rows.filter((row) => row.vehicle === vehicle).length}
-            label={`${event?.name ?? total} · ${vehicle}`} drill={drill} patch={{ ...patch(event), vehicle }} />,
+          label: vehicle, numeric: true, cell: ({ rows }) => <Count n={rows.filter((row) => row.vehicle === vehicle).length} />,
         })),
         { label: "Lượt dự kiến", numeric: true, cell: ({ event, expected }) => event ? expected === null ? <span className="muted">Chưa đủ dữ liệu</span> : decimal(expected) : "—" },
         { label: "Tăng thêm", numeric: true, cell: ({ gain, expected }) => <span className={gain !== null && gain < 0 ? "behavior-negative" : ""}>
@@ -57,16 +54,15 @@ export function EventsReport({ summaries, total, drill, open }: {
   </BehaviorPanel>
 }
 
-export function EventDetail({ summary, close, manage, drill }: {
-  summary: EventSummary; close: () => void; manage?: () => void; drill: Drill
+export function EventDetail({ summary, close, manage }: {
+  summary: EventSummary; close: () => void; manage?: () => void
 }) {
-  const { event, windows, rows } = summary
+  const { event, windows } = summary
   const [active, setActive] = useState(0)
   const timeline = eventTimeline(summary)[active]
   const max = Math.max(1, ...(timeline?.hours.flatMap((hour) => [hour.incoming, hour.outgoing]) ?? []))
   return <Overlay title="Chi tiết sự kiện" subtitle={`${event.id} · ${event.name}`} wide onClose={close}
-    footer={<><Button onClick={close}>Đóng</Button>{manage && <Button onClick={manage}><ArrowUpRight size={15} />Quản lý sự kiện</Button>}
-      <Button variant="primary" disabled={!rows.length} onClick={() => drill(event.name, { bEvent: event.id })}>Xem {fmt(rows.length)} lượt</Button></>}>
+    footer={<><Button onClick={close}>Đóng</Button>{manage && <Button onClick={manage}><ArrowUpRight size={15} />Quản lý sự kiện</Button>}</>}>
     <div className="behavior-detail">
       <dl className="behavior-detail-meta">
         <div><dt>Loại sự kiện</dt><dd>{event.type}</dd></div><div><dt>Công ty PnL</dt><dd>{estateName(event.estate)}</dd></div>
@@ -133,8 +129,8 @@ export function EventAnnotation({ event, save }: {
   </BehaviorPanel>
 }
 
-export function PlateList({ title, items, close, drill, exportFile }: {
-  title: string; items: ReturningVehicle[]; close: () => void; drill: Drill; exportFile?: ExportParking
+export function PlateList({ title, items, close, exportFile }: {
+  title: string; items: ReturningVehicle[]; close: () => void; exportFile?: ExportParking
 }) {
   const [page, setPage] = useState(1)
   const size = 50
@@ -145,7 +141,7 @@ export function PlateList({ title, items, close, drill, exportFile }: {
     }), items.length)}><Download size={15} />Tải danh sách</Button>}</>}>
     <p className="parking-banner">Lần mở này đã được ghi nhật ký.</p>
     <ParkingTable rows={items.slice((page - 1) * size, page * size)} rowKey={({ plate }) => plate} columns={[
-      { label: "Biển số", cell: ({ plate }) => <TextLink onClick={() => drill(plate, { bPlate: plate })}>{plate}</TextLink> },
+      { label: "Biển số", cell: ({ plate }) => plate },
       { label: "Loại xe", cell: ({ vehicle }) => vehicle },
       { label: "Số lượt trong kỳ", numeric: true, cell: ({ rows }) => fmt(rows.length) },
       { label: "Lần đến đầu", cell: ({ first }) => displayTime(first) },

@@ -5,6 +5,7 @@ import { revenueMatches, revenueValues, revenueSelectionLabel } from "./revenue-
 import { voucherPurposes } from "./revenue-vouchers"
 import ReportPeriodFields from "./ReportPeriodFields"
 import { date, estates } from "./data"
+import { cardRegionOptions, regionName, siteRegionCode } from "./card-regions"
 import { allowedSites, parkingVehicles } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
 import { allOption } from "./parking-ui"
@@ -32,6 +33,7 @@ export default function RevenueFilters({
   params,
   state,
   ledger,
+  parkingLots,
   update,
   history = false,
   defaultOpen = false,
@@ -43,6 +45,7 @@ export default function RevenueFilters({
   params: URLSearchParams
   state: RevenueState
   ledger: LedgerRow[]
+  parkingLots?: readonly { id: string; regionCode?: string }[]
   update: UpdateParams
   history?: boolean
   defaultOpen?: boolean
@@ -51,10 +54,13 @@ export default function RevenueFilters({
   const applied = readRevenueLookup(params, filter)
   const [open, setOpen] = useState(defaultOpen)
   const [shiftSearch, setShiftSearch] = useState("")
+  const [removedLotCount, setRemovedLotCount] = useState(0)
   const sites = allowedSites(access)
   const permitted = estates.filter((estate) => sites.some((site) => site.estate === estate.id))
+  const activeRegion = filter.region || params.get("region") || ""
   const initial: Record<string, string> = {
     ...filter,
+    ...(activeRegion ? { region: activeRegion } : {}),
     ...Object.fromEntries(applied),
     ...(history ? { changeDate: params.get("changeDate") || "recorded" } : {}),
   }
@@ -62,15 +68,23 @@ export default function RevenueFilters({
   const [form, setForm] = useState<Record<string, string>>(initial)
   useEffect(() => {
     setForm(JSON.parse(signature))
+    setRemovedLotCount(0)
   }, [signature])
 
   const scope: RevenueFilter = {
     estate: form.estate || "",
+    region: form.region || "",
     site: form.site || "",
     vehicle: form.vehicle || "",
     start: form.start,
     end: form.end,
   }
+  const sitesForScope = (nextEstate: string, nextRegion: string) =>
+    sites.filter(
+      (site) =>
+        revenueMatches(site.estate, nextEstate) &&
+        (!nextRegion || revenueMatches(siteRegionCode(site.id, parkingLots), nextRegion)),
+    )
   const change: UpdateParams = (patch) =>
     setForm((old) => ({
       ...old,
@@ -109,7 +123,7 @@ export default function RevenueFilters({
       { value: "unpaid", label: "Chưa thu đủ" },
       { value: "debt", label: "Có công nợ voucher" },
       { value: "lost", label: "Có thất thu" },
-      { value: "excess", label: "Có thu thừa" },
+      { value: "excess", label: "Có tiền thừa phát sinh" },
       { value: "free", label: "Miễn phí toàn bộ" },
     ],
     policy: [
@@ -130,6 +144,7 @@ export default function RevenueFilters({
               (row) =>
                 sites.some((site) => site.id === row.site) &&
                 revenueMatches(row.estate, scope.estate) &&
+                (!scope.region || revenueMatches(siteRegionCode(row.site, parkingLots), scope.region)) &&
                 revenueMatches(row.site, scope.site) &&
                 row.revenueDay >= scope.start &&
                 row.revenueDay <= scope.end,
@@ -180,6 +195,11 @@ export default function RevenueFilters({
   const debtHistory = screen === "revenue-debt" && params.get("tab") === "history"
   const voucherTab = params.get("voucherTab") || "sources"
   const configuration = screen === "revenue-policies"
+  const isRevenueReport = screen === "revenue-report"
+  const showRegion = isRevenueReport
+  const lockedEstateName = access.estate
+    ? permitted.find((item) => item.id === access.estate)?.name ?? access.estate
+    : ""
   const showSite = (screen !== "revenue-voucher" || voucherTab !== "units") && !debtHistory
   const showVehicle = showSite && !history && !(screen === "revenue-voucher" && ["sources", "report"].includes(voucherTab))
   const showPeriod =
@@ -191,6 +211,7 @@ export default function RevenueFilters({
   const resetKeys = [
     ...revenueLookupKeys,
     "estate",
+    "region",
     "site",
     "vehicle",
     "q",
@@ -212,8 +233,10 @@ export default function RevenueFilters({
       ...(history ? { changeDate: "recorded" } : {}),
     })
     setShiftSearch("")
+    setRemovedLotCount(0)
   }
   const clearAll = () => {
+    setRemovedLotCount(0)
     setForm({
       ...initial,
       ...Object.fromEntries(resetKeys.map((key) => [key, ""])),
@@ -268,11 +291,18 @@ export default function RevenueFilters({
 
   const presets = standardPeriodPresets(cutoff)
   const chips: VPActiveFilterChip[] = [
-    ...(filter.estate
+    ...(filter.estate && (!isRevenueReport || !access.estate)
       ? [{
           key: "estate",
-          label: "Công ty PnL",
+          label: isRevenueReport ? "Công ty" : "Công ty PnL",
           values: revenueValues(filter.estate).map((id) => permitted.find((e) => e.id === id)?.name || id),
+        }]
+      : []),
+    ...(showRegion && activeRegion
+      ? [{
+          key: "region",
+          label: "Vùng",
+          values: revenueValues(activeRegion).map((code) => regionName(code)),
         }]
       : []),
     ...(showSite && filter.site
@@ -397,6 +427,7 @@ export default function RevenueFilters({
               if (next) {
                 setForm(JSON.parse(signature))
                 setShiftSearch("")
+                setRemovedLotCount(0)
               }
               setOpen(next)
             }}
@@ -414,36 +445,80 @@ export default function RevenueFilters({
                 onChange={(period) => change({ ...period, shift: null })}
               />
             ) : null}
-            <RevenueMultiFilter
-              label="Công ty PnL"
-              value={scope.estate}
-              allLabel="Tất cả công ty PnL"
-              options={permitted.map((estate) => ({ value: estate.id, label: estate.name }))}
-              change={(value) => {
-                const kept = revenueValues(scope.site).filter((id) =>
-                  sites.some((site) => site.id === id && revenueMatches(site.estate, value)),
-                )
-                change({
-                  estate: value,
-                  site: kept.join("|"),
-                  shift: null,
-                  unit: null,
-                  voucherUnit: null,
-                  voucherSource: null,
-                  voucherDetail: null,
-                })
-              }}
-            />
-            {showSite
-              ? multi(
-                  "Bãi xe",
-                  "site",
-                  "Tất cả bãi xe",
-                  sites
-                    .filter((site) => revenueMatches(site.estate, scope.estate))
-                    .map((site) => ({ value: site.id, label: site.label })),
-                )
-              : null}
+            {isRevenueReport && access.estate ? (
+              <Field label="Công ty">
+                <span className="revenue-summary-locked-badge">{lockedEstateName}</span>
+              </Field>
+            ) : (
+              <RevenueMultiFilter
+                label={isRevenueReport ? "Công ty" : "Công ty PnL"}
+                value={scope.estate}
+                allLabel={isRevenueReport ? "Tất cả" : "Tất cả công ty PnL"}
+                searchPlaceholder={isRevenueReport ? "Tìm công ty" : undefined}
+                emptyMessage={isRevenueReport ? "Không tìm thấy công ty" : undefined}
+                options={permitted.map((estate) => ({ value: estate.id, label: estate.name }))}
+                change={(value) => {
+                  const currentSites = revenueValues(scope.site)
+                  const allowed = new Set(sitesForScope(value, scope.region || "").map((site) => site.id))
+                  const kept = value || scope.region ? currentSites.filter((id) => allowed.has(id)) : currentSites
+                  setRemovedLotCount(showRegion ? currentSites.length - kept.length : 0)
+                  change({
+                    estate: value,
+                    site: kept.join("|"),
+                    shift: null,
+                    unit: null,
+                    voucherUnit: null,
+                    voucherSource: null,
+                    voucherDetail: null,
+                  })
+                }}
+              />
+            )}
+            {showRegion ? (
+              <RevenueMultiFilter
+                label="Vùng"
+                value={scope.region || ""}
+                allLabel="Tất cả"
+                searchPlaceholder="Tìm vùng"
+                emptyMessage="Không tìm thấy vùng"
+                options={cardRegionOptions}
+                change={(value) => {
+                  const currentSites = revenueValues(scope.site)
+                  const allowed = new Set(sitesForScope(scope.estate, value).map((site) => site.id))
+                  const kept = scope.estate || value ? currentSites.filter((id) => allowed.has(id)) : currentSites
+                  setRemovedLotCount(currentSites.length - kept.length)
+                  change({
+                    region: value,
+                    site: kept.join("|"),
+                    shift: null,
+                  })
+                }}
+              />
+            ) : null}
+            {showSite ? (
+              <>
+                <RevenueMultiFilter
+                  label="Bãi xe"
+                  value={form.site || ""}
+                  allLabel={isRevenueReport ? "Tất cả" : "Tất cả bãi xe"}
+                  searchPlaceholder="Tìm bãi xe"
+                  emptyMessage={isRevenueReport ? "Không tìm thấy bãi xe" : "Không có bãi xe trong phạm vi đã chọn"}
+                  options={sitesForScope(scope.estate, scope.region || "").map((site) => ({
+                    value: site.id,
+                    label: site.label,
+                  }))}
+                  change={(value) => {
+                    setRemovedLotCount(0)
+                    change({ site: value })
+                  }}
+                />
+                {showRegion && removedLotCount > 0 ? (
+                  <p role="status" className="revenue-summary-removed-notice">
+                    Đã bỏ {removedLotCount} bãi xe không thuộc phạm vi Công ty / Vùng đã chọn. Kiểm tra lại ô Bãi xe trước khi áp dụng.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
             {showVehicle ? (
               <VPChipMultiSelect
                 label="Phương tiện"
@@ -640,6 +715,7 @@ export default function RevenueFilters({
         onEditFilters={() => {
           setForm(JSON.parse(signature))
           setShiftSearch("")
+          setRemovedLotCount(0)
           setOpen(true)
         }}
         onRemove={(key) => {
@@ -647,6 +723,8 @@ export default function RevenueFilters({
             update({ q: null, page: null, drill: null })
           } else if (key === "estate") {
             update({ estate: null, site: null, shift: null, unit: null, voucherUnit: null, voucherSource: null, voucherDetail: null, page: null, drill: null })
+          } else if (key === "region") {
+            update({ region: null, shift: null, page: null, drill: null })
           } else if (key === "changeDate") {
             update({ changeDate: null, page: null })
           } else if (lookup && (revenueLookupKeys as readonly string[]).includes(key)) {

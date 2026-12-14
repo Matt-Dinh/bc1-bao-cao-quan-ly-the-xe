@@ -188,12 +188,12 @@ test("missing-exit filter excludes trips that already exited after the historica
   assert.ok(historical.includes(base.plate))
 })
 
-test("dashboard KPI, chart, and detail-table buttons dispatch valid lookup links", (t) => {
+test("dashboard KPIs, charts, and detail popups do not link to Tra cứu lượt xe while keeping in-page interactions", (t) => {
   const settings = readSettings(), trips = seedTrips("2026-11-19")
-  let linked = 0
-  const covered = new Set()
+  let checkedViews = 0
+  let inPageActions = 0
   for (const vehicle of parking.parkingVehicles) {
-    const filters = { estate: "", site: "", vehicle, start: "2026-11-12", end: "2026-11-18" }
+    const filters = { estate: "", region: "", site: "", vehicle, start: "2026-11-12", end: "2026-11-18" }
     const data = parking.buildParkingReport(trips, settings, filters, parking.demoAccess)
     const views = [
       [null, {}], [{ kind: "use" }, {}], [{ kind: "day-type" }, {}],
@@ -206,34 +206,195 @@ test("dashboard KPI, chart, and detail-table buttons dispatch valid lookup links
     for (const [view, query] of views) {
       popup = view
       buttons = []
-      const dispatched = []
-      renderToStaticMarkup(React.createElement(Dashboard, {
+      const updates = []
+      const exports = []
+      const html = renderToStaticMarkup(React.createElement(Dashboard, {
         data, settings, filters, params: new URLSearchParams(query), access: parking.demoAccess,
-        cutoff: "2026-11-18", update() {}, showCapacity() {}, resetFilters() {}, exportFile() {},
-        drill(value) { dispatched.push(value) },
+        cutoff: "2026-11-18",
+        update(patch) { updates.push(patch); inPageActions++ },
+        showCapacity() { inPageActions++ },
+        resetFilters() { inPageActions++ },
+        exportFile(name, make) { exports.push({ name, sheets: make() }); inPageActions++ },
       }))
-      for (const button of buttons) button.onClick()
-      for (const value of dispatched) {
-        linked++
-        covered.add(value.metric)
-        assert.ok(Object.hasOwn(parking.tripLookupModes, value.metric))
-        assert.ok(value.end > value.start, JSON.stringify(value))
-        if (value.sites) assert.ok(value.sites.every((id) => data.bySite.some((site) => site.id === id)))
-        const patch = parking.tripLookupPatch(value, filters, settings)
-        assert.equal(patch.vehicle, vehicle)
-        assert.equal(patch.group || "", value.group || "")
-        const scope = { ...filters, ...Object.fromEntries(["estate", "site", "vehicle", "start", "end"].map((key) => [key, patch[key]])) }
-        const params = new URLSearchParams(Object.entries(patch).filter(([, value]) => value != null))
-        assert.equal(parking.periodError(scope, "2026-11-18"), "", JSON.stringify(value))
-        assert.equal(parking.tripLookupTimeError(params, scope), "", JSON.stringify(value))
-        assert.equal(patch.reportMetric, value.metric)
+      checkedViews++
+      assert.ok(!html.includes("Tra cứu lượt xe"), `${vehicle}/${view?.kind || "main"} omits Tra cứu lượt xe`)
+      assert.ok(!html.includes("tra cứu lượt xe"), `${vehicle}/${view?.kind || "main"} omits lowercase tra cứu lượt xe`)
+      assert.ok(!html.includes("parking-kpi-link"), `${vehicle}/${view?.kind || "main"} omits KPI links`)
+      assert.ok(!html.includes("parking-series-bar"), `${vehicle}/${view?.kind || "main"} omits series bar links`)
+      assert.ok(!html.includes("parking-series-point"), `${vehicle}/${view?.kind || "main"} omits series point links`)
+      if (!view) {
+        const footerBtns = buttons.filter((btn) => String(btn.className || "").includes("parking-chart-footer"))
+        assert.equal(footerBtns.length, 4, "all 4 chart detail popups remain accessible")
+        const dayTypeBtns = buttons.filter((btn) => String(btn.className || "").includes("parking-daytype-item"))
+        assert.ok(dayTypeBtns.length >= 2, "day-type cards open in-page modal")
+      } else {
+        if (view.kind === "exceeded" && data.total.exceeded.length === 0) {
+          assert.ok(html.includes("parking-empty"), `popup ${view.kind} renders empty state when no exceeded days`)
+        } else {
+          assert.ok(html.includes("parking-table"), `popup ${view.kind} renders detail table`)
+        }
       }
+      for (const button of buttons) button.onClick()
     }
   }
-  assert.ok(linked > 500, linked)
-  for (const metric of ["incoming", "outgoing", "opening", "closing", "parked", "planned", "duration", "nightly", "unusual", "exceeded"])
-    assert.ok(covered.has(metric), metric)
-  t.diagnostic(`${linked} rendered button handlers dispatched valid report-to-lookup links`)
+  assert.equal(checkedViews, 36)
+  assert.ok(inPageActions > 0)
+  t.diagnostic(`${checkedViews} dashboard views verified without Tra cứu lượt xe links`)
+})
+
+test("ParkingFiltersBar on parking-report renders Công ty -> Vùng -> TTTM/Bãi xe hierarchy, cascades options, and preserves region", () => {
+  const filters = { estate: "", region: "", site: "", vehicle: "Ô tô", start: "2026-11-12", end: "2026-11-18" }
+  const multi = load("CardLookupMultiFilter")
+  const originalMulti = multi.default
+  const renderedMulti = []
+  multi.default = (props) => {
+    renderedMulti.push(props)
+    return React.createElement(originalMulti, props)
+  }
+  let emptyHtml = ""
+  let selectedHtml = ""
+  const changes = []
+  try {
+    emptyHtml = renderToStaticMarkup(React.createElement(ParkingFiltersBar, {
+      filters,
+      cutoff: filters.end,
+      access: parking.demoAccess,
+      error: "",
+      report: true,
+      reportParams: new URLSearchParams(),
+      change() {},
+      defaultOpen: true,
+    }))
+    renderedMulti.length = 0
+    buttons = []
+    selectedHtml = renderToStaticMarkup(React.createElement(ParkingFiltersBar, {
+      filters: { ...filters, region: "KEY-VMM-VCC", site: "B:1" },
+      cutoff: filters.end,
+      access: parking.demoAccess,
+      error: "",
+      report: true,
+      reportParams: new URLSearchParams({ region: "KEY-VMM-VCC", site: "B:1" }),
+      change(patch) { changes.push(patch) },
+      defaultOpen: true,
+    }))
+  } finally {
+    multi.default = originalMulti
+  }
+
+  assert.ok(emptyHtml.includes("Tất cả vùng"))
+  assert.ok(emptyHtml.includes("Tất cả TTTM/bãi xe"))
+  const companyIdx = emptyHtml.indexOf('aria-label="Công ty"')
+  const regionIdx = emptyHtml.indexOf('aria-label="Vùng"')
+  const siteIdx = emptyHtml.indexOf('aria-label="TTTM/Bãi xe"')
+  assert.ok(companyIdx >= 0 && regionIdx > companyIdx && siteIdx > regionIdx, "order is Công ty -> Vùng -> TTTM/Bãi xe")
+
+  assert.ok(selectedHtml.includes("Vùng: Vùng VMM/VCC trọng điểm"))
+  assert.ok(selectedHtml.includes("Bộ lọc (2)"))
+  const regionField = renderedMulti.find((item) => item.label === "Vùng")
+  const siteField = renderedMulti.find((item) => item.label === "TTTM/Bãi xe")
+  assert.ok(regionField)
+  assert.ok(siteField)
+  assert.deepEqual(siteField.options.map((o) => o.value), ["B:1"])
+
+  const removeRegionBtn = buttons.find((btn) => String(btn["aria-label"] || "").startsWith("Bỏ lọc Vùng:"))
+  assert.ok(removeRegionBtn)
+  removeRegionBtn.onClick()
+  assert.deepEqual(changes[0], { region: null })
+
+  const clearAllBtn = buttons.find((btn) => String(btn.className || "").includes("vp-active-clear-all"))
+  assert.ok(clearAllBtn)
+  clearAllBtn.onClick()
+  assert.equal(changes[1].estate, null)
+  assert.equal(changes[1].region, null)
+  assert.equal(changes[1].site, null)
+
+  const presetBtn = buttons.find((btn) =>
+    String(btn.className || "").includes("vp-quick-tab") &&
+    (Array.isArray(btn.children) ? btn.children.includes("Tháng này") : btn.children === "Tháng này"),
+  )
+  assert.ok(presetBtn)
+  presetBtn.onClick()
+  assert.equal(changes[2].region, "KEY-VMM-VCC")
+  assert.equal(changes[2].site, "B:1")
+
+  renderedMulti.length = 0
+  multi.default = (props) => {
+    renderedMulti.push(props)
+    return React.createElement(originalMulti, props)
+  }
+  try {
+    renderToStaticMarkup(React.createElement(ParkingFiltersBar, {
+      filters: { ...filters, region: "V1" },
+      cutoff: filters.end,
+      access: parking.demoAccess,
+      error: "",
+      report: true,
+      reportParams: new URLSearchParams({ region: "V1" }),
+      parkingLots: [
+        { id: "A:0", name: "Bãi A0 Tùy chỉnh", regionCode: "V1" },
+        { id: "B:1", regionCode: "KEY-VMM-VCC" },
+      ],
+      change() {},
+      defaultOpen: true,
+    }))
+    const customSiteField = renderedMulti.find((item) => item.label === "TTTM/Bãi xe")
+    assert.deepEqual(customSiteField.options.map((o) => o.value), ["A:0"])
+    assert.ok(customSiteField.options[0].label.includes("Bãi A0 Tùy chỉnh"))
+  } finally {
+    multi.default = originalMulti
+  }
+})
+
+test("buildParkingReport, ParkingDashboard scope, and summaryWorkbook filter by region and parkingLots", () => {
+  const settings = readSettings(), trips = seedTrips("2026-11-19")
+  const baseFilters = { estate: "", region: "", site: "", vehicle: "Ô tô", start: "2026-11-12", end: "2026-11-18" }
+  const { summaryWorkbook } = load("parking-export")
+
+  const bikeFilters = { ...baseFilters, vehicle: "Xe đạp" }
+  const keyReport = parking.buildParkingReport(
+    trips, settings, bikeFilters, parking.demoAccess,
+    { estates: [], regions: ["KEY-VMM-VCC"], sites: [], vehicles: ["Xe đạp"] },
+  )
+  assert.deepEqual(keyReport.bySite.map((s) => s.id), ["B:1"])
+
+  const emptyRegionReport = parking.buildParkingReport(
+    trips, settings, baseFilters, parking.demoAccess,
+    { estates: [], regions: ["V1"], sites: [], vehicles: ["Ô tô"] },
+  )
+  assert.deepEqual(emptyRegionReport.bySite, [])
+
+  const customLots = [{ id: "A:0", regionCode: "V1" }, { id: "B:1", regionCode: "" }]
+  const customReport = parking.buildParkingReport(
+    trips, settings, baseFilters, parking.demoAccess,
+    { estates: [], regions: ["V1"], sites: [], vehicles: ["Ô tô"] },
+    customLots,
+  )
+  assert.deepEqual(customReport.bySite.map((s) => s.id), ["A:0"])
+
+  popup = null
+  const dashboardHtml = renderToStaticMarkup(React.createElement(Dashboard, {
+    data: keyReport,
+    settings,
+    filters: { ...bikeFilters, region: "KEY-VMM-VCC" },
+    params: new URLSearchParams({ region: "KEY-VMM-VCC" }),
+    access: parking.demoAccess,
+    cutoff: "2026-11-18",
+    update() {},
+    showCapacity() {},
+    resetFilters() {},
+    exportFile() {},
+  }))
+  assert.ok(dashboardHtml.includes("Vùng VMM/VCC trọng điểm"))
+
+  const book = summaryWorkbook(
+    trips, settings, [], bikeFilters, parking.demoAccess, "2026-11-18", "Admin",
+    parking.dayStart("2026-11-18"),
+    { estates: [], regions: ["KEY-VMM-VCC"], sites: [], vehicles: ["Xe đạp"] },
+  )
+  assert.equal(book["Thông tin"][0]["Vùng"], "Vùng VMM/VCC trọng điểm")
+  assert.ok(book["5-CanhBao"].length > 0)
+  assert.ok(book["5-CanhBao"].every((row) => String(row["Bãi xe"]).includes("Smart City")))
+  assert.equal(new Set(book["5-CanhBao"].map((row) => row["Bãi xe"])).size, 1)
 })
 
 test("trip lookup renders chips and badge counts for laneIn/laneOut, openModeIn/Out, service, blacklisted, and accepts short keywords", () => {

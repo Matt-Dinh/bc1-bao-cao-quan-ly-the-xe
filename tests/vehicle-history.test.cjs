@@ -151,9 +151,9 @@ test("seedVehicleHistories satisfies accounting invariants and covers all edge s
   assert.ok(rows.some((r) => !r.checkInImageId))
 })
 
-test("column model matches CMS 31 columns (10 visible, 21 hidden) and manualVoucher display", () => {
+test("column model exposes 40 columns (10 visible, 30 hidden) and manualVoucher display", () => {
   const keys = Object.keys(vh.VEHICLE_HISTORY_COLUMNS)
-  assert.equal(keys.length, 31)
+  assert.equal(keys.length, 40)
   assert.deepEqual(vh.DEFAULT_VISIBLE_VEHICLE_HISTORY_COLUMNS, [
     "cardNumber",
     "lpn",
@@ -166,7 +166,23 @@ test("column model matches CMS 31 columns (10 visible, 21 hidden) and manualVouc
     "amountDue",
     "state",
   ])
-  assert.equal(vh.DEFAULT_HIDDEN_VEHICLE_HISTORY_COLUMNS.size, 21)
+  assert.equal(vh.DEFAULT_HIDDEN_VEHICLE_HISTORY_COLUMNS.size, 30)
+  for (const extraKey of [
+    "customerGroup",
+    "lpnInEdited",
+    "lpnOutEdited",
+    "forced",
+    "revenueDay",
+    "revenueShift",
+    "voucherCode",
+    "netAmount",
+    "vatAmount",
+  ]) {
+    assert.ok(keys.includes(extraKey), extraKey)
+    assert.ok(vh.DEFAULT_HIDDEN_VEHICLE_HISTORY_COLUMNS.has(extraKey), extraKey)
+  }
+  assert.ok(vh.VEHICLE_HISTORY_CURRENCY_COLUMNS.has("netAmount"))
+  assert.ok(vh.VEHICLE_HISTORY_CURRENCY_COLUMNS.has("vatAmount"))
 
   const moneyKeys = keys.filter((k) =>
     [
@@ -367,6 +383,144 @@ test("filtering, validation, chips, and sorting behave identically to CMS Vehicl
   })
   assert.ok(sortedOut[0].checkOutAt !== null)
   assert.equal(sortedOut[sortedOut.length - 1].checkOutAt, null)
+
+  // Tier-1 enhancements: VAT split, customerGroup, voucher metadata, edited plates, forced, REVENUE_DAY, lpn sort
+  const exitedLotA = rows.filter(
+    (r) => r.parkingLotId === "A:0" && r.state === "EXITED",
+  )
+  for (const r of exitedLotA) {
+    const expectedTotal =
+      (r.amountDue ?? 0) +
+      (r.reservationAmount ?? 0) +
+      (r.manualVoucherApplied ?? 0)
+    assert.equal((r.netAmount ?? 0) + (r.vatAmount ?? 0), expectedTotal)
+    assert.ok(r.revenueDay)
+  }
+
+  assert.ok(
+    vh.filterVehicleHistories(
+      rows,
+      { ...vh.emptyVehicleHistoryFilters("A:0"), customerGroup: "VIP" },
+      REF_NOW_MS,
+    ).length >= 2,
+  )
+  assert.ok(
+    vh.filterVehicleHistories(
+      rows,
+      { ...vh.emptyVehicleHistoryFilters("A:0"), paymentType: "BANK" },
+      REF_NOW_MS,
+    ).length > 0,
+  )
+  assert.ok(
+    vh.filterVehicleHistories(
+      rows,
+      { ...vh.emptyVehicleHistoryFilters("A:0"), hasVoucher: "true" },
+      REF_NOW_MS,
+    ).length >= 3,
+  )
+  const editedRows = vh.filterVehicleHistories(
+    rows,
+    { ...vh.emptyVehicleHistoryFilters("A:0"), hasEditedPlate: "true" },
+    REF_NOW_MS,
+  )
+  assert.equal(editedRows.length, 2)
+  assert.ok(editedRows.every((r) => (r.editLogs?.length ?? 0) >= 1))
+
+  assert.equal(
+    vh.filterVehicleHistories(
+      rows,
+      { ...vh.emptyVehicleHistoryFilters("A:0"), forcedOnly: "true" },
+      REF_NOW_MS,
+    ).length,
+    2,
+  )
+
+  // Keyword matches record id, voucherCode, voucherMerchantName, lpnInEdited/lpnOutEdited
+  assert.equal(
+    vh.filterVehicleHistories(
+      rows,
+      { ...vh.emptyVehicleHistoryFilters("A:0"), keyword: "VCR-CGV-26018" },
+      REF_NOW_MS,
+    ).length,
+    1,
+  )
+  assert.equal(
+    vh.filterVehicleHistories(
+      rows,
+      { ...vh.emptyVehicleHistoryFilters("A:0"), keyword: "Highlands" },
+      REF_NOW_MS,
+    ).length,
+    1,
+  )
+  assert.equal(
+    vh.filterVehicleHistories(
+      rows,
+      { ...vh.emptyVehicleHistoryFilters("A:0"), keyword: "30F77120" },
+      REF_NOW_MS,
+    ).length,
+    1,
+  )
+
+  // Revenue day window & T-1 filter boundary
+  const tMinus1Win = vh.getLotRevenueDayWindow("A:0", "2026-12-13")
+  assert.equal(tMinus1Win.fromDate, "2026-12-13T07:00")
+  assert.equal(tMinus1Win.toDate, "2026-12-14T06:59")
+  const revFiltered = vh.filterVehicleHistories(
+    rows,
+    {
+      ...vh.emptyVehicleHistoryFilters("A:0"),
+      timeBy: "REVENUE_DAY",
+      fromDate: tMinus1Win.fromDate,
+      toDate: tMinus1Win.toDate,
+    },
+    REF_NOW_MS,
+  )
+  assert.ok(revFiltered.length > 0)
+  assert.ok(revFiltered.every((r) => r.revenueDay === "2026-12-13"))
+
+  // LPN sort
+  const sortedLpnAsc = vh.sortVehicleHistories(defaultFiltered, {
+    field: "lpn",
+    dir: "asc",
+  })
+  const sortedLpnDesc = vh.sortVehicleHistories(defaultFiltered, {
+    field: "lpn",
+    dir: "desc",
+  })
+  assert.ok(
+    sortedLpnAsc[0].lpn.localeCompare(sortedLpnAsc.at(-1).lpn, "vi") <= 0,
+  )
+  assert.ok(
+    sortedLpnDesc[0].lpn.localeCompare(sortedLpnDesc.at(-1).lpn, "vi") >= 0,
+  )
+
+  // Plate edit & Excel export helpers
+  assert.equal(vh.canEditVehicleHistoryPlate({ role: "admin", estate: "" }), true)
+  assert.equal(vh.canEditVehicleHistoryPlate({ role: "security", estate: "A" }), false)
+  assert.ok(vh.validateEditedPlate("  ") !== "")
+  assert.equal(vh.validateEditedPlate("30K-881.23"), "")
+  const sampleRec = exitedLotA[0]
+  const editedRec = vh.applyVehicleHistoryPlateEdit(sampleRec, {
+    target: "IN",
+    plate: "30K-999.99",
+    reason: "Đối chiếu camera làn vào",
+    actor: "Admin Demo",
+    atIso: "2026-12-14T10:00:00+07:00",
+  })
+  assert.equal(editedRec.lpnInEdited, "30K-999.99")
+  assert.equal(editedRec.editLogs[0].reason, "Đối chiếu camera làn vào")
+
+  const lotA = infraState.parkingLots.find((l) => l.id === "A:0")
+  const wb = vh.buildVehicleHistoryExportWorkbook(exitedLotA, {
+    lot: lotA,
+    filters: vh.emptyVehicleHistoryFilters("A:0"),
+    actor: "Admin Demo",
+  })
+  assert.ok(wb["Thông tin"][0]["Vùng"])
+  assert.equal(wb.LichSuVaoRa.length, exitedLotA.length)
+  assert.ok("Mã lượt" in wb.LichSuVaoRa[0])
+  assert.ok("Chưa VAT (₫)" in wb.LichSuVaoRa[0])
+  assert.ok("VAT (₫)" in wb.LichSuVaoRa[0])
 })
 
 test("SSR renders VehicleHistory list, detail, not-found, and App sidebar under Báo cáo", () => {
@@ -386,11 +540,56 @@ test("SSR renders VehicleHistory list, detail, not-found, and App sidebar under 
   )
   assert.ok(listHtml.includes("<h1>Lịch sử vào ra</h1>"))
   assert.ok(listHtml.includes("Tải xuống"))
-  assert.ok(listHtml.includes("disabled"))
+  assert.ok(!listHtml.includes("vh-unavailable-wrap"))
+  assert.ok(!listHtml.includes("Chưa khả dụng"))
+  assert.ok(listHtml.includes("Tìm biển số, mã thẻ, mã KH, mã lượt, mã voucher"))
   assert.ok(listHtml.includes("Hầm B1 – S1 - BX-VH-01"))
   assert.ok(listHtml.includes("Tùy chỉnh cột"))
   assert.ok(listHtml.includes("30K-881.23"))
   assert.ok(listHtml.includes("1–20 trên"))
+
+  // Open filter sheet drawer via FilterUI mock to inspect Vùng & new accounting filters
+  const filterUi = load("FilterUI")
+  const origSheet = filterUi.VPFilterSheet
+  filterUi.VPFilterSheet = ({ children }) => React.createElement("div", { "data-open-sheet": "1" }, children)
+  let sheetHtml = ""
+  try {
+    sheetHtml = renderToStaticMarkup(
+      React.createElement(VehicleHistory, {
+        access,
+        infraState,
+        operations,
+        params: new URLSearchParams(),
+        update: () => {},
+      }),
+    )
+  } finally {
+    filterUi.VPFilterSheet = origSheet
+  }
+  for (const needle of [
+    'aria-label="Vùng"',
+    "Ngày DT hôm nay",
+    "Ngày DT hôm qua (T-1)",
+    'aria-label="Loại khách"',
+    'aria-label="Hình thức thanh toán"',
+    'aria-label="Có dùng voucher / vé âm"',
+    'aria-label="Có sửa biển số"',
+    'aria-label="Lượt ngoại lệ"',
+  ]) {
+    assert.ok(sheetHtml.includes(needle), `filter sheet missing ${needle}`)
+  }
+
+  // Security role sees disabled Tải xuống button
+  const securityHtml = renderToStaticMarkup(
+    React.createElement(VehicleHistory, {
+      access: { role: "security", estate: "A" },
+      infraState,
+      operations,
+      params: new URLSearchParams(),
+      update: () => {},
+    }),
+  )
+  assert.ok(/<button[^>]*disabled[^>]*>[\s\S]*?Tải xuống/.test(securityHtml))
 
   // Empty lot (C:2)
   const emptyLotHtml = renderToStaticMarkup(
@@ -422,9 +621,18 @@ test("SSR renders VehicleHistory list, detail, not-found, and App sidebar under 
   )
   assert.ok(detailHtml.includes("<h1>Chi tiết lượt vào ra</h1>"))
   assert.ok(detailHtml.includes("Thông tin chung"))
+  assert.ok(detailHtml.includes("Mã lượt"))
+  assert.ok(detailHtml.includes("Loại khách"))
+  assert.ok(detailHtml.includes("Công ty PnL"))
+  assert.ok(detailHtml.includes("Vùng"))
+  assert.ok(detailHtml.includes("Sửa biển số"))
   assert.ok(detailHtml.includes("Chiều vào"))
   assert.ok(detailHtml.includes("Chiều ra"))
+  assert.ok(detailHtml.includes("Biển số bảo vệ sửa"))
   assert.ok(detailHtml.includes("Thanh toán"))
+  assert.ok(detailHtml.includes("Ngày doanh thu"))
+  assert.ok(detailHtml.includes("Chưa VAT"))
+  assert.ok(detailHtml.includes("Lịch sử thao tác"))
   assert.ok(detailHtml.includes("data:image/svg+xml"))
 
   // Not-found detail (wrong lot)
@@ -468,6 +676,7 @@ test("SSR renders VehicleHistory list, detail, not-found, and App sidebar under 
     const nav = appHtml.match(/<nav class="main-nav"[^>]*>([\s\S]*?)<\/nav>/)[1]
     const reportSection = nav.slice(nav.indexOf('aria-label="Báo cáo"'))
     assert.ok(reportSection.includes("Lịch sử vào ra"))
+    assert.ok(!nav.includes("Tra cứu lượt xe"))
   } finally {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete global[key]
