@@ -2,7 +2,7 @@ import { estates } from "./data"
 import { allowedSites, dayAt, dayStart, daysIn, goLive, shiftDay, siteById, vnNow } from "./parking-model"
 import type { ParkingSettings, Trip } from "./parking-model"
 import { readSettings } from "./parking-data"
-import { buildLedger, defaultSapConfigs, deltaFor, monthEnd, revenueCutoff, revenueShifts, revenueVoucherWorkspace } from "./revenue-model"
+import { buildLedger, deltaFor, monthEnd, revenueCutoff, revenueShifts, revenueVoucherWorkspace } from "./revenue-model"
 import type { Charge, Closing, ExcessRecord, LedgerRow, RevenueState } from "./revenue-model"
 import type { VoucherApplication, VoucherSource, VoucherUnit } from "./revenue-vouchers"
 
@@ -16,7 +16,7 @@ const merge = <T,>(existing: T[], added: T[], key: (row: T) => string) => {
 /** Add one coherent demonstration dataset without replacing user-created or edited records. */
 export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: ParkingSettings = readSettings()): RevenueState {
   if (state.demoVersion === revenueDemoVersion) return state
-  const anchor = revenueCutoff(state, "", now), today = dayAt(now)
+  const anchor = revenueCutoff(settings, "", now), today = dayAt(now)
   const workspace = revenueVoucherWorkspace(state)
   const units: VoucherUnit[] = estates.flatMap((estate) => [
     { id: `DEMO-${estate.id}-SHOP`, estate: estate.id, name: `Highlands Coffee · ${estate.short}`, type: "Gian hàng", contract: `DEMO-HD-${estate.id}-101`, active: true },
@@ -183,13 +183,7 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
   })
   payments.push(...units.filter((unit) => unit.active && unit.type === "Gian hàng").map((unit) => ({ id: `DEMO-TT-RECENT-${unit.id}`, unit: unit.id, amount: 50000, day: anchor,
     document: `DEMO-UNC-RECENT-${unit.id}`, month: "", note: "Thanh toán phần vé âm đợt mới · minh họa", actor, at: dayStart(anchor) + 900 })))
-  const upgradedConfigs = state.configs.map((config) => {
-    const sap = defaultSapConfigs[config.estate]
-    if (!sap) return config
-    const isLegacyPlaceholder = (!config.mall && !config.company) || config.company === "VCR"
-    return isLegacyPlaceholder ? { ...config, ...sap } : config
-  })
-  let next: RevenueState = { ...state, configs: upgradedConfigs, demoVersion: revenueDemoVersion, demoAnchor: anchor,
+  let next: RevenueState = { ...state, demoVersion: revenueDemoVersion, demoAnchor: anchor,
     voucherWorkspace: { ...workspace, units: merge(workspace.units, units, (row) => row.id), sources: merge(workspace.sources, sources, (row) => row.id), codes: merge(workspace.codes, codes, (row) => row.code), applications: merge(workspace.applications, applications, (row) => row.id) },
     demoCharges: merge(state.demoCharges ?? [], charges, (row) => row.id), papers: merge(state.papers, papers, (row) => row.id), receipts: merge(state.receipts, receipts, (row) => row.id), payments: merge(state.payments, payments, (row) => row.id),
     excessRecords: merge(state.excessRecords ?? [], excessRecords, (row) => row.id),
@@ -216,8 +210,6 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
       reason: "Đối soát lại phần voucher được tài trợ sau chốt · minh họa", actor: "Kế toán · Dữ liệu minh họa", delta: deltaFor(late, adjusted) }], (row) => row.id) }
   }
   return { ...next, audit: merge(next.audit, [{ at: dayStart(anchor) + 960, actor, action: "Khởi tạo dữ liệu minh họa doanh thu và voucher", scope: "", detail: "Nguồn voucher, sử dụng, vé giấy, phiếu thu, thanh toán, chốt ca/kỳ và điều chỉnh minh họa." },
-    ...next.configs.map((config) => ({ at: dayStart(shiftDay(anchor, -10)) + 540, actor: "Kế toán · Dữ liệu minh họa", action: "Sửa cấu hình doanh thu", scope: config.estate,
-      detail: JSON.stringify({ before: { ...config, hour: "06:00" }, after: config }) })),
     { at: dayStart(shiftDay(anchor, -8)) + 600, actor: "Ban vận hành · Dữ liệu minh họa", action: "Ngừng chính sách miễn / giảm", scope: "", detail: "DEMO-CS-OLD · Kết thúc đợt ưu đãi minh họa" },
   ], (row) => `${row.at}/${row.action}/${row.scope}`) }
 }

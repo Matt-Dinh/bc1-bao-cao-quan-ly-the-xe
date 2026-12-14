@@ -19,7 +19,7 @@ import { cancelVoucherCode, canManageVoucherSource, issuedVoucherCodes, issueVou
 import type { VoucherApplication, VoucherSource, VoucherSourceDraft, VoucherUnit, VoucherWorkspace } from "./revenue-vouchers"
 
 const tabIds = ["sources", "units", "history", "report"]
-export default function RevenueVouchers({ state, ledger, access, filter, cutoff, actor, params, update, navigate, save, notify, exportFile, onDirty }: RevenueOperationProps & { onDirty: (dirty: boolean) => void }) {
+export default function RevenueVouchers({ state, ledger, parking, access, filter, cutoff, actor, params, update, navigate, save, notify, exportFile, onDirty }: RevenueOperationProps & { onDirty: (dirty: boolean) => void }) {
   const workspace = useMemo(() => revenueVoucherWorkspace(state), [state])
   const history = useMemo(() => voucherHistory(workspace, ledger), [workspace, ledger])
   const ledgerById = useMemo(() => new Map(ledger.map((row) => [row.id, row])), [ledger])
@@ -37,7 +37,7 @@ export default function RevenueVouchers({ state, ledger, access, filter, cutoff,
     (source.at == null || dayAt(source.at) >= filter.start && dayAt(source.at) <= filter.end) &&
     (!query || normalize(`${source.name} ${source.reference} ${source.recipient.name}`).includes(normalize(query))))
   const matches = history.filter((row) => {
-    const day = revenueDay(row.at, row.recipient.estate, state)
+    const day = revenueDay(row.at, row.recipient.estate, parking, row.site)
     return ids.has(row.site) && revenueMatches(row.recipient.estate, filter.estate) && revenueMatches(row.site, filter.site) &&
       revenueMatches(ledgerById.get(row.tripId)?.vehicle, filter.vehicle) && day >= filter.start && day <= filter.end &&
       revenueMatches(row.purpose, purpose) && revenueMatches(row.recipient.id, selectedUnit) && revenueMatches(row.sourceId, selectedSource) &&
@@ -77,7 +77,7 @@ export default function RevenueVouchers({ state, ledger, access, filter, cutoff,
     "Nguồn đang hoạt động": workspace.sources.filter((source) => source.unit === unit.id && source.active).length, "Trạng thái": unit.active ? "Hoạt động" : "Không hoạt động", "Thao tác": "" })
   const historyData = (row: VoucherApplication): ExportRow => ({ "Mã voucher": row.code, "Nguồn phát hành": row.sourceName,
     "Đơn vị nhận": row.recipient.name, "Loại nghiệp vụ": voucherPurposes[row.purpose], "Mã lượt": row.tripId,
-    "Bãi xe": siteById(row.site)?.label, "Thời điểm áp dụng": displayTime(row.at), "Ngày doanh thu": revenueDay(row.at, row.recipient.estate, state).split("-").reverse().join("/"),
+    "Bãi xe": siteById(row.site)?.label, "Thời điểm áp dụng": displayTime(row.at), "Ngày doanh thu": revenueDay(row.at, row.recipient.estate, parking, row.site).split("-").reverse().join("/"),
     "Trạng thái sử dụng": row.status === "USED" ? "Đã sử dụng" : row.status === "APPLIED" ? "Đang áp dụng" : "Bị loại khi chốt",
     "Ghi nhận doanh thu": adjustmentFor(row) ? "Điều chỉnh sau chốt" : row.status === "USED" ? "Trong số liệu kỳ" : "Chưa ghi nhận",
     "Khấu trừ thực tế (₫)": row.status === "USED" ? row.amount : null,
@@ -94,7 +94,7 @@ export default function RevenueVouchers({ state, ledger, access, filter, cutoff,
   const completedPeriod: Record<string, string | null> = filter.end > cutoff ? { end: cutoff, start: filter.start > cutoff ? cutoff : filter.start } : {}
   const goHistory = (source?: string, purpose?: string, completed = false) => update({ ...completedPeriod, voucherTab: "history", voucherSource: source || null, voucherPurpose: purpose || null, voucherStatus: completed ? "USED" : null, q: null, page: null })
   const goLookup = (row: VoucherApplication) => {
-    const day = revenueDay(row.at, row.recipient.estate, state)
+    const day = revenueDay(row.at, row.recipient.estate, parking, row.site)
     if (adjustmentFor(row)) {
       navigate({ estate: row.recipient.estate, site: row.site, start: day, end: day, ...revenueHistoryParams({ estate: row.recipient.estate, site: row.site, vehicle: "", start: day, end: day }, row.tripId, "origin"), origin: window.location.search }, "revenue-close", false)
       return

@@ -7,7 +7,7 @@ import { allowedSites, siteById } from "./parking-model"
 import type { ParkingAccess, ParkingSettings } from "./parking-model"
 import { ExportButton, ParkingTable, ParkingTabs, TextLink, allOption } from "./parking-ui"
 import type { ExportParking, ExportRow, TableColumn } from "./parking-ui"
-import { amountKeys, amountLabels, dateCell, daysFor, estateName, methods, monthEnd, revenueAccess, revenueShifts, scopeRows, sources, subscriptionGroups, subscriptionRevenue, totals } from "./revenue-model"
+import { amountKeys, amountLabels, dateCell, daysFor, estateName, estateStartHour, methods, monthEnd, revenueAccess, revenueShifts, scopeRows, sources, subscriptionGroups, subscriptionRevenue, totals } from "./revenue-model"
 import type { AmountKey, LedgerRow, RevenueFilter, RevenueState } from "./revenue-model"
 import { balances, changeRow, dateSpan, dayRow, dayStatus, debtRow, discountRows, formatCell, groupRows, ledgerRow, lossRow, money, percentage, sourceRow, subscriptionRow } from "./revenue-tables"
 import { revenueDebtPatch, revenueDrillTarget, revenueLookupPatch } from "./revenue-lookup"
@@ -225,7 +225,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       "Bãi xe": filter.site ? revenueSelectionLabel(filter.site, (id) => siteById(id)?.label ?? id) : "Tất cả", "Loại xe": filter.vehicle.split("|").join(", ") || "Tất cả",
       "Người xuất": actor, "Giờ xuất": new Date(Date.now() + 7 * 3600000),
     }, ...activeEstates.flatMap((estate) => days.map((day) => ({ "Công ty PnL": estateName(estate), "Ngày doanh thu": dateCell(day),
-      "Trạng thái chốt": status(estate, day), "Giờ bắt đầu ngày doanh thu": state.configs.find((row) => row.estate === estate && row.from <= day)?.hour ?? "07:00" })))],
+      "Trạng thái chốt": status(estate, day), "Giờ bắt đầu ngày doanh thu": estateStartHour(estate, day, parking) })))],
     "1-TongHop": sourceLines(true).map(sourceData),
     "2-ThuTienTheoNgay": dayBreakdown(true).map((row) => dayRow(row.label, row.rows, row.status)),
     "3-MienGiam": discountExport(discounts), "4-CongNo": debt.map(debtRow), "5-ThatThu": lossEntries.map((row) => lossRow(row.label, row.rows)),

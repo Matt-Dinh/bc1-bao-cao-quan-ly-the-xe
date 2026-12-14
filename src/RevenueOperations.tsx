@@ -117,7 +117,12 @@ export function RevenueClose({
   )
   const scopedSiteIdSet = useMemo(() => new Set(scopedSites.map((site) => site.id)), [scopedSites])
 
-  const startHour = defaultStartHourForEstates(state, selectedEstates, cutoff)
+  const startHour = defaultStartHourForEstates(
+    parking,
+    selectedEstates,
+    cutoff,
+    isSingleLotView ? (selectedSiteIds[0] ?? accessibleSites[0]?.id) : undefined,
+  )
   const summaryWindow = useMemo(() => resolveSummaryWindow(params, cutoff, startHour), [params, cutoff, startHour])
   const includesRunningShift = windowIncludesRunningShift(summaryWindow, cutoff, startHour)
   const { allDays, closedDays } = useMemo(
@@ -226,6 +231,7 @@ export function RevenueClose({
         actor,
         window: summaryWindow,
         includesRunningShift,
+        parkingLots,
       }),
     )
   }
@@ -276,6 +282,7 @@ export function RevenueClose({
         adjustments: adjustments.filter((item) => item.recorded <= cutoff),
         actor,
         mode: "cms",
+        parkingLots,
       }),
     )
   }

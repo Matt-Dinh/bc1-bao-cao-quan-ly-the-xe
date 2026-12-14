@@ -5,7 +5,7 @@ import { siteById, vnNow } from "./parking-model"
 import type { ExportRow, StyledCell, StyledCellStyle, StyledRow, StyledSheet, Workbook } from "./parking-ui"
 import { REVENUE_LINE_TYPE, buildRevenueAccountingForm, formatSummaryWindow } from "./revenue-accounting"
 import type { SummaryTimeWindow } from "./revenue-accounting"
-import { configAt, dateCell, estateName, timestampCell } from "./revenue-model"
+import { dateCell, defaultSapConfigs, estateName, timestampCell } from "./revenue-model"
 import type { LedgerRow, RevenueState } from "./revenue-model"
 import { sapContractFields } from "./revenue-zfi014"
 
@@ -108,12 +108,12 @@ export function resolveSiteRegionCode(
 
 export function resolveSiteMetadata(
   site: { id: string; estate: string; name: string; label?: string },
-  state: RevenueState,
-  day: string,
+  _state: RevenueState,
+  _day: string,
   parkingLots?: readonly Pick<ParkingLotRecord, "id" | "name" | "regionCode" | "sapProfitCenter" | "sapContractNumber">[],
 ) {
   const lot = parkingLots?.find((item) => item.id === site.id)
-  const config = configAt(state, site.estate, day)
+  const config = defaultSapConfigs[site.estate] ?? { mall: "", company: "", branch: "", customer: "" }
   const defaultMeta = DEFAULT_SITE_VCR_META[site.id]
   const regionCode = resolveSiteRegionCode(site.id, parkingLots)
   const model: RevenueMallModel = defaultMeta?.model ?? "VCP"
