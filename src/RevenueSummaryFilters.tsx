@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react"
-import type { ReactNode } from "react"
 import { Field, Input } from "./ui"
 import { estates } from "./data"
 import { cardRegionOptions, regionName } from "./card-regions"
@@ -41,8 +40,6 @@ export default function RevenueSummaryFilters({
   startHour = REVENUE_DAY_START_HOUR,
   access,
   parkingLots,
-  toolbarExtra,
-  toolbarRightExtra,
   update,
 }: {
   estate: string
@@ -54,8 +51,6 @@ export default function RevenueSummaryFilters({
   startHour?: string
   access: ParkingAccess
   parkingLots?: readonly ParkingLotRecord[]
-  toolbarExtra?: ReactNode
-  toolbarRightExtra?: ReactNode
   update: UpdateParams
 }) {
   const [open, setOpen] = useState(false)
@@ -179,18 +174,13 @@ export default function RevenueSummaryFilters({
     <>
       <VPToolbar
         left={
-          <div className="revenue-summary-toolbar-left">
-            <p className="revenue-summary-period">
-              Thời gian: {formatDateTimeLabel(from)} – {formatDateTimeLabel(to)}
-            </p>
-            {toolbarExtra}
-          </div>
+          <p className="revenue-summary-period">
+            Thời gian: {formatDateTimeLabel(from)} – {formatDateTimeLabel(to)}
+          </p>
         }
         right={
-          <div className="revenue-summary-toolbar-right">
-            {toolbarRightExtra}
-            <VPFilterSheet
-              open={open}
+          <VPFilterSheet
+            open={open}
               onOpenChange={(next) => {
                 if (next) {
                   setDraft({ estate, region, site, from, to })
@@ -256,7 +246,7 @@ export default function RevenueSummaryFilters({
                   }}
                 />
                 <p className="revenue-filter-hint">
-                  Chọn 1 bãi xe để xem Phiếu kế toán chi tiết (17 cột); để trống hoặc chọn nhiều bãi để xem Báo cáo tổng hợp theo Công ty / Vùng.
+                  Chọn 1 bãi xe để xem chi tiết theo từng gói dịch vụ; để trống hoặc chọn nhiều bãi để xem tổng hợp theo từng bãi trong Công ty / Vùng.
                 </p>
               </div>
               {removedLotCount > 0 ? (
@@ -293,7 +283,6 @@ export default function RevenueSummaryFilters({
                 />
               </Field>
             </VPFilterSheet>
-          </div>
         }
       />
       <VPActiveFilters

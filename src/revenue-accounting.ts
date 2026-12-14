@@ -216,14 +216,14 @@ function addLine(target: AccountingFormLine, other: AccountingFormLine) {
 
 /**
  * Dựng Phiếu kế toán doanh thu theo thứ tự Central `/statistics/revenue/all-accounting-form`:
- * các gói dịch vụ -> Tổng dịch vụ -> Mất vé -> Đặt chỗ trước -> Tổng.
+ * các gói dịch vụ -> Tổng dịch vụ -> Phí mất thẻ -> Đặt chỗ trước -> Tổng.
  */
 export function buildRevenueAccountingForm(
   rows: LedgerRow[],
   priorRows: LedgerRow[] = [],
 ): AccountingFormLine[] {
   const services = new Map<string, AccountingFormLine>()
-  const lostCard = emptyLine(REVENUE_LINE_TYPE.LOST_CARD, "Mất vé")
+  const lostCard = emptyLine(REVENUE_LINE_TYPE.LOST_CARD, "Phí mất thẻ")
   const reservation = emptyLine(REVENUE_LINE_TYPE.RESERVATION, "Đặt chỗ trước")
   let hasQualifying = false
 
@@ -301,7 +301,7 @@ export function accountingFormExportRows(lines: AccountingFormLine[]): ExportRow
   return lines.map((line) => ({
     "STT": line.index > 0 ? line.index : "",
     "Dịch vụ": line.serviceName,
-    "Số lượng (A)": line.lineType === REVENUE_LINE_TYPE.TOTAL ? "" : line.quantity,
+    "Số lượt tính phí (A)": line.lineType === REVENUE_LINE_TYPE.TOTAL ? "" : line.quantity,
     "Doanh thu (B) (₫)": line.lineType === REVENUE_LINE_TYPE.TOTAL ? "" : line.revenue,
     "Tiền mặt (C) (₫)": line.cash,
     "Vpoint (D) (₫)": line.vpoint,
@@ -309,7 +309,7 @@ export function accountingFormExportRows(lines: AccountingFormLine[]): ExportRow
     "Chuyển khoản (F) (₫)": line.bank,
     "Thẻ thanh toán (G) (₫)": line.paymentCard,
     "Tiền thừa sử dụng (H) (₫)": line.usedChange,
-    "Giảm giá VinFast (I) (₫)": line.vfDiscount,
+    "Miễn / giảm theo chính sách (I) (₫)": line.vfDiscount,
     "Giảm giá voucher (M) (₫)": line.voucherDiscount,
     "Vé âm (trừ phí) (O) (₫)": line.manualVoucherDiscount,
     "Vé âm (mệnh giá) (P) (₫)": line.manualVoucherAmount,

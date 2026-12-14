@@ -31,8 +31,13 @@ export function RevenueAccountingTable({ lines }: { lines: AccountingFormLine[] 
             <th rowSpan={2} className="revenue-accounting-service" scope="col">
               Dịch vụ
             </th>
-            <th rowSpan={2} className="parking-number" scope="col">
-              <HeaderCell label="Số lượng" code={ACCOUNTING_COLUMN_CODES.quantity} />
+            <th
+              rowSpan={2}
+              className="parking-number"
+              scope="col"
+              title="Số lượt gửi xe tính phí, lượt mất thẻ hoặc lượt đặt chỗ trước trong kỳ"
+            >
+              <HeaderCell label="Số lượt tính phí" code={ACCOUNTING_COLUMN_CODES.quantity} />
             </th>
             <th rowSpan={2} className="parking-number" scope="col">
               <HeaderCell label="Doanh thu" code={ACCOUNTING_COLUMN_CODES.revenue} />
@@ -64,7 +69,7 @@ export function RevenueAccountingTable({ lines }: { lines: AccountingFormLine[] 
               <HeaderCell label="Tiền thừa sử dụng" code={ACCOUNTING_COLUMN_CODES.usedChange} />
             </th>
             <th className="parking-number" scope="col">
-              <HeaderCell label="Giảm giá VinFast" code={ACCOUNTING_COLUMN_CODES.vfDiscount} />
+              <HeaderCell label="Miễn / giảm theo chính sách" code={ACCOUNTING_COLUMN_CODES.vfDiscount} />
             </th>
             <th className="parking-number" scope="col">
               <HeaderCell label="Giảm giá voucher" code={ACCOUNTING_COLUMN_CODES.voucherDiscount} />

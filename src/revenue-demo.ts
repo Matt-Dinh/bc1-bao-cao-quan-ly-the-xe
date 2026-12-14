@@ -6,7 +6,7 @@ import { buildLedger, deltaFor, monthEnd, revenueCutoff, revenueShifts, revenueV
 import type { Charge, Closing, ExcessRecord, LedgerRow, RevenueState } from "./revenue-model"
 import type { VoucherApplication, VoucherSource, VoucherUnit } from "./revenue-vouchers"
 
-export const revenueDemoVersion = 6
+export const revenueDemoVersion = 7
 const actor = "BQL · Dữ liệu minh họa"
 const merge = <T,>(existing: T[], added: T[], key: (row: T) => string) => {
   const ids = new Set(existing.map(key))
@@ -77,18 +77,48 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
         status, amount: 15000, purpose: source.purpose, recipient: { ...source.recipient }, sourceName: source.name, benefit: source.benefit, reason: status === "REJECTED" ? "Không đáp ứng điều kiện hóa đơn" : undefined })
     }
     charges.push({ ...makeCharge(`DEMO-MT-${estate.id}`, `${estate.id}:0`, anchor, 100000, 100000, "MT"), trip: undefined, description: "Biên bản mất thẻ minh họa · thu phí cấp lại" })
+    for (const slot of [0, 1, 2]) {
+      const site = `${estate.id}:${slot}`
+      const cashFee = slot === 1 ? 100000 : 50000
+      const cashAt = dayStart(anchor) + 615 + slot * 45
+      charges.push({
+        ...makeCharge(`DEMO-MT-CASH-${estate.id}-${slot}`, site, anchor, cashFee, cashFee, "MT"),
+        at: cashAt,
+        payments: [{ id: `DEMO-GD-MT-CASH-${estate.id}-${slot}`, at: cashAt, method: "Tiền mặt", amount: cashFee, status: "Thành công" }],
+        trip: undefined,
+        description: "Phí mất thẻ tại làn · thanh toán tiền mặt",
+      })
+      const qrAt = dayStart(anchor) + 855 + slot * 45
+      charges.push({
+        ...makeCharge(`DEMO-MT-QR-${estate.id}-${slot}`, site, anchor, 50000, 50000, "MT"),
+        at: qrAt,
+        payments: [{ id: `DEMO-GD-MT-QR-${estate.id}-${slot}`, at: qrAt, method: "QR", amount: 50000, status: "Thành công" }],
+        trip: undefined,
+        description: "Phí mất thẻ tại làn · thanh toán QR",
+      })
+    }
     for (let i = 0; i < 7; i++) {
       const day = shiftDay(anchor, i - 6)
-      for (const slot of [0, 1]) {
-        const fee = slot === 0 ? 20000 : 30000
+      for (const slot of [0, 1, 2]) {
+        const fee = slot === 0 ? 20000 : slot === 1 ? 30000 : 25000
         const at = dayStart(day) + 510 + slot * 240
         const id = `DEMO-DC-${estate.id}-${day}-${slot + 1}`
         charges.push({
           id, site: `${estate.id}:${slot}`, vehicle: "Ô tô", at, source: "DC", count: 1, price: fee, discounts: [],
           payments: [{ id: `DEMO-VSP-${id}`, at, method: "Ví", amount: fee, status: "Thành công" }],
-          description: "Đặt chỗ trước qua ứng dụng · thanh toán VSmartPay",
+          description: "Đặt chỗ trước qua ứng dụng · thanh toán QR",
         })
       }
+    }
+    for (const slot of [0, 1, 2]) {
+      const fee = slot === 0 ? 30000 : slot === 1 ? 20000 : 25000
+      const at = dayStart(anchor) + 900 + slot * 30
+      const id = `DEMO-DC-PM-${estate.id}-${slot + 1}`
+      charges.push({
+        id, site: `${estate.id}:${slot}`, vehicle: "Ô tô", at, source: "DC", count: 1, price: fee, discounts: [],
+        payments: [{ id: `DEMO-VSP-${id}`, at, method: "Ví", amount: fee, status: "Thành công" }],
+        description: "Đặt chỗ trước buổi chiều · thanh toán QR",
+      })
     }
   }
   const liveSlot = (offset: number) => {
@@ -96,14 +126,23 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
     return candidate > dayStart(anchor) + 420 ? candidate : dayStart(anchor) + 660 + offset * 15
   }
   estates.forEach((estate, estateIndex) => {
-    for (const slot of [0, 1]) {
-      const fee = slot === 0 ? 20000 : 30000
-      const at = liveSlot(estateIndex * 2 + slot)
+    for (const slot of [0, 1, 2]) {
+      const mtAt = liveSlot(estateIndex * 3 + slot + 1)
+      const mtId = `DEMO-MT-LIVE-${estate.id}-${slot}`
+      charges.push({
+        ...makeCharge(mtId, `${estate.id}:${slot}`, anchor, 50000, 50000, "MT"),
+        at: mtAt,
+        payments: [{ id: `DEMO-GD-${mtId}`, at: mtAt, method: slot % 2 === 0 ? "Tiền mặt" : "QR", amount: 50000, status: "Thành công" }],
+        trip: undefined,
+        description: "Phí mất thẻ (ca đang chạy)",
+      })
+      const fee = slot === 0 ? 20000 : slot === 1 ? 30000 : 25000
+      const at = liveSlot(estateIndex * 3 + slot)
       const id = `DEMO-DC-LIVE-${estate.id}-${slot + 1}`
       charges.push({
         id, site: `${estate.id}:${slot}`, vehicle: "Ô tô", at, source: "DC", count: 1, price: fee, discounts: [],
         payments: [{ id: `DEMO-VSP-${id}`, at, method: "Ví", amount: fee, status: "Thành công" }],
-        description: "Đặt chỗ trước (ca đang chạy) · thanh toán VSmartPay",
+        description: "Đặt chỗ trước (ca đang chạy) · thanh toán QR",
       })
     }
   })

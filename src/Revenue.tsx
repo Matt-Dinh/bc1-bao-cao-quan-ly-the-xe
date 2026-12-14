@@ -162,7 +162,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
               : screen === "revenue-close"
                   ? isSingleLotSummary
                     ? "Phiếu kế toán doanh thu cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Gồm cả ca đang chạy, tính đến thời điểm xem; bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng."
-                    : "Tổng hợp doanh thu vãng lai theo phân cấp Công ty → Vùng → TTTM/Bãi xe. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem Phiếu kế toán chi tiết (17 cột)."
+                    : "Tổng hợp doanh thu theo phân cấp Công ty → Vùng → Bãi xe dùng chung bộ cột phiếu kế toán. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem chi tiết theo từng gói dịch vụ."
                   : screen === "revenue-voucher" ? "Dữ liệu minh họa · GMT+7"
                   : `Số liệu đến hết ngày doanh thu ${date(cutoff)} · GMT+7 · Dữ liệu minh họa`}</p>
           )}
