@@ -448,23 +448,20 @@ export type DebtDonutItem = {
   incurred: number
   paid: number
   remaining: number
-  overdue: number
   color: string
-  onDrill: (measure: "debt" | "debtPaid" | "debtRemaining" | "overdue") => void
+  onDrill: (measure: "debt" | "debtPaid" | "debtRemaining") => void
 }
 
 export function RevenueDebtDonut({
   items,
   totalPaid,
-  totalInTerm,
-  totalOverdue,
+  totalRemaining,
   onSelectTotal,
 }: {
   items: DebtDonutItem[]
   totalPaid: number
-  totalInTerm: number
-  totalOverdue: number
-  onSelectTotal: (measure: "debt" | "debtPaid" | "inTerm" | "overdue") => void
+  totalRemaining: number
+  onSelectTotal: (measure: "debt" | "debtPaid" | "debtRemaining") => void
 }) {
   const total = items.reduce((sum, item) => sum + item.incurred, 0)
   if (!items.length || total <= 0) return <div className="parking-empty">Chưa phát sinh công nợ voucher</div>
@@ -497,7 +494,6 @@ export function RevenueDebtDonut({
           const detailParts = [
             item.remaining > 0 ? `Còn nợ ${compact(item.remaining)}` : "Đã trả đủ",
             item.paid > 0 && item.remaining > 0 ? `Đã trả ${compact(item.paid)}` : "",
-            item.overdue > 0 ? `Quá hạn ${compact(item.overdue)}` : "",
           ].filter(Boolean).join(" · ")
           return <button type="button" key={item.label} className="revenue-debt-legend-row"
             onClick={() => item.onDrill("debt")}
@@ -516,13 +512,9 @@ export function RevenueDebtDonut({
         aria-label={`Đã trả · ${money(totalPaid)}`}>
         <i style={{ backgroundColor: "var(--chart-1)" }} /><span>Đã trả</span><strong>{compact(totalPaid)}</strong>
       </button>
-      <button type="button" className="revenue-bridge-chip" disabled={!totalInTerm} onClick={() => onSelectTotal("inTerm")}
-        aria-label={`Trong hạn · ${money(totalInTerm)}`}>
-        <i style={{ backgroundColor: "var(--attention)" }} /><span>Trong hạn</span><strong>{compact(totalInTerm)}</strong>
-      </button>
-      <button type="button" className={`revenue-bridge-chip${totalOverdue > 0 ? " is-danger" : ""}`} disabled={!totalOverdue}
-        onClick={() => onSelectTotal("overdue")} aria-label={`Quá hạn · ${money(totalOverdue)}`}>
-        <i style={{ backgroundColor: "var(--destructive)" }} /><span>Quá hạn</span><strong>{compact(totalOverdue)}</strong>
+      <button type="button" className="revenue-bridge-chip" disabled={!totalRemaining} onClick={() => onSelectTotal("debtRemaining")}
+        aria-label={`Còn nợ · ${money(totalRemaining)}`}>
+        <i style={{ backgroundColor: "var(--attention)" }} /><span>Còn nợ</span><strong>{compact(totalRemaining)}</strong>
       </button>
     </div>
   </div>

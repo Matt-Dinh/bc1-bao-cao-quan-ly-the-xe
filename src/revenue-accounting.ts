@@ -9,44 +9,54 @@ import { siteById } from "./parking-model"
 export const REVENUE_DAY_START_HOUR = "07:00"
 const SHIFT_BOUNDARY_HOURS = [7, 15, 23] as const
 
-export type AccountingLineType =
-  | "SERVICE"
-  | "SERVICE_TOTAL"
-  | "LOST_CARD"
-  | "RESERVATION"
-  | "CARD_ISSUANCE"
-  | "TOTAL"
+export const REVENUE_LINE_TYPE = {
+  SERVICE: "SERVICE",
+  SERVICE_TOTAL: "SERVICE_TOTAL",
+  LOST_CARD: "LOST_CARD",
+  RESERVATION: "RESERVATION",
+  TOTAL: "TOTAL",
+} as const
+
+export type AccountingLineType = (typeof REVENUE_LINE_TYPE)[keyof typeof REVENUE_LINE_TYPE]
 
 export interface AccountingFormLine {
   index: number
   lineType: AccountingLineType
+  serviceId?: string
   serviceName: string
   quantity: number
-  gross: number
-  reduction: number
   revenue: number
   cash: number
-  qr: number
-  wallet: number
-  vinclub: number
-  voucher: number
+  vpoint: number
+  payoo: number
+  bank: number
+  paymentCard: number
+  usedChange: number
+  vfDiscount: number
+  voucherDiscount: number
+  manualVoucherDiscount: number
+  manualVoucherAmount: number
   totalPaid: number
-  excess: number
-  lost: number
+  arisingChange: number
+  accumulatedChange: number
 }
 
 export const ACCOUNTING_COLUMN_CODES = {
   quantity: "(A)",
   revenue: "(B)",
-  reduction: "(C)",
-  cash: "(D)",
-  qr: "(E)",
-  wallet: "(F)",
-  vinclub: "(G)",
-  voucher: "(H)",
-  totalPaid: "(I) = D..H",
-  excess: "(J)",
-  lost: "(K)",
+  cash: "(C)",
+  vpoint: "(D)",
+  payoo: "(E)",
+  bank: "(F)",
+  paymentCard: "(G)",
+  usedChange: "(H)",
+  vfDiscount: "(I)",
+  voucherDiscount: "(M)",
+  manualVoucherDiscount: "(O)",
+  manualVoucherAmount: "(P)",
+  totalPaid: "(J) = (C + D + E + F + G + H + I)",
+  arisingChange: "(K) = (J - B - H)",
+  accumulatedChange: "(L)",
 } as const
 
 export const accountingServiceOptions = [
@@ -72,95 +82,187 @@ const qrIdx = methods.indexOf("QR")
 const walletIdx = methods.indexOf("Ví")
 const vinclubIdx = methods.indexOf("VinClub")
 
-function emptyLine(lineType: AccountingLineType, serviceName: string): AccountingFormLine {
+function emptyLine(lineType: AccountingLineType, serviceName: string, serviceId?: string): AccountingFormLine {
   return {
     index: 0,
     lineType,
+    ...(serviceId ? { serviceId } : {}),
     serviceName,
     quantity: 0,
-    gross: 0,
-    reduction: 0,
     revenue: 0,
     cash: 0,
-    qr: 0,
-    wallet: 0,
-    vinclub: 0,
-    voucher: 0,
+    vpoint: 0,
+    payoo: 0,
+    bank: 0,
+    paymentCard: 0,
+    usedChange: 0,
+    vfDiscount: 0,
+    voucherDiscount: 0,
+    manualVoucherDiscount: 0,
+    manualVoucherAmount: 0,
     totalPaid: 0,
-    excess: 0,
-    lost: 0,
+    arisingChange: 0,
+    accumulatedChange: 0,
   }
 }
 
-function addLedgerRow(target: AccountingFormLine, row: LedgerRow, countFallback = false) {
+function serviceAmounts(row: LedgerRow) {
   const cash = row.moneyByMethod[cashIdx] ?? 0
-  const qr = row.moneyByMethod[qrIdx] ?? 0
-  const wallet = row.moneyByMethod[walletIdx] ?? 0
-  const vinclub = row.moneyByMethod[vinclubIdx] ?? 0
-  const voucher = row.debt
-  target.quantity += countFallback ? row.count || 1 : row.count
-  target.gross += row.gross
-  target.reduction += row.reduction
-  target.revenue += row.revenue
+  const vpoint = row.moneyByMethod[vinclubIdx] ?? 0
+  const payoo = row.moneyByMethod[walletIdx] ?? 0
+  const bank = row.moneyByMethod[qrIdx] ?? 0
+  const paymentCard = 0
+  const usedChange = 0
+  const vfDiscount = row.discounts
+    .filter((item) => item.code === "CS-01")
+    .reduce((sum, item) => sum + item.amount, 0)
+  const voucherDiscount =
+    row.discounts
+      .filter((item) => item.code !== "CS-01")
+      .reduce((sum, item) => sum + item.amount, 0) +
+    (row.voucher && !row.voucher.negative ? row.voucher.amount : 0)
+  const manualVoucherDiscount = row.voucher && row.voucher.negative ? row.voucher.amount : 0
+  const manualVoucherAmount =
+    manualVoucherDiscount > 0 ? Math.ceil(manualVoucherDiscount / 50000) * 50000 : 0
+  const revenue = Math.max(0, row.gross - row.lost)
+  const totalPaid =
+    cash +
+    vpoint +
+    payoo +
+    bank +
+    paymentCard +
+    usedChange +
+    vfDiscount +
+    voucherDiscount +
+    manualVoucherDiscount
+  const arisingChange = totalPaid - revenue - usedChange
+  return {
+    quantity: row.count,
+    revenue,
+    cash,
+    vpoint,
+    payoo,
+    bank,
+    paymentCard,
+    usedChange,
+    vfDiscount,
+    voucherDiscount,
+    manualVoucherDiscount,
+    manualVoucherAmount,
+    totalPaid,
+    arisingChange,
+  }
+}
+
+function addServiceRow(target: AccountingFormLine, row: LedgerRow) {
+  const amounts = serviceAmounts(row)
+  target.quantity += amounts.quantity
+  target.revenue += amounts.revenue
+  target.cash += amounts.cash
+  target.vpoint += amounts.vpoint
+  target.payoo += amounts.payoo
+  target.bank += amounts.bank
+  target.paymentCard += amounts.paymentCard
+  target.usedChange += amounts.usedChange
+  target.vfDiscount += amounts.vfDiscount
+  target.voucherDiscount += amounts.voucherDiscount
+  target.manualVoucherDiscount += amounts.manualVoucherDiscount
+  target.manualVoucherAmount += amounts.manualVoucherAmount
+  target.totalPaid += amounts.totalPaid
+  target.arisingChange += amounts.arisingChange
+}
+
+function addLostCardRow(target: AccountingFormLine, row: LedgerRow) {
+  const cash = row.moneyByMethod[cashIdx] ?? 0
+  const vpoint = row.moneyByMethod[vinclubIdx] ?? 0
+  const payoo = row.moneyByMethod[walletIdx] ?? 0
+  const bank = row.moneyByMethod[qrIdx] ?? 0
+  const paymentCard = 0
+  const usedChange = 0
+  target.quantity += row.count || 1
   target.cash += cash
-  target.qr += qr
-  target.wallet += wallet
-  target.vinclub += vinclub
-  target.voucher += voucher
-  target.totalPaid += cash + qr + wallet + vinclub + voucher
-  target.excess += row.excess
-  target.lost += row.lost
+  target.vpoint += vpoint
+  target.payoo += payoo
+  target.bank += bank
+  target.paymentCard += paymentCard
+  target.usedChange += usedChange
+  target.totalPaid += cash + vpoint + payoo + bank + paymentCard + usedChange
+}
+
+function addReservationRow(target: AccountingFormLine, row: LedgerRow) {
+  target.quantity += row.count || 1
+  target.revenue += row.revenue
+  target.bank += row.revenue
+  target.totalPaid += row.revenue
 }
 
 function addLine(target: AccountingFormLine, other: AccountingFormLine) {
   target.quantity += other.quantity
-  target.gross += other.gross
-  target.reduction += other.reduction
   target.revenue += other.revenue
   target.cash += other.cash
-  target.qr += other.qr
-  target.wallet += other.wallet
-  target.vinclub += other.vinclub
-  target.voucher += other.voucher
+  target.vpoint += other.vpoint
+  target.payoo += other.payoo
+  target.bank += other.bank
+  target.paymentCard += other.paymentCard
+  target.usedChange += other.usedChange
+  target.vfDiscount += other.vfDiscount
+  target.voucherDiscount += other.voucherDiscount
+  target.manualVoucherDiscount += other.manualVoucherDiscount
+  target.manualVoucherAmount += other.manualVoucherAmount
   target.totalPaid += other.totalPaid
-  target.excess += other.excess
-  target.lost += other.lost
+  target.arisingChange += other.arisingChange
+  target.accumulatedChange += other.accumulatedChange
 }
 
 /**
- * Dựng Phiếu kế toán doanh thu theo gói dịch vụ (theo thứ tự chuẩn CMS:
- * các gói dịch vụ -> Tổng dịch vụ -> Mất vé -> Đặt chỗ trước [-> Cấp thẻ thuê bao] -> Tổng).
- * Giữ phương thức thanh toán & giảm giá của Báo cáo 1, bổ sung Đặt chỗ trước và Tiền thừa (bàn thẻ / SOS App).
+ * Dựng Phiếu kế toán doanh thu theo thứ tự Central `/statistics/revenue/all-accounting-form`:
+ * các gói dịch vụ -> Tổng dịch vụ -> Mất vé -> Đặt chỗ trước -> Tổng.
  */
-export function buildRevenueAccountingForm(rows: LedgerRow[]): AccountingFormLine[] {
+export function buildRevenueAccountingForm(
+  rows: LedgerRow[],
+  priorRows: LedgerRow[] = [],
+): AccountingFormLine[] {
   const services = new Map<string, AccountingFormLine>()
-  const lostCard = emptyLine("LOST_CARD", "Mất vé")
-  const reservation = emptyLine("RESERVATION", "Đặt chỗ trước")
-  const cardIssuance = emptyLine("CARD_ISSUANCE", "Cấp thẻ thuê bao")
-  let hasCardIssuance = false
+  const lostCard = emptyLine(REVENUE_LINE_TYPE.LOST_CARD, "Mất vé")
+  const reservation = emptyLine(REVENUE_LINE_TYPE.RESERVATION, "Đặt chỗ trước")
+  let hasQualifying = false
 
   for (const row of rows) {
-    if (row.source === "FREE" || row.source === "SUB") continue
+    if (row.source === "FREE" || row.source === "SUB" || row.source === "CT") continue
+    hasQualifying = true
     if (row.source === "MT") {
-      addLedgerRow(lostCard, row, true)
+      addLostCardRow(lostCard, row)
       continue
     }
     if (row.source === "DC") {
-      addLedgerRow(reservation, row, true)
-      continue
-    }
-    if (row.source === "CT") {
-      hasCardIssuance = true
-      addLedgerRow(cardIssuance, row, true)
+      addReservationRow(reservation, row)
       continue
     }
     const name = accountingServiceName(row)
     let line = services.get(name)
     if (!line) {
-      line = emptyLine("SERVICE", name)
+      line = emptyLine(REVENUE_LINE_TYPE.SERVICE, name, name)
       services.set(name, line)
     }
-    addLedgerRow(line, row, false)
+    addServiceRow(line, row)
+  }
+
+  if (!hasQualifying) return []
+
+  const previousAccumulated = new Map<string, number>()
+  for (const row of priorRows) {
+    if (
+      row.source === "FREE" ||
+      row.source === "SUB" ||
+      row.source === "CT" ||
+      row.source === "MT" ||
+      row.source === "DC"
+    ) {
+      continue
+    }
+    const name = accountingServiceName(row)
+    const { arisingChange } = serviceAmounts(row)
+    previousAccumulated.set(name, (previousAccumulated.get(name) ?? 0) + arisingChange)
   }
 
   const serviceLines = [...services.values()].sort(
@@ -168,50 +270,52 @@ export function buildRevenueAccountingForm(rows: LedgerRow[]): AccountingFormLin
   )
   serviceLines.forEach((line, idx) => {
     line.index = idx + 1
+    line.accumulatedChange = (previousAccumulated.get(line.serviceName) ?? 0) + line.arisingChange
   })
 
-  const serviceTotal = emptyLine("SERVICE_TOTAL", "Tổng dịch vụ")
+  const serviceTotal = emptyLine(REVENUE_LINE_TYPE.SERVICE_TOTAL, "Tổng dịch vụ")
   serviceLines.forEach((line) => addLine(serviceTotal, line))
 
   lostCard.index = serviceLines.length + 1
   reservation.index = serviceLines.length + 2
-  if (hasCardIssuance) cardIssuance.index = serviceLines.length + 3
 
-  const total = emptyLine("TOTAL", "Tổng")
+  const total = emptyLine(REVENUE_LINE_TYPE.TOTAL, "Tổng")
   addLine(total, serviceTotal)
   addLine(total, lostCard)
   addLine(total, reservation)
-  if (hasCardIssuance) addLine(total, cardIssuance)
 
   return [
     ...serviceLines,
     serviceTotal,
     lostCard,
     reservation,
-    ...(hasCardIssuance ? [cardIssuance] : []),
     total,
   ]
 }
 
 export function isAccountingSummaryLine(line: Pick<AccountingFormLine, "lineType">): boolean {
-  return line.lineType === "SERVICE_TOTAL" || line.lineType === "TOTAL"
+  return line.lineType === REVENUE_LINE_TYPE.SERVICE_TOTAL || line.lineType === REVENUE_LINE_TYPE.TOTAL
 }
 
 export function accountingFormExportRows(lines: AccountingFormLine[]): ExportRow[] {
   return lines.map((line) => ({
     "STT": line.index > 0 ? line.index : "",
     "Dịch vụ": line.serviceName,
-    "Số lượng (A)": line.lineType === "TOTAL" ? "" : line.quantity,
-    "Doanh thu (B) (₫)": line.revenue,
-    "Miễn / giảm (C) (₫)": line.reduction,
-    "Tiền mặt (D) (₫)": line.cash,
-    "QR (E) (₫)": line.qr,
-    "VSmartPay (F) (₫)": line.wallet,
-    "VinClub (G) (₫)": line.vinclub,
-    "Voucher (H) (₫)": line.voucher,
-    "Tổng thanh toán (I) (₫)": line.totalPaid,
-    "Tiền thừa (J) (₫)": line.excess,
-    "Thất thu (K) (₫)": line.lost,
+    "Số lượng (A)": line.lineType === REVENUE_LINE_TYPE.TOTAL ? "" : line.quantity,
+    "Doanh thu (B) (₫)": line.lineType === REVENUE_LINE_TYPE.TOTAL ? "" : line.revenue,
+    "Tiền mặt (C) (₫)": line.cash,
+    "Vpoint (D) (₫)": line.vpoint,
+    "Payoo (E) (₫)": line.payoo,
+    "Chuyển khoản (F) (₫)": line.bank,
+    "Thẻ thanh toán (G) (₫)": line.paymentCard,
+    "Tiền thừa sử dụng (H) (₫)": line.usedChange,
+    "Giảm giá VinFast (I) (₫)": line.vfDiscount,
+    "Giảm giá voucher (M) (₫)": line.voucherDiscount,
+    "Vé âm (trừ phí) (O) (₫)": line.manualVoucherDiscount,
+    "Vé âm (mệnh giá) (P) (₫)": line.manualVoucherAmount,
+    "Tổng tiền thanh toán (J) (₫)": line.totalPaid,
+    "Tiền thừa phát sinh (K) (₫)": line.arisingChange,
+    "Tiền thừa luỹ kế (L) (₫)": line.accumulatedChange,
   }))
 }
 
@@ -360,6 +464,24 @@ export function filterLedgerByWindow(
       revenueMatches(row.site, siteFilter) &&
       row.at >= window.fromMinute &&
       row.at < effectiveTo,
+  )
+}
+
+export function filterLedgerBeforeWindow(
+  ledger: LedgerRow[],
+  selectedEstates: string[],
+  siteFilter: string,
+  window: SummaryTimeWindow,
+  access: ParkingAccess,
+): LedgerRow[] {
+  const allowed = new Set(allowedSites(access).map((site) => site.id))
+  const estateSet = new Set(selectedEstates)
+  return ledger.filter(
+    (row) =>
+      allowed.has(row.site) &&
+      estateSet.has(row.estate) &&
+      revenueMatches(row.site, siteFilter) &&
+      row.at < window.fromMinute,
   )
 }
 

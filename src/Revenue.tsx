@@ -20,16 +20,18 @@ import { RevenueConfiguration } from "./RevenueConfiguration"
 import type useParking from "./useParking"
 import type { RevenueSave } from "./revenue-operations"
 import type { OperationState } from "./operations-model"
+import type { ParkingLotRecord } from "./infra-model"
 
 export { useRevenueState } from "./useRevenueState"
 interface Props {
   screen: RevenueScreen; params: URLSearchParams; access: ParkingAccess; model: ReturnType<typeof useParking>
   state: RevenueState; save: RevenueSave; update: UpdateParams; navigate: RevenueNavigate
   operations: OperationState
+  parkingLots?: readonly ParkingLotRecord[]
   home: () => void; notify: (message: string) => void; onDirty: (dirty: boolean) => void
   openParking?: (trip: string, day: string) => void
 }
-export default function Revenue({ screen, params, access, model, state, save, update, navigate, home, notify, onDirty, operations, openParking }: Props) {
+export default function Revenue({ screen, params, access, model, state, save, update, navigate, home, notify, onDirty, operations, parkingLots, openParking }: Props) {
   const actor = parkingRoles[access.role]
   useEffect(() => {
     if (!revenueAccess(access, screen)) return
@@ -127,16 +129,19 @@ export default function Revenue({ screen, params, access, model, state, save, up
   const estateOptions = estates.filter((item) => accessible.some((site) => site.estate === item.id) && revenueMatches(item.id, estate))
   const closedEstatesCount = estateOptions.filter((item) => isPeriodClosed(state, item.id, reportMonth, cutoff)).length
   const ready = !needsLedger || loaded
-  const operationProps = { state, ledger, parking: settings, trips: trips ?? [], access, filter, cutoff, actor, params, update, navigate, exportFile, save, notify, operations }
+  const isSingleLotSummary = screen === "revenue-close" && (revenueValues(filter.site).length === 1 || accessible.length === 1)
+  const operationProps = { state, ledger, parking: settings, trips: trips ?? [], access, filter, cutoff, actor, params, update, navigate, exportFile, save, notify, operations, parkingLots }
   return <div className="parking-module revenue-module">
     <div className="breadcrumbs"><span>{menu.group}</span><ChevronRight size={12} /><span className="current-crumb">{title}</span></div>
     <div className="page-heading parking-heading"><div><Heading level={1}>{title}</Heading>
       <p className="page-description">{screen === "revenue-policies"
         ? "Thiết lập chính sách miễn, giảm phí gửi xe và thứ tự áp dụng theo bãi xe, phương tiện."
         : screen === "revenue-settings"
-          ? "Thiết lập giờ bắt đầu ngày doanh thu, thuế suất VAT, ngưỡng quá hạn công nợ và mã SAP theo công ty PnL."
+          ? "Thiết lập giờ bắt đầu ngày doanh thu, thuế suất VAT và mã SAP theo công ty PnL."
           : screen === "revenue-close"
-            ? "Phiếu kế toán doanh thu theo gói dịch vụ (gồm ca đang chạy) · GMT+7"
+            ? isSingleLotSummary
+              ? "Phiếu kế toán doanh thu cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Gồm cả ca đang chạy, tính đến thời điểm xem; bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng."
+              : "Tổng hợp doanh thu vãng lai theo phân cấp Công ty → Vùng → TTTM/Bãi xe. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem Phiếu kế toán chi tiết (17 cột)."
             : screen === "revenue-voucher" ? "Dữ liệu minh họa · GMT+7"
             : `Số liệu đến hết ngày doanh thu ${date(cutoff)} · GMT+7 · Dữ liệu minh họa`}</p></div>
       {screen === "revenue-report" && <div ref={setReportActions} className="parking-actions" />}

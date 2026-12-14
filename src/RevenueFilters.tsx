@@ -522,7 +522,7 @@ export default function RevenueFilters({
                   <VPChipMultiSelect
                     label="Tình trạng công nợ"
                     value={revenueValues(form.condition || "")}
-                    options={["Còn nợ", "Quá hạn", "Đã trả hết"]}
+                    options={["Còn nợ", "Đã trả hết"]}
                     onChange={(values) => change({ condition: values.join("|") })}
                   />
                 ) : null}

@@ -1,8 +1,8 @@
 import { date, fmt } from "./data"
-import { dayMinutes, dayStart, displayTime, siteById } from "./parking-model"
+import { displayTime, siteById } from "./parking-model"
 import type { ParkingSettings } from "./parking-model"
 import type { ExportRow } from "./parking-ui"
-import { amountKeys, amountLabels, closeStatus, configAt, dateCell, revenueUnits, estateName, lossReasons, methods, revenueShifts, sources, timestampCell, totals } from "./revenue-model"
+import { amountKeys, amountLabels, closeStatus, dateCell, revenueUnits, estateName, lossReasons, methods, revenueShifts, sources, timestampCell, totals } from "./revenue-model"
 import type { AmountKey, LedgerRow, RevenueChange, RevenueState, SubscriptionRevenue } from "./revenue-model"
 
 export const money = (amount: number) => `${fmt(amount)} ₫`
@@ -92,26 +92,24 @@ export function balances(all: LedgerRow[], selected: LedgerRow[], state: Revenue
     const meta = rows[0].voucher?.recipient ?? revenueUnits(state).find((item) => item.id === unit)
     const amounts = rows.map((row) => {
       const paid = allocated.get(row.id) ?? 0
-      const age = (dayStart(cutoff) - dayStart(row.revenueDay)) / dayMinutes
-      return { row, paid, remaining: row.debt - paid, overdue: age > configAt(state, row.estate, cutoff).overdue }
+      return { row, paid, remaining: row.debt - paid }
     })
     const paid = amounts.reduce((sum, item) => sum + item.paid, 0)
     const incurred = totals(rows).debt
     return [{ id: unit, estate: rows[0].estate, name: meta?.name ?? "Chưa xác định đơn vị", type: meta?.type ?? "Chưa xác định",
       contract: meta?.contract ?? "", rows, amounts, incurred, paid, remaining: incurred - paid,
-      overdue: amounts.reduce((sum, item) => sum + (item.overdue ? item.remaining : 0), 0),
       last: state.payments.filter((row) => !row.canceled && row.unit === unit && row.day <= cutoff).map((row) => row.day).sort().slice(-1)[0],
     }]
   }).sort((a, b) => b.remaining - a.remaining)
 }
 export type Balance = ReturnType<typeof balances>[number]
-export const voucherDebtMeasures = { debt: "Công nợ phát sinh", debtPaid: "Voucher đã trả", debtRemaining: "Voucher còn nợ", overdue: "Voucher quá hạn", inTerm: "Voucher trong hạn" } as const
+export const voucherDebtMeasures = { debt: "Công nợ phát sinh", debtPaid: "Voucher đã trả", debtRemaining: "Voucher còn nợ" } as const
 export type VoucherDebtMeasure = keyof typeof voucherDebtMeasures
-export const voucherDebtValue = (row: Balance, measure: VoucherDebtMeasure) => measure === "debt" ? row.incurred : measure === "debtPaid" ? row.paid : measure === "overdue" ? row.overdue : measure === "inTerm" ? row.remaining - row.overdue : row.remaining
+export const voucherDebtValue = (row: Balance, measure: VoucherDebtMeasure) => measure === "debt" ? row.incurred : measure === "debtPaid" ? row.paid : row.remaining
 export const debtRow = (row: Balance): ExportRow => ({
   "Đơn vị": row.name, "Công ty PnL": estateName(row.estate), "Loại đơn vị": row.type, "Hợp đồng": row.contract,
   "Loại voucher": [...new Set(row.rows.map((item) => item.voucher?.negative ? "Vé âm" : "Thu lại tiền"))].join(" · "), "Số lượt": row.rows.length,
-  "Phát sinh (₫)": row.incurred, "Đã trả (₫)": row.paid, "Còn nợ (₫)": row.remaining, "Quá hạn (₫)": row.overdue,
+  "Phát sinh (₫)": row.incurred, "Đã trả (₫)": row.paid, "Còn nợ (₫)": row.remaining,
   "Lần trả gần nhất": dateCell(row.last ?? ""),
 })
 export function subscriptionRow(label: string, rows: SubscriptionRevenue[]): ExportRow {

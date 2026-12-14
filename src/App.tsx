@@ -2103,7 +2103,6 @@ function App() {
         </Button>
       })
   }
-  const firstRevenueOperation = revenueMenus.find((menu) => menu.group === "Quản lý doanh thu" && modeAllows(menu.id) && revenueAccess(parkingAccess, menu.id))
   const firstParkingOperation = parkingMenus.find(menu => menu.group === "Quản lý chỗ đỗ" && menu.id !== "parking-alerts" && menu.id !== "parking-capacity" && modeAllows(menu.id) && canOpen(parkingAccess, menu.id))
   const firstConfiguration = infraMenus.find((menu) => menu.group === "Cấu hình" && modeAllows(menu.id))?.id ??
     (modeAllows("settings") ? "settings" : parkingMenus.find(menu => menu.group === "Cấu hình" && modeAllows(menu.id) && canOpen(parkingAccess, menu.id))?.id ??
@@ -2330,13 +2329,6 @@ function App() {
             </Button>
             <div className="subnav">{renderParkingMenu("Quản lý chỗ đỗ")}</div>
           </div>}
-          {firstRevenueOperation && <div className="nav-section" role="group" aria-label="Quản lý doanh thu">
-            <Button variant="ghost" className="nav-item nav-section-label" aria-label="Quản lý doanh thu" title="Quản lý doanh thu"
-              onClick={() => chooseParking(firstRevenueOperation.id)}>
-              <Banknote size={18} /><span>Quản lý doanh thu</span><ChevronDown size={14} />
-            </Button>
-            <div className="subnav">{renderRevenueMenu("Quản lý doanh thu")}</div>
-          </div>}
           {((modeAllows("revenue-voucher") && revenueAccess(parkingAccess, "revenue-voucher")) || (modeAllows("revenue-debt") && revenueAccess(parkingAccess, "revenue-debt"))) && <VoucherNavigation active={parking === "revenue-voucher"} params={parkingParams}
             canBrowse={modeAllows("revenue-voucher") && revenueAccess(parkingAccess, "revenue-voucher")}
             debt={modeAllows("revenue-debt") && revenueAccess(parkingAccess, "revenue-debt") ? { active: parking === "revenue-debt", open: () => chooseParking("revenue-debt") } : undefined}
@@ -2491,6 +2483,7 @@ function App() {
           {parking && isRevenueScreen(parking) && <Revenue key={`${parking}/${parkingAccess.role}/${parkingAccess.estate}`}
             screen={parking} params={parkingParams} access={parkingAccess} model={parkingModel}
             state={revenueModel.state} save={revenueModel.save} update={updateParking} operations={sharedCards}
+            parkingLots={infraState.parkingLots}
             navigate={(patch, screen = parking, preserve = true) => chooseParking(screen, patch, preserve)}
             home={navigateHome} notify={setToast} onDirty={setParkingDirty}
             openParking={localDemo ? openRelatedTrip : undefined} />}

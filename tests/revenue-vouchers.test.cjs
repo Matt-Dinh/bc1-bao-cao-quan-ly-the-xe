@@ -348,8 +348,9 @@ test("issuance totals open the exact issued-code list, including canceled codes"
   assert.ok(html.includes("2 mã theo ngày cấp"))
 })
 
-test("revenue navigation consolidates Đối soát doanh thu out of sidebar and keeps debt under Voucher", () => {
-  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Quản lý doanh thu").map((item) => item.id), ["revenue-close"])
+test("revenue navigation consolidates Đối soát doanh thu out of sidebar and places Doanh thu tổng hợp under Báo cáo", () => {
+  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Quản lý doanh thu").map((item) => item.id), [])
+  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Báo cáo").map((item) => item.id), ["revenue-report", "revenue-close"])
   assert.equal(revenue.revenueMenus.find((item) => item.id === "revenue-debt").group, "Voucher")
   const Navigation = load("VoucherNavigation").default, calls = []
   controls = []
@@ -512,7 +513,8 @@ test("the complete demo is idempotent, preserves edits, and connects voucher use
   const owed = tables.balances(ledger, ledger, demo, demo.demoAnchor)
   assert.ok(owed.some((row) => row.remaining === 0 && row.paid > 0))
   assert.ok(owed.some((row) => row.remaining > 0 && row.paid > 0))
-  assert.ok(owed.some((row) => row.overdue > 0))
+  assert.ok(owed.every((row) => !("overdue" in row)))
+  assert.ok(demo.configs.every((row) => !("overdue" in row)))
   assert.ok(owed.some((row) => row.name === "Chưa xác định đơn vị"))
   assert.ok(demo.papers.some((row) => row.canceled))
   assert.ok(demo.receipts.some((row) => row.canceled))
@@ -540,4 +542,69 @@ test("multi-selection matches a union within each filter and an intersection bet
   const issued = vouchers.issuedVoucherCodes(state.voucherWorkspace, { ...filter, site: "" }, access, "NEGATIVE_TICKET|REIMBURSABLE")
   assert.ok(issued.length > 0)
   assert.ok(issued.every(({ source }) => ["A", "B"].includes(source.recipient.estate) && ["NEGATIVE_TICKET", "REIMBURSABLE"].includes(source.purpose)))
+})
+
+test("revenue settings and voucher debt omit payment-term overdue configuration and strip legacy overdue fields", () => {
+  const { RevenueConfiguration } = load("RevenueConfiguration")
+  const { RevenueDebt } = load("RevenueOperations")
+  const settings = readSettings()
+  const state = revenue.initialRevenueState()
+  const legacyState = {
+    ...state,
+    configs: state.configs.map((cfg) => ({ ...cfg, overdue: 45 })),
+  }
+  const normalized = revenue.configAt(legacyState, "A", "2026-11-25")
+  assert.equal("overdue" in normalized, false)
+
+  const configHtml = renderToStaticMarkup(React.createElement(RevenueConfiguration, {
+    policies: false,
+    state,
+    ledger: [],
+    parking: settings,
+    trips: [],
+    access,
+    filter: { estate: "", site: "", vehicle: "", start: "2026-11-19", end: "2026-11-25" },
+    cutoff: "2026-11-25",
+    actor: "Admin",
+    params: new URLSearchParams(),
+    update() {},
+    navigate() {},
+    exportFile() {},
+    save() { return true },
+    notify() {},
+    operations: load("operations-model").seedOperations(),
+    onDirty() {},
+  }))
+  assert.ok(!configHtml.includes("Ngưỡng quá hạn"))
+  for (const label of ["Giờ bắt đầu", "VAT (%)", "Mã TTTM", "Công ty", "Chi nhánh", "Số hợp đồng (Assignment)"]) {
+    assert.ok(configHtml.includes(label), label)
+  }
+
+  const { next, source, code } = issue("NEGATIVE_TICKET")
+  const row = revenue.buildLedger([], settings, {
+    ...state,
+    voucherWorkspace: vouchers.recordVoucherApplication(next, { id: "USE-DEBT", code: code.code, sourceId: source.id, tripId: "TRIP-TEST", site: "A:0", at: now + 60, status: "USED", amount: 60000 }),
+    demoCharges: [charge()],
+  })[0]
+  const debtHtml = renderToStaticMarkup(React.createElement(RevenueDebt, {
+    state,
+    ledger: [row],
+    parking: settings,
+    trips: [],
+    access,
+    filter: { estate: "", site: "", vehicle: "", start: "2026-11-19", end: "2026-11-25" },
+    cutoff: "2026-11-25",
+    actor: "Admin",
+    params: new URLSearchParams(),
+    update() {},
+    navigate() {},
+    exportFile() {},
+    save() { return true },
+    notify() {},
+    operations: load("operations-model").seedOperations(),
+  }))
+  assert.ok(!debtHtml.includes("Quá hạn"))
+  for (const col of ["Phát sinh (₫)", "Đã trả (₫)", "Còn nợ (₫)"]) {
+    assert.ok(debtHtml.includes(col), col)
+  }
 })

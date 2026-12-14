@@ -86,7 +86,7 @@ export default function RevenueLookup({ ledger, state, access, filter, cutoff, p
   const size = pageSize(params.get("size")), page = pageNumber(params.get("page"), matchCount, size)
   const slice = <T,>(rows: T[]) => rows.slice((page - 1) * size, page * size)
   const clear = () => update({ ...scope, ...revenueLookupReset, q: null, drill: null, page: null })
-  const titleMeasure = amountLabels[measure as AmountKey] ?? ({ receivable: "Còn phải thu", debtPaid: "Đã trả", debtRemaining: "Còn nợ", overdue: "Quá hạn", inTerm: "Trong hạn", subPaid: "Đã thu", subUnpaid: "Chưa thu", receivedOrVoucher: "Tiền thực nhận và voucher" }[measure]) ?? measure
+  const titleMeasure = amountLabels[measure as AmountKey] ?? ({ receivable: "Còn phải thu", debtPaid: "Đã trả", debtRemaining: "Còn nợ", subPaid: "Đã thu", subUnpaid: "Chưa thu", receivedOrVoucher: "Tiền thực nhận và voucher" }[measure]) ?? measure
   const drillColumn = titleMeasure ? `${titleMeasure.replace(" (₫)", "")} đối chiếu (₫)` : ""
   const exportDetails = (row: LedgerRow) => ({ ...ledgerRow(row, state), ...(measure ? { [drillColumn]: valueFor(row) } : {}) })
   const subscriptionData = (row: NonNullable<typeof subscriptions>[number]) => ({

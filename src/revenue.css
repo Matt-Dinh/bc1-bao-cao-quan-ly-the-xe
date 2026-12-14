@@ -1058,10 +1058,6 @@
   padding: 4px 2px 2px;
 }
 
-.revenue-bridge-chip.is-danger strong {
-  color: var(--destructive);
-}
-
 .revenue-donut-label {
   min-width: 0;
   font-size: 13px;
@@ -1131,17 +1127,6 @@
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-}
-
-.revenue-overdue-pill {
-  padding: 2px 8px;
-  border-radius: 9999px;
-  background: var(--destructive-muted);
-  color: var(--destructive);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  flex: none;
 }
 
 .revenue-sub-summary-leg {
@@ -1589,35 +1574,54 @@
 }
 
 /* Doanh thu tổng hợp: Phiếu kế toán doanh thu */
-.revenue-datetime-range {
-  flex-wrap: wrap;
-  gap: 8px;
+.revenue-summary-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
 }
 
-.revenue-datetime-range input[type='datetime-local'] {
-  min-width: 196px;
-  flex: 1 1 196px;
+.revenue-summary-panel .vp-toolbar,
+.revenue-summary-panel .vp-active-filters {
+  margin: 0;
 }
 
-.revenue-quick-live {
-  color: var(--positive);
-  border-color: color-mix(in srgb, var(--positive) 35%, var(--border));
-  background: var(--positive-muted);
-}
-
-.revenue-quick-live:hover {
-  filter: brightness(0.96);
-}
-
-.revenue-live-banner {
-  background: var(--positive-muted);
-  border-color: color-mix(in srgb, var(--positive) 30%, var(--border));
+.revenue-summary-period {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--foreground);
+}
+
+.revenue-summary-locked-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 240px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.revenue-summary-removed-notice {
+  margin: -4px 0 0;
+  font-size: 13px;
+  color: var(--warning, #d97706);
+}
+
+.revenue-accounting-table {
+  min-width: 1480px;
 }
 
 .revenue-accounting-table th,
 .revenue-accounting-table td {
   padding-inline: 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 .revenue-accounting-table thead th {
@@ -1632,6 +1636,11 @@
   font-weight: 600;
   border-left: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
+}
+
+.revenue-accounting-table thead tr:nth-child(2) th:first-child,
+.revenue-accounting-table thead tr:nth-child(2) th:nth-child(11) {
+  border-left: 1px solid var(--border);
 }
 
 .revenue-accounting-th {
@@ -1657,8 +1666,8 @@
 }
 
 .revenue-accounting-service {
-  min-width: 155px;
-  max-width: 215px;
+  min-width: 160px;
+  max-width: 260px;
   white-space: normal;
 }
 
@@ -1683,35 +1692,268 @@
   color: var(--foreground);
 }
 
-.revenue-accounting-table tbody tr.revenue-accounting-special td.revenue-accounting-service {
+.revenue-accounting-table .font-semibold {
+  font-weight: 600;
+}
+
+/* Doanh thu tổng hợp: Báo cáo theo Công ty -> Vùng -> Bãi xe */
+.revenue-summary-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.revenue-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+}
+
+.revenue-kpi-card .summary-value {
+  font-size: clamp(18px, 1.45vw, 22px);
+  font-variant-numeric: tabular-nums;
+}
+
+.revenue-summary-toolbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.revenue-summary-toolbar-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.revenue-single-lot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.revenue-single-lot-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.revenue-single-lot-title strong {
   color: var(--foreground);
+}
+
+.revenue-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 11px;
   font-weight: 500;
 }
 
-.revenue-accounting-excess {
-  color: var(--positive);
-  font-weight: 600;
-}
-
-.revenue-accounting-lost {
-  color: var(--destructive);
-  font-weight: 600;
-}
-
-.revenue-accounting-footnote {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--border);
+.revenue-filter-hint {
+  margin: 6px 0 0;
   font-size: 12px;
+  line-height: 1.4;
   color: var(--muted-foreground);
-  line-height: 1.5;
+}
+
+.revenue-consolidated-table {
+  min-width: 1760px;
+}
+
+.revenue-consolidated-table thead tr:nth-child(2) th:first-child,
+.revenue-consolidated-table thead tr:nth-child(2) th:nth-child(8),
+.revenue-consolidated-table thead tr:nth-child(2) th:nth-child(11) {
+  border-left: 1px solid var(--border);
+}
+
+.revenue-consolidated-table .is-sticky-col {
+  position: sticky;
+  z-index: 2;
+  background: var(--card, var(--background));
+}
+
+.revenue-consolidated-table thead .is-sticky-col {
+  z-index: 4;
+  background: var(--muted);
+}
+
+.revenue-consolidated-table tbody tr.revenue-group-row .is-sticky-col {
   background: var(--surface-subtle);
 }
 
-.revenue-accounting-footnote svg {
-  flex: none;
+.revenue-consolidated-table tbody tr.revenue-accounting-total .is-sticky-col {
+  background: var(--muted);
+}
+
+.revenue-consolidated-table .is-sticky-1 {
+  left: 0;
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+}
+
+.revenue-consolidated-table .is-sticky-2 {
+  left: 44px;
+  width: 78px;
+  min-width: 78px;
+  max-width: 78px;
+}
+
+.revenue-consolidated-table .is-sticky-3 {
+  left: 122px;
+  width: 82px;
+  min-width: 82px;
+  max-width: 82px;
+}
+
+.revenue-consolidated-table .is-sticky-4 {
+  left: 204px;
+  min-width: 220px;
+  max-width: 260px;
+  border-right: 1px solid var(--border);
+}
+
+.revenue-consolidated-table .is-sticky-span {
+  left: 44px;
+  border-right: 1px solid var(--border);
+}
+
+.revenue-consolidated-model {
+  text-align: center !important;
+  white-space: nowrap;
+}
+
+.revenue-model-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.revenue-consolidated-mall {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.revenue-consolidated-site {
+  white-space: normal;
+}
+
+.revenue-consolidated-date {
+  text-align: center !important;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.revenue-consolidated-contract {
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.revenue-zero-cell {
+  color: var(--muted-foreground);
+}
+
+.revenue-group-cell {
+  padding-block: 8px;
+}
+
+.revenue-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.revenue-group-toggle:hover {
+  color: var(--link);
+}
+
+.revenue-group-count {
+  padding: 1px 7px;
+  border-radius: 9999px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.revenue-site-drill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.revenue-site-drill-btn:hover {
+  text-decoration: underline;
+}
+
+.revenue-site-meta {
+  display: block;
   margin-top: 2px;
-  color: var(--info);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+.revenue-consolidated-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-subtle);
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 1100px) {
+  .revenue-summary-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 550px) {
+  .revenue-summary-kpis {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

@@ -129,6 +129,8 @@ test("chart labels, area/line daily trend, payment mix, PnL unit ranking, A2 deb
   assert.ok(html.includes("Không tiền mặt (QR, Ví, VinClub)"), "payment mix footer summarizes cashless share")
   assert.ok(html.includes("revenue-unit-panel") && html.includes("Theo công ty PnL") && html.includes("Theo nguồn thu"), "Chart 02 renders PnL unit ranking + source toggle without redundant bridge strip")
   assert.ok(html.includes("revenue-debt-donut-block") && html.includes("revenue-top-debt"), "debt chart renders A2 Donut + 3 flat legend rows + Top 3 debtors")
+  assert.ok(!html.includes("Quá hạn") && !html.includes("Trong hạn"), "debt chart omits payment-term overdue/in-term indicators")
+  assert.ok(html.includes("Đã trả") && html.includes("Còn nợ"), "debt status line shows paid and remaining chips")
   assert.ok(html.includes("revenue-dumbbell") && html.includes("revenue-db-dot"), "subscription chart renders B2 Dumbbell dot-range chart")
   const dayButtons = buttons.filter((button) => button.className?.includes("revenue-daily-day"))
   for (const day of model.daysFor(filter.start, filter.end)) {

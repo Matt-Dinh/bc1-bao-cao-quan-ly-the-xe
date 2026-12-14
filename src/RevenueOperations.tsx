@@ -1,14 +1,15 @@
 import { useMemo, useState } from "react"
 import type { ReactNode } from "react"
-import { Download, FileSpreadsheet, Plus, Radio, TriangleAlert } from "lucide-react"
+import { ArrowLeft, ChevronsUpDown, Download, FileSpreadsheet, MapPin, Plus } from "lucide-react"
 import { Badge, Button, Field, Input, Overlay, Select, Textarea } from "./ui"
 import { date, estates, fmt, normalize } from "./data"
-import { allowedSites, displayTime, isDay, vnNow, vnToday } from "./parking-model"
+import type { ParkingLotRecord } from "./infra-model"
+import { allowedSites, isDay, vnNow, vnToday } from "./parking-model"
 import type { ParkingAccess, ParkingSettings, Trip } from "./parking-model"
 import { allOption, ExportButton, ParkingPagination, ParkingTabs, pageNumber, pageSize } from "./parking-ui"
 import type { ExportParking, ExportRow, UpdateParams } from "./parking-ui"
 import {
-  auditRevenue, configAt, dateCell, revenueUnits, estateName,
+  auditRevenue, dateCell, revenueUnits,
   revenueWrite, scopeRows, timestampCell, unitTypes,
 } from "./revenue-model"
 import type { LedgerRow, Payment, RevenueFilter, RevenueState } from "./revenue-model"
@@ -22,9 +23,19 @@ import { DataTable } from "./RevenueDashboard"
 import { revenueMatches, revenueValues } from "./revenue-filter-values"
 import RevenueSummaryFilters from "./RevenueSummaryFilters"
 import { RevenueAccountingTable } from "./RevenueAccountingTable"
+import { RevenueConsolidatedSummaryCards, RevenueConsolidatedTable } from "./RevenueConsolidatedTable"
+import {
+  buildConsolidatedExcelWorkbook,
+  buildConsolidatedRevenueRows,
+  groupConsolidatedRows,
+  resolveSiteMetadata,
+  resolveSiteRegionCode,
+} from "./revenue-consolidated"
+import type { ConsolidatedGroupBy } from "./revenue-consolidated"
 import {
   buildRevenueAccountingForm,
   defaultStartHourForEstates,
+  filterLedgerBeforeWindow,
   filterLedgerByWindow,
   resolveSummaryWindow,
   shiftsForWindow,
@@ -35,7 +46,6 @@ import type { RevenueNavigate } from "./RevenueDashboard"
 import {
   buildRevenueSummaryWorkbook,
   buildZfi014Workbook,
-  isSapConfigComplete,
   sapDate,
 } from "./revenue-zfi014"
 
@@ -44,6 +54,7 @@ export interface RevenueOperationProps {
   filter: RevenueFilter; cutoff: string; actor: string; params: URLSearchParams; update: UpdateParams;
   navigate: RevenueNavigate; exportFile: ExportParking; save: RevenueSave; notify: (message: string) => void;
   operations: OperationState;
+  parkingLots?: readonly ParkingLotRecord[];
 }
 export function ReasonDialog({ title, description, action, close, submit }: {
   title: string; description: string; action: string; close: () => void; submit: (reason: string) => void
@@ -75,7 +86,7 @@ export function RevenueClose({
   params,
   update,
   exportFile,
-  notify,
+  parkingLots,
   headerActions,
 }: RevenueOperationProps & { headerActions?: (actions: ReactNode) => ReactNode }) {
   const nowMinute = vnNow()
@@ -85,11 +96,30 @@ export function RevenueClose({
   const selectedEstates = estateFilter
     ? revenueValues(estateFilter).filter((id) => permittedEstates.includes(id))
     : permittedEstates
-  const sites = accessibleSites.filter((site) => selectedEstates.includes(site.estate) && revenueMatches(site.id, filter.site))
+  const regionFilter = params.get("region") ?? ""
+  const selectedRegions = revenueValues(regionFilter)
+  const selectedSiteIds = revenueValues(filter.site)
+  const isSingleLotView = selectedSiteIds.length === 1 || accessibleSites.length === 1
+
+  const groupByParam = params.get("groupBy")
+  const groupBy: ConsolidatedGroupBy =
+    groupByParam === "model" || groupByParam === "flat" ? groupByParam : "region"
+
+  const scopedSites = useMemo(
+    () =>
+      accessibleSites.filter(
+        (site) =>
+          selectedEstates.includes(site.estate) &&
+          (!selectedRegions.length || selectedRegions.includes(resolveSiteRegionCode(site.id, parkingLots))) &&
+          revenueMatches(site.id, filter.site),
+      ),
+    [accessibleSites, selectedEstates, selectedRegions, parkingLots, filter.site],
+  )
+  const scopedSiteIdSet = useMemo(() => new Set(scopedSites.map((site) => site.id)), [scopedSites])
+
   const startHour = defaultStartHourForEstates(state, selectedEstates, cutoff)
   const summaryWindow = useMemo(() => resolveSummaryWindow(params, cutoff, startHour), [params, cutoff, startHour])
   const includesRunningShift = windowIncludesRunningShift(summaryWindow, cutoff, startHour)
-  const effectiveToMinute = Math.min(summaryWindow.toMinute, Math.ceil(nowMinute))
   const { allDays, closedDays } = useMemo(
     () => windowRevenueDays(summaryWindow, cutoff, startHour),
     [summaryWindow, cutoff, startHour],
@@ -98,13 +128,75 @@ export function RevenueClose({
   const end = allDays[allDays.length - 1] ?? cutoff
 
   const scopedLedger = useMemo(
-    () => filterLedgerByWindow(ledger, selectedEstates, filter.site, summaryWindow, access, nowMinute),
-    [ledger, selectedEstates, filter.site, summaryWindow, access, nowMinute],
+    () =>
+      filterLedgerByWindow(ledger, selectedEstates, filter.site, summaryWindow, access, nowMinute).filter((row) =>
+        scopedSiteIdSet.has(row.site),
+      ),
+    [ledger, selectedEstates, filter.site, summaryWindow, access, nowMinute, scopedSiteIdSet],
   )
-  const accountingLines = useMemo(() => buildRevenueAccountingForm(scopedLedger), [scopedLedger])
+  const priorLedger = useMemo(
+    () =>
+      filterLedgerBeforeWindow(ledger, selectedEstates, filter.site, summaryWindow, access).filter((row) =>
+        scopedSiteIdSet.has(row.site),
+      ),
+    [ledger, selectedEstates, filter.site, summaryWindow, access, scopedSiteIdSet],
+  )
+
+  const singleSite = isSingleLotView ? scopedSites[0] : undefined
+  const singleSiteMeta = useMemo(() => {
+    const refSite = singleSite ?? accessibleSites.find((item) => item.id === selectedSiteIds[0])
+    return refSite ? resolveSiteMetadata(refSite, state, end, parkingLots) : null
+  }, [singleSite, accessibleSites, selectedSiteIds, state, end, parkingLots])
+
+  const singleSiteLedger = useMemo(
+    () => (singleSite ? scopedLedger.filter((row) => row.site === singleSite.id) : []),
+    [singleSite, scopedLedger],
+  )
+  const singleSitePriorLedger = useMemo(
+    () => (singleSite ? priorLedger.filter((row) => row.site === singleSite.id) : []),
+    [singleSite, priorLedger],
+  )
+  const accountingLines = useMemo(
+    () => (isSingleLotView ? buildRevenueAccountingForm(singleSiteLedger, singleSitePriorLedger) : []),
+    [isSingleLotView, singleSiteLedger, singleSitePriorLedger],
+  )
+
+  const consolidated = useMemo(
+    () =>
+      isSingleLotView
+        ? { rows: [], totals: { transientRevenue: 0, vinpearlDeduction: 0, negativeTicket: 0, excessCash: 0, lostCardFee: 0, kioskTopup: 0, kioskRefund: 0, cashTotal: 0, qrTotal: 0, cashAndQr: 0, receivableExclNegative: 0, actualRevenueInclNegative: 0 } }
+        : buildConsolidatedRevenueRows({
+            scopedLedger,
+            sites: scopedSites,
+            state,
+            days: allDays,
+            cutoff,
+            parkingLots,
+          }),
+    [isSingleLotView, scopedLedger, scopedSites, state, allDays, cutoff, parkingLots],
+  )
+  const consolidatedGroups = useMemo(
+    () => groupConsolidatedRows(consolidated.rows, groupBy),
+    [consolidated.rows, groupBy],
+  )
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const toggleGroup = (key: string) =>
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  const allCollapsed =
+    consolidatedGroups.length > 0 && consolidatedGroups.every((group) => collapsedGroups.has(group.key))
+  const toggleAllGroups = () =>
+    setCollapsedGroups(
+      allCollapsed ? new Set() : new Set(consolidatedGroups.map((group) => group.key)),
+    )
+
   const allShifts = useMemo(
-    () => shiftsForWindow(allDays, sites.map((site) => site.id), parking, state, summaryWindow, nowMinute),
-    [allDays, sites, parking, state, summaryWindow, nowMinute],
+    () => shiftsForWindow(allDays, scopedSites.map((site) => site.id), parking, state, summaryWindow, nowMinute),
+    [allDays, scopedSites, parking, state, summaryWindow, nowMinute],
   )
   const adjustments = useMemo(
     () =>
@@ -112,21 +204,22 @@ export function RevenueClose({
         (item) =>
           selectedEstates.includes(item.estate) &&
           revenueMatches(item.site, filter.site) &&
+          (!item.site || scopedSiteIdSet.has(item.site)) &&
           item.recorded >= start &&
           item.recorded <= end,
       ),
-    [state.changes, selectedEstates, filter.site, start, end],
+    [state.changes, selectedEstates, filter.site, scopedSiteIdSet, start, end],
   )
-  const missingSapEstates = selectedEstates.filter((id) => !isSapConfigComplete(configAt(state, id, closedDays[closedDays.length - 1] ?? cutoff)))
 
-  const downloadReport = () =>
-    exportFile("BaoCaoDoanhThuTongHop", () =>
+  const downloadSingleLotReport = () => {
+    const primaryDay = allDays[allDays.length - 1] ?? cutoff
+    exportFile(`revenue-accounting-${primaryDay.replace(/-/g, "")}`, () =>
       buildRevenueSummaryWorkbook({
         state,
-        scopedLedger,
+        scopedLedger: singleSiteLedger,
         shifts: allShifts,
-        estates: selectedEstates,
-        siteFilter: filter.site,
+        estates: singleSite ? [singleSite.estate] : selectedEstates,
+        siteFilter: singleSite?.id ?? filter.site,
         days: allDays,
         cutoff,
         adjustments,
@@ -135,6 +228,22 @@ export function RevenueClose({
         includesRunningShift,
       }),
     )
+  }
+
+  const downloadConsolidatedExcel = () => {
+    const primaryDay = allDays[allDays.length - 1] ?? cutoff
+    exportFile(`BaoCaoDoanhThuTongHop_${sapDate(primaryDay)}`, () =>
+      buildConsolidatedExcelWorkbook({
+        rows: consolidated.rows,
+        totals: consolidated.totals,
+        estates: selectedEstates,
+        regions: selectedRegions,
+        sites: selectedSiteIds,
+        window: summaryWindow,
+        actor,
+      }),
+    )
+  }
 
   const closedLedger = useMemo(() => {
     if (!closedDays.length) return []
@@ -149,22 +258,21 @@ export function RevenueClose({
       },
       access,
       false,
-    )
-  }, [ledger, selectedEstates, filter.site, closedDays, access])
+    ).filter((row) => scopedSiteIdSet.has(row.site))
+  }, [ledger, selectedEstates, filter.site, closedDays, access, scopedSiteIdSet])
 
   const exportZfi014 = () => {
-    if (!closedDays.length) {
-      notify(`Khoảng đang chọn chỉ gồm ca đang chạy chưa chốt; chọn ít nhất 1 ngày doanh thu đã chốt (đến hết ${date(cutoff)}) để xuất dữ liệu SAP.`)
-      return
-    }
-    const primaryDay = closedDays[closedDays.length - 1] ?? cutoff
-    exportFile(`ZFI014_${sapDate(primaryDay)}`, () =>
+    const sapDays = closedDays.length ? closedDays : allDays
+    const sapLedger = closedDays.length ? closedLedger : scopedLedger
+    const sapEstates = [...new Set(scopedSites.map((site) => site.estate))]
+    const primaryDay = sapDays[sapDays.length - 1] ?? cutoff
+    exportFile(`ZFI014_TEMP_DO_${sapDate(primaryDay)}`, () =>
       buildZfi014Workbook({
         state,
         ledger,
-        scopedLedger: closedLedger,
-        estates: selectedEstates,
-        days: closedDays,
+        scopedLedger: sapLedger,
+        estates: sapEstates,
+        days: sapDays,
         adjustments: adjustments.filter((item) => item.recorded <= cutoff),
         actor,
         mode: "cms",
@@ -172,20 +280,53 @@ export function RevenueClose({
     )
   }
 
-  const actionsNode = (
+  const actionsNode = isSingleLotView ? (
+    <Button onClick={downloadSingleLotReport}>
+      <Download size={15} />
+      Tải xuống
+    </Button>
+  ) : (
     <>
-      <Button onClick={downloadReport}>
-        <FileSpreadsheet size={15} />
-        Tải báo cáo doanh thu
+      <Button onClick={exportZfi014}>
+        <Download size={15} />
+        Xuất SAP TEMP DO
       </Button>
-      {revenueWrite(access, "period") && (
-        <Button variant="primary" onClick={exportZfi014}>
-          <Download size={15} />
-          Xuất dữ liệu SAP
-        </Button>
-      )}
+      <Button onClick={downloadConsolidatedExcel}>
+        <FileSpreadsheet size={15} />
+        Tải xuống Excel
+      </Button>
     </>
   )
+
+  const groupByControl = !isSingleLotView ? (
+    <div className="revenue-mode-toggle" role="group" aria-label="Nhóm hiển thị">
+      {(
+        [
+          { value: "region", label: "Theo Vùng" },
+          { value: "model", label: "Theo Mô hình" },
+          { value: "flat", label: "Phẳng" },
+        ] as const
+      ).map((opt) => (
+        <button
+          key={opt.value}
+          type="button"
+          className={groupBy === opt.value ? "is-active" : undefined}
+          aria-pressed={groupBy === opt.value}
+          onClick={() => update({ groupBy: opt.value === "region" ? null : opt.value })}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  ) : null
+
+  const expandToggle =
+    !isSingleLotView && groupBy !== "flat" && consolidatedGroups.length > 0 ? (
+      <Button variant="ghost" onClick={toggleAllGroups}>
+        <ChevronsUpDown size={14} />
+        {allCollapsed ? "Mở rộng" : "Thu gọn"}
+      </Button>
+    ) : null
 
   return (
     <>
@@ -196,32 +337,57 @@ export function RevenueClose({
           <div className="parking-inline">{actionsNode}</div>
         </div>
       )}
-      <RevenueSummaryFilters
-        estate={estateFilter}
-        site={filter.site}
-        from={summaryWindow.from}
-        to={summaryWindow.to}
-        cutoff={cutoff}
-        startHour={startHour}
-        access={access}
-        update={update}
-      />
-      {includesRunningShift && (
-        <div className="parking-banner revenue-live-banner">
-          <Radio size={16} />
-          <span>
-            <strong>Đang gồm ca đang chạy</strong> (tính đến {displayTime(effectiveToMinute)}). Xuất dữ liệu SAP chỉ lấy các ngày doanh thu đã chốt đến hết {date(cutoff)}.
-          </span>
-        </div>
-      )}
-      {missingSapEstates.length > 0 && (
-        <div className="parking-banner warning">
-          <TriangleAlert size={16} />
-          Chưa khai báo đủ mã SAP cho ZFI014: {missingSapEstates.map(estateName).join(", ")}.
-        </div>
-      )}
-      <div className="panel">
-        <RevenueAccountingTable lines={accountingLines} />
+      {!isSingleLotView ? (
+        <RevenueConsolidatedSummaryCards
+          totals={consolidated.totals}
+          rowCount={consolidated.rows.length}
+          regionCount={new Set(consolidated.rows.map((row) => row.regionCode)).size}
+        />
+      ) : null}
+      <div className="panel revenue-summary-panel">
+        {isSingleLotView && accessibleSites.length > 1 && singleSiteMeta ? (
+          <div className="revenue-single-lot-bar">
+            <div className="revenue-single-lot-title">
+              <MapPin size={14} aria-hidden="true" />
+              <span>
+                {singleSiteMeta.estateName} › {singleSiteMeta.regionName} ›{" "}
+                <strong>{singleSiteMeta.siteName}</strong>
+              </span>
+              <span className="revenue-scope-pill">Phiếu kế toán chi tiết</span>
+            </div>
+            <Button variant="ghost" onClick={() => update({ site: null, page: null })}>
+              <ArrowLeft size={14} />
+              Quay lại tổng hợp Vùng / Công ty
+            </Button>
+          </div>
+        ) : null}
+        <RevenueSummaryFilters
+          estate={estateFilter}
+          region={regionFilter}
+          site={filter.site}
+          from={summaryWindow.from}
+          to={summaryWindow.to}
+          cutoff={cutoff}
+          startHour={startHour}
+          access={access}
+          parkingLots={parkingLots}
+          toolbarExtra={groupByControl}
+          toolbarRightExtra={expandToggle}
+          update={update}
+        />
+        {isSingleLotView ? (
+          <RevenueAccountingTable lines={accountingLines} />
+        ) : (
+          <RevenueConsolidatedTable
+            rows={consolidated.rows}
+            groups={consolidatedGroups}
+            totals={consolidated.totals}
+            groupBy={groupBy}
+            collapsedGroups={collapsedGroups}
+            onToggleGroup={toggleGroup}
+            onSelectSite={(siteId) => update({ site: siteId, page: null })}
+          />
+        )}
       </div>
     </>
   )
@@ -245,7 +411,7 @@ export function RevenueDebt({ state, ledger, access, filter, cutoff, actor, para
   const query = params.get("q") || "", type = params.get("unitType") || "", condition = params.get("condition") || ""
   const rows = results.filter((row) => revenueMatches(row.id, params.get("unit")) && revenueMatches(row.type, type) &&
     (!measure || voucherDebtValue(row, measure) > 0) &&
-    (!condition || revenueValues(condition).some((value) => value === "Còn nợ" && row.remaining > 0 || value === "Quá hạn" && row.overdue > 0 || value === "Đã trả hết" && row.remaining === 0)) &&
+    (!condition || revenueValues(condition).some((value) => value === "Còn nợ" && row.remaining > 0 || value === "Đã trả hết" && row.remaining === 0)) &&
     (!query || normalize(`${row.name} ${row.contract}`).includes(normalize(query))))
   const units = revenueUnits(state).filter((unit) => allowedSites(access).some((site) => site.estate === unit.estate) && revenueMatches(unit.estate, filter.estate))
   const unitIds = new Set(units.map((unit) => unit.id))
@@ -282,7 +448,7 @@ export function RevenueDebt({ state, ledger, access, filter, cutoff, actor, para
       change={(value) => update({ tab: value === "Lịch sử thanh toán" ? "history" : null, page: null })} />
     {(measure || historical) && <div className="parking-banner revenue-list-total">
       {measure && tab === "Công nợ theo đơn vị" && <strong>{voucherDebtMeasures[measure]} đối chiếu: {money(rows.reduce((sum, row) => sum + voucherDebtValue(row, measure), 0))} · </strong>}
-      Thanh toán và tuổi nợ tính đến {date(asOf)}
+      Thanh toán tính đến {date(asOf)}
       <Button variant="ghost" onClick={() => update({ debtMeasure: null, debtAsOf: null, debtPeriod: null, page: null })}>Xem công nợ hiện tại</Button>
     </div>}
     <div className="parking-toolbar">

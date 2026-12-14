@@ -1,22 +1,25 @@
 import { useEffect, useState } from "react"
-import { ArrowRight, CalendarClock } from "lucide-react"
+import type { ReactNode } from "react"
 import { Field, Input } from "./ui"
 import { estates } from "./data"
-import { allowedSites, shiftDay, vnNow } from "./parking-model"
+import { cardRegionOptions, regionName } from "./card-regions"
+import type { ParkingLotRecord } from "./infra-model"
+import { allowedSites } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
 import type { UpdateParams } from "./parking-ui"
 import RevenueMultiFilter from "./RevenueMultiFilter"
 import { revenueMatches, revenueValues } from "./revenue-filter-values"
+import { resolveSiteRegionCode } from "./revenue-consolidated"
+import { timeInput } from "./revenue-model"
 import {
   REVENUE_DAY_START_HOUR,
   defaultSummaryWindow,
+  isValidSummaryDateTime,
   summaryWindowError,
-  todayToNowWindow,
 } from "./revenue-accounting"
 import {
   VPActiveFilters,
   VPFilterSheet,
-  VPQuickRangeTabs,
   VPToolbar,
 } from "./FilterUI"
 import type { VPActiveFilterChip } from "./FilterUI"
@@ -30,77 +33,71 @@ function formatDateTimeLabel(value: string) {
 
 export default function RevenueSummaryFilters({
   estate,
+  region,
   site,
   from,
   to,
   cutoff,
   startHour = REVENUE_DAY_START_HOUR,
   access,
+  parkingLots,
+  toolbarExtra,
+  toolbarRightExtra,
   update,
 }: {
   estate: string
+  region: string
   site: string
   from: string
   to: string
   cutoff: string
   startHour?: string
   access: ParkingAccess
+  parkingLots?: readonly ParkingLotRecord[]
+  toolbarExtra?: ReactNode
+  toolbarRightExtra?: ReactNode
   update: UpdateParams
 }) {
   const [open, setOpen] = useState(false)
-  const [draft, setDraft] = useState({ estate, site, from, to })
-  useEffect(() => setDraft({ estate, site, from, to }), [estate, site, from, to])
+  const [draft, setDraft] = useState({ estate, region, site, from, to })
+  const [removedLotCount, setRemovedLotCount] = useState(0)
+  useEffect(() => {
+    setDraft({ estate, region, site, from, to })
+    setRemovedLotCount(0)
+  }, [estate, region, site, from, to])
+
   const sites = allowedSites(access)
   const permittedEstates = estates.filter((item) => sites.some((s) => s.estate === item.id))
-  const filteredSites = sites.filter((item) => revenueMatches(item.estate, draft.estate))
-  const error = summaryWindowError(draft.from, draft.to)
+  const siteRegion = (siteId: string) => resolveSiteRegionCode(siteId, parkingLots)
+  const sitesForScope = (nextEstate: string, nextRegion: string) =>
+    sites.filter(
+      (item) =>
+        revenueMatches(item.estate, nextEstate) &&
+        revenueMatches(siteRegion(item.id), nextRegion),
+    )
+  const filteredSites = sitesForScope(draft.estate, draft.region)
+
+  const fromError = !draft.from
+    ? "Vui lòng chọn thời điểm bắt đầu"
+    : !isValidSummaryDateTime(draft.from)
+      ? "Thời điểm không hợp lệ."
+      : ""
+  const toError = !draft.to
+    ? "Vui lòng chọn thời điểm kết thúc"
+    : !isValidSummaryDateTime(draft.to)
+      ? "Thời điểm không hợp lệ."
+      : draft.from && isValidSummaryDateTime(draft.from) && timeInput(draft.from) >= timeInput(draft.to)
+        ? "Thời điểm kết thúc phải sau thời điểm bắt đầu"
+        : ""
+  const hasError = Boolean(fromError || toError)
 
   const defaultWin = defaultSummaryWindow(cutoff, startHour)
-  const nextAfterCutoff = shiftDay(cutoff, 1)
-  const monthStart = `${cutoff.slice(0, 7)}-01`
-  const todayWin = todayToNowWindow(vnNow(), startHour)
 
-  const presets = [
-    {
-      key: "today-now",
-      label: "Hôm nay",
-      live: true,
-      resolve: () => todayToNowWindow(vnNow(), startHour),
-    },
-    {
-      key: "default-t1",
-      label: "Ngày gần nhất",
-      live: false,
-      from: defaultWin.from,
-      to: defaultWin.to,
-    },
-    {
-      key: "last-7",
-      label: "7 ngày trước",
-      live: false,
-      from: `${shiftDay(cutoff, -6)}T${startHour}`,
-      to: `${nextAfterCutoff}T${startHour}`,
-    },
-    {
-      key: "this-month",
-      label: "Tháng này",
-      live: false,
-      from: `${monthStart}T${startHour}`,
-      to: `${nextAfterCutoff}T${startHour}`,
-    },
-  ]
-
-  const matchPreset = (f: string, t: string) => {
-    const fixed = presets.find((p) => !p.live && p.from === f && p.to === t)
-    if (fixed) return fixed.key
-    if (f === todayWin.from && t > defaultWin.to) return "today-now"
-    return undefined
-  }
-
-  const commit = (next: { estate: string; site: string; from: string; to: string }) => {
+  const commit = (next: { estate: string; region: string; site: string; from: string; to: string }) => {
     if (summaryWindowError(next.from, next.to)) return
     update({
       estate: next.estate || null,
+      region: next.region || null,
       site: next.site || null,
       fromTime: next.from,
       toTime: next.to,
@@ -111,32 +108,37 @@ export default function RevenueSummaryFilters({
     })
   }
 
-  const resetAll = () => {
-    const next = { estate: access.estate || "", site: "", from: defaultWin.from, to: defaultWin.to }
-    setDraft(next)
+  const clearScopeOnly = () => {
+    setRemovedLotCount(0)
     update({
-      estate: next.estate || null,
+      ...(access.estate ? {} : { estate: null }),
+      region: null,
       site: null,
-      fromTime: null,
-      toTime: null,
-      start: null,
-      end: null,
-      month: null,
       page: null,
     })
   }
 
   const estateValues = revenueValues(estate)
+  const regionValues = revenueValues(region)
   const siteValues = revenueValues(site)
   const chips: VPActiveFilterChip[] = [
     ...(!access.estate && estateValues.length
       ? [
           {
             key: "estate",
-            label: "Công ty PnL",
+            label: "Công ty",
             values: estateValues.map(
               (id) => permittedEstates.find((e) => e.id === id)?.name || id,
             ),
+          },
+        ]
+      : []),
+    ...(regionValues.length
+      ? [
+          {
+            key: "region",
+            label: "Vùng",
+            values: regionValues.map((code) => regionName(code)),
           },
         ]
       : []),
@@ -153,55 +155,120 @@ export default function RevenueSummaryFilters({
       : []),
   ]
 
+  const lockedEstateName = access.estate
+    ? permittedEstates.find((item) => item.id === access.estate)?.name ?? access.estate
+    : ""
+
+  const updateParentScope = (nextEstate: string, nextRegion: string) => {
+    const allowed = new Set(sitesForScope(nextEstate, nextRegion).map((item) => item.id))
+    const currentSites = revenueValues(draft.site)
+    const keptSites =
+      nextEstate || nextRegion
+        ? currentSites.filter((id) => allowed.has(id))
+        : currentSites
+    setRemovedLotCount(currentSites.length - keptSites.length)
+    setDraft({
+      ...draft,
+      estate: nextEstate,
+      region: nextRegion,
+      site: keptSites.join("|"),
+    })
+  }
+
   return (
     <>
       <VPToolbar
         left={
-          <>
-            <VPQuickRangeTabs
-              options={presets}
-              value={matchPreset(from, to)}
-              onChange={(key) => {
-                const preset = presets.find((p) => p.key === key)
-                if (!preset) return
-                const resolved = preset.resolve
-                  ? preset.resolve()
-                  : { from: preset.from!, to: preset.to! }
-                commit({ estate, site, from: resolved.from, to: resolved.to })
-              }}
-            />
-            <span className="vp-period-text">
-              {formatDateTimeLabel(from)} – {formatDateTimeLabel(to)}
-            </span>
-          </>
+          <div className="revenue-summary-toolbar-left">
+            <p className="revenue-summary-period">
+              Thời gian: {formatDateTimeLabel(from)} – {formatDateTimeLabel(to)}
+            </p>
+            {toolbarExtra}
+          </div>
         }
         right={
-          <VPFilterSheet
-            open={open}
-            onOpenChange={(next) => {
-              if (next) setDraft({ estate, site, from, to })
-              setOpen(next)
-            }}
-            activeCount={chips.length}
-            disabled={!!error}
-            onReset={() =>
-              setDraft({
-                estate: access.estate || "",
-                site: "",
-                from: defaultWin.from,
-                to: defaultWin.to,
-              })
-            }
-            onApply={() => commit(draft)}
-          >
-            <Field
-              label="Khoảng thời gian (GMT+7)"
-              required
-              error={error || undefined}
-              hint={`Mặc định hôm qua ${startHour} – hôm nay ${startHour} (giờ chốt ca).`}
+          <div className="revenue-summary-toolbar-right">
+            {toolbarRightExtra}
+            <VPFilterSheet
+              open={open}
+              onOpenChange={(next) => {
+                if (next) {
+                  setDraft({ estate, region, site, from, to })
+                  setRemovedLotCount(0)
+                }
+                setOpen(next)
+              }}
+              activeCount={chips.length}
+              disabled={hasError}
+              onReset={() => {
+                setRemovedLotCount(0)
+                setDraft({
+                  estate: access.estate || "",
+                  region: "",
+                  site: "",
+                  from: defaultWin.from,
+                  to: defaultWin.to,
+                })
+              }}
+              onApply={() => commit(draft)}
             >
-              <div className="date-range revenue-datetime-range">
-                <CalendarClock size={15} />
+              {access.estate ? (
+                <Field label="Công ty">
+                  <span className="revenue-summary-locked-badge">{lockedEstateName}</span>
+                </Field>
+              ) : (
+                <RevenueMultiFilter
+                  label="Công ty"
+                  value={draft.estate}
+                  allLabel="Tất cả"
+                  searchPlaceholder="Tìm công ty"
+                  emptyMessage="Không tìm thấy công ty"
+                  options={permittedEstates.map((item) => ({
+                    value: item.id,
+                    label: item.name,
+                  }))}
+                  change={(value) => updateParentScope(value, draft.region)}
+                />
+              )}
+              <RevenueMultiFilter
+                label="Vùng"
+                value={draft.region}
+                allLabel="Tất cả"
+                searchPlaceholder="Tìm vùng"
+                emptyMessage="Không tìm thấy vùng"
+                options={cardRegionOptions}
+                change={(value) => updateParentScope(draft.estate, value)}
+              />
+              <div>
+                <RevenueMultiFilter
+                  label="Bãi xe"
+                  value={draft.site}
+                  allLabel="Tất cả"
+                  searchPlaceholder="Tìm bãi xe"
+                  emptyMessage="Không tìm thấy bãi xe"
+                  options={filteredSites.map((item) => ({
+                    value: item.id,
+                    label: item.label,
+                  }))}
+                  change={(value) => {
+                    setRemovedLotCount(0)
+                    setDraft({ ...draft, site: value })
+                  }}
+                />
+                <p className="revenue-filter-hint">
+                  Chọn 1 bãi xe để xem Phiếu kế toán chi tiết (17 cột); để trống hoặc chọn nhiều bãi để xem Báo cáo tổng hợp theo Công ty / Vùng.
+                </p>
+              </div>
+              {removedLotCount > 0 ? (
+                <p role="status" className="revenue-summary-removed-notice">
+                  Đã bỏ {removedLotCount} bãi xe không thuộc phạm vi Công ty / Vùng đã chọn. Kiểm tra lại ô Bãi xe trước khi áp dụng.
+                </p>
+              ) : null}
+              <Field
+                label="Từ thời điểm"
+                required
+                error={fromError || undefined}
+              >
                 <Input
                   type="datetime-local"
                   aria-label="Từ thời điểm"
@@ -210,9 +277,12 @@ export default function RevenueSummaryFilters({
                     setDraft({ ...draft, from: event.target.value })
                   }
                 />
-                <span className="date-arrow">
-                  <ArrowRight size={14} />
-                </span>
+              </Field>
+              <Field
+                label="Đến thời điểm"
+                required
+                error={toError || undefined}
+              >
                 <Input
                   type="datetime-local"
                   aria-label="Đến thời điểm"
@@ -221,52 +291,28 @@ export default function RevenueSummaryFilters({
                     setDraft({ ...draft, to: event.target.value })
                   }
                 />
-              </div>
-            </Field>
-            <RevenueMultiFilter
-              label="Công ty PnL"
-              value={draft.estate}
-              allLabel="Tất cả công ty PnL"
-              options={permittedEstates.map((item) => ({
-                value: item.id,
-                label: item.name,
-              }))}
-              change={(value) => {
-                const keptSites = revenueValues(draft.site).filter((id) =>
-                  sites.some(
-                    (item) => item.id === id && revenueMatches(item.estate, value),
-                  ),
-                )
-                setDraft({ ...draft, estate: value, site: keptSites.join("|") })
-              }}
-            />
-            <RevenueMultiFilter
-              label="Bãi xe"
-              value={draft.site}
-              allLabel="Tất cả bãi xe"
-              options={filteredSites.map((item) => ({
-                value: item.id,
-                label: item.label,
-              }))}
-              change={(value) => setDraft({ ...draft, site: value })}
-            />
-          </VPFilterSheet>
+              </Field>
+            </VPFilterSheet>
+          </div>
         }
       />
       <VPActiveFilters
         chips={chips}
         onEditFilters={() => {
-          setDraft({ estate, site, from, to })
+          setDraft({ estate, region, site, from, to })
+          setRemovedLotCount(0)
           setOpen(true)
         }}
         onRemove={(key) => {
           if (key === "estate") {
-            update({ estate: null, site: null, page: null })
+            update({ estate: null, page: null })
+          } else if (key === "region") {
+            update({ region: null, page: null })
           } else if (key === "site") {
             update({ site: null, page: null })
           }
         }}
-        onClearAll={resetAll}
+        onClearAll={clearScopeOnly}
       />
     </>
   )
