@@ -19,3 +19,8 @@ logs/
 # beside it.
 /.plugins/
 /.opencode-skills/
+
+# Local workspace documents, operational import data, and agent audit reports
+*.docx
+data-import-*/
+plans/

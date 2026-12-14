@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+branch=$(git symbolic-ref --short HEAD 2>/dev/null || true)
+git_dir=$(git rev-parse --git-dir)
+
+if [ "$branch" = "main" ]; then
+  if [ -f "$git_dir/MERGE_HEAD" ]; then
+    # Allow concluding a merge commit (e.g. from release/* or hotfix/*) on main.
+    exit 0
+  fi
+
+  printf >&2 '\n[Gitflow] Blocked: khong duoc commit truc tiep len nhanh "main".\n'
+  printf >&2 'Hay tach nhanh tu "develop" (feature/*, bugfix/*, chore/*, docs/*)\n'
+  printf >&2 'hoac tach "hotfix/*" tu "main", sau do merge vao "main" qua release/* hoac hotfix/*.\n\n'
+  exit 1
+fi
+
+exit 0
