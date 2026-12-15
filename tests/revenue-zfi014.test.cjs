@@ -265,7 +265,7 @@ test("Doanh thu tổng hợp single-lot mode (site=B:0) renders 17-column produc
     "(K) = (J - B - H)",
     "(L)",
     "Tổng dịch vụ",
-    "Phí mất thẻ",
+    "Phí cấp phát thẻ",
     "Đặt chỗ trước",
   ]) {
     assert.ok(html.includes(required), required)
@@ -410,7 +410,7 @@ test("Tra cứu lượt xe merges trip revenue reconciliation while routing non-
   }
 
   const revBar = renderBar({ revView: "1", source: "VL", amount: "QR (₫)", reason: "Thu thiếu", unitType: "Gian hàng", closeStatus: "shift" })
-  for (const text of ["Khoảng ngày doanh thu", "Bộ lọc (6)", "Mốc ngày: Ngày doanh thu", "Nguồn thu: Tại làn", "Chỉ tiêu đối chiếu: Tiền thu · QR", "Lý do thất thu: Thu thiếu", "Loại đơn vị: Gian hàng", "Trạng thái chốt: Đã chốt ca"]) {
+  for (const text of ["Khoảng ngày doanh thu", "Bộ lọc (6)", "Mốc ngày: Ngày doanh thu", "Nguồn thu: Doanh thu dịch vụ", "Chỉ tiêu đối chiếu: Tiền thu · QR", "Lý do thất thu: Thu thiếu", "Loại đơn vị: Gian hàng", "Trạng thái chốt: Đã chốt ca"]) {
     assert.ok(revBar.includes(text), text)
   }
   assert.ok(!revBar.includes("Lọc doanh thu"))
@@ -653,7 +653,7 @@ test("Summary time filter supports date-time ranges >31 days, running shift wind
     "Hình thức thanh toán",
     "Tồn",
     "Tổng dịch vụ",
-    "Phí mất thẻ",
+    "Phí cấp phát thẻ",
     "Đặt chỗ trước",
     "Vé âm (trừ phí)",
     "Vé âm (mệnh giá)",
@@ -920,7 +920,7 @@ test("Revenue screen for revenue-close supports dual-scope flat Company/Region v
     "Doanh thu &amp; Khoản thu",
     "Doanh thu dịch vụ",
     "(B1)",
-    "Phí mất thẻ",
+    "Phí cấp phát thẻ",
     "(B2)",
     "Đặt chỗ trước",
     "(B3)",
@@ -1165,7 +1165,7 @@ test("Consolidated revenue rows match each site's single-lot TOTAL accounting li
   assert.equal(sheet.L1.v, "Hình thức thanh toán")
   assert.equal(sheet.V1.v, "Tồn")
   assert.equal(sheet.I2.v, "Doanh thu dịch vụ (B1)")
-  assert.equal(sheet.J2.v, "Phí mất thẻ (B2)")
+  assert.equal(sheet.J2.v, "Phí cấp phát thẻ (B2)")
   assert.equal(sheet.K2.v, "Đặt chỗ trước (B3)")
   assert.equal(sheet.L2.v, "Tiền mặt (C)")
   assert.equal(sheet.R2.v, "Miễn / giảm theo chính sách (I)")

@@ -27,7 +27,7 @@ const parkingScreens = new Set([
   "infra-parking-lots",
 ])
 const revenueScreens = new Set([
-  "revenue-report", "revenue-lookup", "revenue-close", "revenue-debt", "revenue-paper",
+  "revenue-report", "revenue-lookup", "revenue-close", "revenue-paper",
   "revenue-receipt", "revenue-voucher", "revenue-policies",
 ])
 export function modeAllowsScreen(mode: HandoffMode, screen: string, revenueAvailable = true) {
@@ -84,6 +84,12 @@ export function initialHandoffLocation(search: string, saved?: string | null, re
       "durationGroup", "amount", "source", "balance", "shift", "policy", "review",
       "reason", "unit", "unitType", "countOnly", "freeOnly", "closeStatus",
     ]) {
+      params.delete(key)
+    }
+  }
+  if (params.get("module") === "revenue-debt") {
+    params.set("module", "revenue-report")
+    for (const key of ["debtMeasure", "debtPeriod", "debtAsOf", "voucherKind", "unit", "unitType", "condition", "origin", "tab"]) {
       params.delete(key)
     }
   }

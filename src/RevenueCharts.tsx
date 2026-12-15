@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { fmt } from "./data"
-import { money, percentage } from "./revenue-tables"
+import { money, percentage, periodDelta } from "./revenue-tables"
 
 type Item = { id?: string; label: string; value: number; color: string; action?: () => void; detail?: string }
 const compact = (value: number) => Math.abs(value) >= 1e6 ? `${(value / 1e6).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} tr` : fmt(value)
@@ -87,9 +87,17 @@ export type DailyTrendPoint = {
 export function RevenueDailyTrend({
   days,
   methods,
+  compareDays,
+  compareLabel,
+  showCompare,
+  onToggleCompare,
 }: {
   days: DailyTrendPoint[]
   methods: DailyTrendMethod[]
+  compareDays?: DailyTrendPoint[]
+  compareLabel?: string
+  showCompare?: boolean
+  onToggleCompare?: () => void
 }) {
   const [focus, setFocus] = useState<string | null>(null)
   const [hovered, setHovered] = useState<number | null>(null)
@@ -99,8 +107,17 @@ export function RevenueDailyTrend({
   const seriesColor = activeMethod ? activeMethod.color : "var(--chart-1)"
   const values = days.map((item) => (activeMethod ? item.values[activeMethod.key] ?? 0 : item.total))
   const seriesSum = values.reduce((n, v) => n + v, 0)
+  const hasCompareData = Boolean(compareDays && compareDays.some((item) => item.total > 0))
+  const compareActive = Boolean(showCompare && hasCompareData)
+  const prevValues = compareActive
+    ? days.map((_, i) => (compareDays![i] ? (activeMethod ? compareDays![i].values[activeMethod.key] ?? 0 : compareDays![i].total) : null))
+    : []
+  const prevSeriesSum = compareActive
+    ? compareDays!.reduce((n, item) => n + (activeMethod ? item.values[activeMethod.key] ?? 0 : item.total), 0)
+    : null
+  const compareDelta = compareActive ? periodDelta(seriesSum, prevSeriesSum, "revenue") : null
   const activeAverage = days.length > 1 ? Math.round(seriesSum / days.length) : 0
-  const maxVal = Math.max(0, ...values)
+  const maxVal = Math.max(0, ...values, ...prevValues.filter((v): v is number => v !== null))
   const { yMax, ticks } = niceAxis(maxVal)
 
   const W = 740
@@ -122,6 +139,10 @@ export function RevenueDailyTrend({
   const areaPath = points.length > 1
     ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
     : ""
+  const comparePoints = compareActive
+    ? prevValues.flatMap((val, index) => (val !== null ? [{ x: xFor(index), y: yFor(val) }] : []))
+    : []
+  const comparePath = comparePoints.length > 1 ? monotonePath(comparePoints, padT, baseY) : ""
   const avgY = activeAverage > 0 ? yFor(activeAverage) : null
   const colStep = days.length > 1 ? spanW / (days.length - 1) : plotW
   const bandW = Math.min(62, Math.max(16, colStep * 0.66))
@@ -141,17 +162,23 @@ export function RevenueDailyTrend({
         <div className="revenue-trend-keys">
           <span className="revenue-trend-series">
             <i style={{ backgroundColor: seriesColor }} />
-            {activeMethod ? `Xu hướng ngày · ${activeMethod.label}` : "Tổng tiền thu & voucher"}
+            {activeMethod ? `Xu hướng ngày · ${activeMethod.label}` : "Tổng tiền thu, voucher & vé âm"}
           </span>
           {activeMethod && <button type="button" className="revenue-trend-reset" onClick={() => setFocus(null)}>× Xem tổng</button>}
           {activeAverage > 0 && <span className="revenue-trend-avg-key"><i />Trung bình ngày ({compact(activeAverage)})</span>}
+          {compareActive && <span className="revenue-trend-compare-key"><i />Kỳ trước{compareLabel ? ` (${compareLabel})` : ""}{compareDelta ? ` · ${compareDelta.label}` : ""}</span>}
         </div>
-        {hasWeekend && <span className="revenue-trend-wknd-key"><i />Cuối tuần (T7/CN)</span>}
+        <div className="revenue-trend-right">
+          {hasWeekend && <span className="revenue-trend-wknd-key"><i />Cuối tuần (T7/CN)</span>}
+          {hasCompareData && onToggleCompare && <button type="button" className={`revenue-compare-toggle${compareActive ? " is-active" : ""}`} aria-pressed={compareActive} onClick={onToggleCompare}>
+            So sánh kỳ trước
+          </button>}
+        </div>
       </div>
 
       <div className="revenue-trend-stage" onMouseLeave={() => setHovered(null)}>
         <svg viewBox={`0 0 ${W} ${H}`} className="revenue-area-svg" role="img"
-          aria-label={`${activeMethod ? activeMethod.label : "Tổng tiền thu và voucher"} theo ngày · Tổng ${money(seriesSum)}`}>
+          aria-label={`${activeMethod ? activeMethod.label : "Tổng tiền thu, voucher và vé âm"} theo ngày · Tổng ${money(seriesSum)}`}>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" style={{ stopColor: seriesColor }} stopOpacity="0.22" />
@@ -175,6 +202,7 @@ export function RevenueDailyTrend({
           })}
 
           {areaPath && maxVal > 0 && <path d={areaPath} fill={`url(#${gradId})`} />}
+          {comparePath && <path className="revenue-compare-line" d={comparePath} fill="none" stroke="var(--muted-foreground)" strokeWidth="1.75" strokeDasharray="4 4" strokeOpacity="0.85" strokeLinecap="round" strokeLinejoin="round" />}
           {points.length > 1 && <path d={linePath} fill="none" stroke={seriesColor} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />}
 
           {avgY !== null && <g className="revenue-avg-line">
@@ -184,6 +212,7 @@ export function RevenueDailyTrend({
 
           {hoveredPoint && <line x1={hoveredPoint.x} x2={hoveredPoint.x} y1={padT - 4} y2={baseY}
             stroke={seriesColor} strokeWidth="1" strokeOpacity="0.35" strokeDasharray="3 3" />}
+          {hoveredPoint && compareActive && prevValues[hovered!] != null && <circle cx={hoveredPoint.x} cy={yFor(prevValues[hovered!]!)} r="3.5" fill="var(--background)" stroke="var(--muted-foreground)" strokeWidth="1.75" />}
 
           {points.map((pt, index) => {
             const isHovered = hovered === index
@@ -211,6 +240,15 @@ export function RevenueDailyTrend({
             <span>{hoveredPoint.item.label}{hoveredPoint.item.subLabel ? ` · ${hoveredPoint.item.subLabel}` : ""}</span>
             <strong>{money(hoveredPoint.item.total)}</strong>
           </div>
+          {compareActive && prevValues[hovered!] != null && (() => {
+            const prevDay = compareDays?.[hovered!]
+            const prevVal = prevValues[hovered!]!
+            const hoverDelta = periodDelta(hoveredPoint.value, prevVal, "revenue")
+            return <div className="revenue-tooltip-compare">
+              <span>Kỳ trước{prevDay ? ` (${prevDay.label})` : ""}</span>
+              <span><strong>{money(prevVal)}</strong>{hoverDelta ? ` · ${hoverDelta.label}` : ""}</span>
+            </div>
+          })()}
           <div className="revenue-tooltip-rows">
             {sortedMethods.map((method) => {
               const v = hoveredPoint.item.values[method.key] ?? 0
@@ -296,7 +334,7 @@ export function RevenueDailyTrend({
   </div>
 }
 
-export function RevenueDonut({ items, label, action }: { items: Item[]; label: string; action?: () => void }) {
+export function RevenueDonut({ items, label, action, emptyText = "Chưa phát sinh miễn / giảm" }: { items: Item[]; label: string; action?: () => void; emptyText?: string }) {
   const total = items.reduce((sum, item) => sum + item.value, 0)
   const circumference = 2 * Math.PI * 58
   let offset = 0
@@ -333,7 +371,7 @@ export function RevenueDonut({ items, label, action }: { items: Item[]; label: s
       <i style={{ backgroundColor: item.color }} />
       <span className="revenue-donut-label"><span>{item.label}</span>{item.detail && <small>{item.detail}</small>}</span>
       <span className="revenue-donut-amount"><strong>{fmt(item.value)}</strong><small>{percentage(item.value, total)}</small></span>
-    </div>) : <p className="parking-empty">Chưa phát sinh miễn / giảm</p>}</div>
+    </div>) : <p className="parking-empty">{emptyText}</p>}</div>
   </div>
 }
 
@@ -343,9 +381,9 @@ export type UnitRevenueItem = {
   subLabel: string
   revenue: number
   paid: number
-  debt: number
-  lost: number
-  onDrill?: (amount: "revenue" | "paid" | "debt" | "lost") => void
+  voucher: number
+  manualVoucher: number
+  onDrill?: (amount: "revenue" | "paid" | "voucher" | "manualVoucher") => void
 }
 
 export type TopSiteItem = {
@@ -369,21 +407,21 @@ export function RevenueUnitRanking({
   const max = Math.max(1, ...items.map((item) => item.revenue))
   return <div className="revenue-unit-panel">
     <div className="revenue-unit-legend">
-      <span><i style={{ backgroundColor: "var(--chart-1)" }} />Đã thu</span>
-      <span><i style={{ backgroundColor: "var(--attention)" }} />Công nợ</span>
-      <span><i style={{ backgroundColor: "var(--destructive)" }} />Thất thu</span>
+      <span><i style={{ backgroundColor: "var(--chart-1)" }} />Thanh toán trực tiếp</span>
+      <span><i style={{ backgroundColor: "var(--attention)" }} />Voucher</span>
+      <span><i style={{ backgroundColor: "var(--chart-5)" }} />Vé âm</span>
     </div>
     <div className="revenue-unit-list">
       {items.map((item) => {
         const share = percentage(item.revenue, totalRevenue)
         const rowWidth = item.revenue > 0 ? Math.max(3, (item.revenue / max) * 100) : 0
-        const denom = Math.max(1, item.paid + item.debt + item.lost)
+        const denom = Math.max(1, item.paid + item.voucher + item.manualVoucher)
         const segs = [
-          { key: "paid" as const, label: "Đã thu", value: item.paid, color: "var(--chart-1)" },
-          { key: "debt" as const, label: "Công nợ", value: item.debt, color: "var(--attention)" },
-          { key: "lost" as const, label: "Thất thu", value: item.lost, color: "var(--destructive)" },
+          { key: "paid" as const, label: "Thanh toán trực tiếp", value: item.paid, color: "var(--chart-1)" },
+          { key: "voucher" as const, label: "Voucher", value: item.voucher, color: "var(--attention)" },
+          { key: "manualVoucher" as const, label: "Vé âm", value: item.manualVoucher, color: "var(--chart-5)" },
         ]
-        const tooltip = `${item.label} · Doanh thu ${money(item.revenue)} (${share}) · Đã thu ${money(item.paid)} · Công nợ ${money(item.debt)} · Thất thu ${money(item.lost)}`
+        const tooltip = `${item.label} · Doanh thu ${money(item.revenue)} (${share}) · Thanh toán trực tiếp ${money(item.paid)} · Voucher ${money(item.voucher)} · Vé âm ${money(item.manualVoucher)}`
         return <div className="revenue-unit-row" key={item.id} title={tooltip}>
           <div className="revenue-unit-top">
             <div className="revenue-unit-name-wrap">
@@ -482,83 +520,6 @@ export function RevenueSourceList({ items, totalRevenue }: { items: SourceBarIte
   </div>
 }
 
-export type DebtDonutItem = {
-  label: string
-  incurred: number
-  paid: number
-  remaining: number
-  color: string
-  onDrill: (measure: "debt" | "debtPaid" | "debtRemaining") => void
-}
-
-export function RevenueDebtDonut({
-  items,
-  totalPaid,
-  totalRemaining,
-  onSelectTotal,
-}: {
-  items: DebtDonutItem[]
-  totalPaid: number
-  totalRemaining: number
-  onSelectTotal: (measure: "debt" | "debtPaid" | "debtRemaining") => void
-}) {
-  const total = items.reduce((sum, item) => sum + item.incurred, 0)
-  if (!items.length || total <= 0) return <div className="parking-empty">Chưa phát sinh công nợ voucher</div>
-  const circumference = 2 * Math.PI * 58
-  let offset = 0
-  return <div className="revenue-debt-donut-block">
-    <div className="revenue-donut-layout revenue-debt-donut-layout">
-      <div className="revenue-donut-wrap">
-        <svg viewBox="0 0 144 144" className="revenue-donut" role="group" aria-label={`Công nợ phát sinh: ${money(total)}`}>
-          <circle cx="72" cy="72" r="58" fill="none" stroke="var(--muted)" strokeWidth="17" />
-          {items.map((item) => {
-            const length = total ? (item.incurred / total) * circumference : 0
-            const start = offset
-            offset += length
-            return length > 0 && <circle key={item.label} cx="72" cy="72" r="58" fill="none" stroke={item.color} strokeWidth="17"
-              strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={-start} transform="rotate(-90 72 72)"
-              role="button" tabIndex={0} aria-label={`${item.label} · ${money(item.incurred)} · ${percentage(item.incurred, total)}`}
-              onClick={() => item.onDrill("debt")} onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") { event.preventDefault(); item.onDrill("debt") }
-              }}><title>{`${item.label} · Phát sinh ${money(item.incurred)} · Còn nợ ${money(item.remaining)}`}</title></circle>
-          })}
-        </svg>
-        <button type="button" className="revenue-donut-total revenue-debt-donut-total" disabled={!total}
-          onClick={() => onSelectTotal("debt")} title={`Phát sinh · ${money(total)}`} aria-label={`Công nợ phát sinh · Tổng ${money(total)}`}>
-          <strong>{compact(total)}</strong><span>Phát sinh (₫)</span>
-        </button>
-      </div>
-      <div className="revenue-donut-legend">
-        {items.map((item) => {
-          const detailParts = [
-            item.remaining > 0 ? `Còn nợ ${compact(item.remaining)}` : "Đã trả đủ",
-            item.paid > 0 && item.remaining > 0 ? `Đã trả ${compact(item.paid)}` : "",
-          ].filter(Boolean).join(" · ")
-          return <button type="button" key={item.label} className="revenue-debt-legend-row"
-            onClick={() => item.onDrill("debt")}
-            title={`${item.label} · Phát sinh ${money(item.incurred)} · ${detailParts}`}
-            aria-label={`${item.label} · Tổng ${money(item.incurred)}`}>
-            <i style={{ backgroundColor: item.color }} />
-            <span className="revenue-donut-label"><span>{item.label}</span><small>{detailParts}</small></span>
-            <span className="revenue-donut-amount"><strong>{fmt(item.incurred)}</strong><small>{percentage(item.incurred, total)}</small></span>
-          </button>
-        })}
-      </div>
-    </div>
-
-    <div className="revenue-debt-status-line">
-      <button type="button" className="revenue-bridge-chip" disabled={!totalPaid} onClick={() => onSelectTotal("debtPaid")}
-        aria-label={`Đã trả · ${money(totalPaid)}`}>
-        <i style={{ backgroundColor: "var(--chart-1)" }} /><span>Đã trả</span><strong>{compact(totalPaid)}</strong>
-      </button>
-      <button type="button" className="revenue-bridge-chip" disabled={!totalRemaining} onClick={() => onSelectTotal("debtRemaining")}
-        aria-label={`Còn nợ · ${money(totalRemaining)}`}>
-        <i style={{ backgroundColor: "var(--attention)" }} /><span>Còn nợ</span><strong>{compact(totalRemaining)}</strong>
-      </button>
-    </div>
-  </div>
-}
-
 export function RevenueShareSummary({
   title, parts, badge,
 }: {
@@ -602,9 +563,276 @@ export type SubDumbbellItem = {
   onDrill: (amount?: string) => void
 }
 
+export type ServiceBreakdownItem = {
+  id: string
+  label: string
+  count: number
+  revenue: number
+  avgPerTrip: number
+  prevRevenue: number
+  color: string
+}
+
+export function RevenueServiceBreakdown({
+  items,
+  totalRevenue,
+  totalCount,
+  overallAvg,
+  prevOverallAvg,
+  prevLabel,
+}: {
+  items: ServiceBreakdownItem[]
+  totalRevenue: number
+  totalCount: number
+  overallAvg: number
+  prevOverallAvg: number
+  prevLabel: string
+}) {
+  const [hovered, setHovered] = useState<number | null>(null)
+  if (!items.length || totalRevenue <= 0) return <div className="parking-empty">Chưa có dữ liệu doanh thu dịch vụ</div>
+
+  const avgDelta = prevOverallAvg > 0 ? periodDelta(overallAvg, prevOverallAvg, "revenue") : null
+  const shares = items.map((item) => ({
+    item,
+    revShare: totalRevenue > 0 ? (item.revenue / totalRevenue) * 100 : 0,
+    cntShare: totalCount > 0 ? (item.count / totalCount) * 100 : 0,
+  }))
+  const maxShare = Math.max(1, ...shares.flatMap((entry) => [entry.revShare, entry.cntShare]))
+  const pctMax = maxShare <= 28 ? 30 : maxShare <= 55 ? 60 : maxShare <= 76 ? 80 : 100
+  const pctTicks =
+    pctMax === 30
+      ? [0, 10, 20, 30]
+      : pctMax === 60
+        ? [0, 20, 40, 60]
+        : pctMax === 80
+          ? [0, 20, 40, 60, 80]
+          : [0, 25, 50, 75, 100]
+
+  const maxArpu = Math.max(0, ...items.map((item) => item.avgPerTrip))
+  const { yMax: arpuMax, ticks: arpuTicks } = niceAxis(maxArpu)
+
+  const W = 540
+  const H = 192
+  const padL = 38
+  const padR = 48
+  const padT = 22
+  const padB = 8
+  const plotW = W - padL - padR
+  const plotH = H - padT - padB
+  const baseY = padT + plotH
+  const slotW = plotW / items.length
+  const barW = Math.min(24, Math.max(12, slotW * 0.24))
+  const barGap = Math.min(6, Math.max(3, barW * 0.2))
+  const shortServiceLabel = (label: string) => label.replace(" thuê bao (phát sinh phí)", " TB (PS)")
+
+  const plotted = shares.map((entry, idx) => {
+    const cx = padL + (idx + 0.5) * slotW
+    const revRawH = (entry.revShare / pctMax) * plotH
+    const cntRawH = (entry.cntShare / pctMax) * plotH
+    const revH = entry.item.revenue > 0 ? Math.max(2, revRawH) : 0
+    const cntH = entry.item.count > 0 ? Math.max(2, cntRawH) : 0
+    const arpuY = arpuMax > 0 ? baseY - (entry.item.avgPerTrip / arpuMax) * plotH : baseY
+    return {
+      ...entry,
+      idx,
+      cx,
+      revX: cx - barGap / 2 - barW,
+      revY: baseY - revH,
+      revH,
+      cntX: cx + barGap / 2,
+      cntY: baseY - cntH,
+      cntH,
+      arpuY,
+    }
+  })
+
+  const arpuPath = plotted.length > 1 ? monotonePath(plotted.map((point) => ({ x: point.cx, y: point.arpuY })), padT, baseY) : ""
+  const active = hovered !== null ? plotted[hovered] : null
+  const activeDelta = active ? periodDelta(active.item.revenue, active.item.prevRevenue, "revenue") : null
+
+  return <div className="revenue-service-panel" onMouseLeave={() => setHovered(null)}>
+    <div className="revenue-service-summary">
+      <div className="revenue-service-avg">
+        <span>Phí bình quân chung</span>
+        <strong>{money(overallAvg)}<small>/lượt</small></strong>
+        {avgDelta && <span className={`revenue-delta-pill is-${avgDelta.tone}`} title={`Kỳ trước (${prevLabel}): ${money(prevOverallAvg)}/lượt`}>
+          {avgDelta.direction === "up" ? "▲ " : avgDelta.direction === "down" ? "▼ " : ""}{avgDelta.label}
+        </span>}
+      </div>
+      <div className="revenue-service-legend">
+        <span><i style={{ backgroundColor: "var(--chart-1)" }} />% Doanh thu</span>
+        <span><i style={{ backgroundColor: "var(--chart-3)" }} />% Lượt tính phí</span>
+        <span><i className="is-arpu-line" />Phí TB/lượt</span>
+      </div>
+    </div>
+
+    <div className="revenue-combo-stage">
+      <svg viewBox={`0 0 ${W} ${H}`} className="revenue-combo-svg" role="img" aria-label="Biểu đồ kết hợp cơ cấu doanh thu, lượt tính phí và phí trung bình mỗi lượt">
+        {pctTicks.map((tick) => {
+          const y = baseY - (tick / pctMax) * plotH
+          const isZero = tick === 0
+          return <g key={tick}>
+            <line x1={padL} y1={y} x2={W - padR} y2={y}
+              stroke={isZero ? "var(--input)" : "var(--border)"} strokeWidth="1"
+              strokeDasharray={isZero ? undefined : "3 3"} />
+            <text x={padL - 8} y={y + 3.5} textAnchor="end" className="revenue-axis-label">{tick}%</text>
+          </g>
+        })}
+
+        {arpuTicks.map((tick) => {
+          const y = arpuMax > 0 ? baseY - (tick / arpuMax) * plotH : baseY
+          return <text key={tick} x={W - padR + 8} y={y + 3.5} textAnchor="start" className="revenue-axis-label revenue-combo-axis-right">
+            {axisTick(tick)}
+          </text>
+        })}
+
+        {plotted.map((point) => {
+          const isHovered = hovered === point.idx
+          return <g key={point.item.id}>
+            {isHovered && (
+              <rect
+                x={padL + point.idx * slotW + 2}
+                y={padT - 6}
+                width={Math.max(0, slotW - 4)}
+                height={plotH + 6}
+                rx={6}
+                className="revenue-combo-slot-highlight"
+              />
+            )}
+            <rect
+              className="revenue-combo-bar"
+              x={point.revX}
+              y={point.revY}
+              width={barW}
+              height={point.revH}
+              rx={3}
+              fill="var(--chart-1)"
+              opacity={hovered !== null && !isHovered ? 0.55 : 0.92}
+            />
+            <rect
+              className="revenue-combo-bar"
+              x={point.cntX}
+              y={point.cntY}
+              width={barW}
+              height={point.cntH}
+              rx={3}
+              fill="var(--chart-3)"
+              opacity={hovered !== null && !isHovered ? 0.55 : 0.92}
+            />
+          </g>
+        })}
+
+        {arpuPath && (
+          <path
+            className="revenue-combo-line"
+            d={arpuPath}
+            fill="none"
+            stroke="var(--chart-2)"
+            strokeWidth={2.4}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+
+        {plotted.map((point) => {
+          const isHovered = hovered === point.idx
+          const showTag = items.length <= 4 || isHovered
+          return <g key={`${point.item.id}-dot`}>
+            <circle
+              className="revenue-combo-dot"
+              cx={point.cx}
+              cy={point.arpuY}
+              r={isHovered ? 5.2 : 4}
+              fill="var(--background)"
+              stroke="var(--chart-2)"
+              strokeWidth={2.4}
+            />
+            {showTag && (
+              <text
+                className="revenue-combo-arpu-tag"
+                x={point.cx}
+                y={Math.max(11, point.arpuY - 8)}
+                textAnchor="middle"
+              >
+                {axisTick(point.item.avgPerTrip)}
+              </text>
+            )}
+            <rect
+              x={padL + point.idx * slotW}
+              y={padT - 8}
+              width={slotW}
+              height={plotH + 12}
+              fill="transparent"
+              style={{ cursor: "pointer" }}
+              onMouseEnter={() => setHovered(point.idx)}
+              onFocus={() => setHovered(point.idx)}
+            />
+          </g>
+        })}
+      </svg>
+
+      {active && (
+        <div
+          className="revenue-combo-tooltip"
+          style={hovered !== null && hovered >= items.length / 2 ? { left: "10px", right: "auto" } : { right: "10px", left: "auto" }}
+          role="status"
+        >
+          <div className="revenue-tooltip-head">
+            <span>{active.item.label}</span>
+            <strong>{money(active.item.revenue)}</strong>
+          </div>
+          <div className="revenue-tooltip-rows">
+            <div>
+              <span><i style={{ backgroundColor: "var(--chart-1)" }} />Tỷ trọng doanh thu</span>
+              <strong>{percentage(active.item.revenue, totalRevenue)}</strong>
+            </div>
+            <div>
+              <span><i style={{ backgroundColor: "var(--chart-3)" }} />Lượt tính phí ({percentage(active.item.count, totalCount)})</span>
+              <strong>{fmt(active.item.count)} lượt</strong>
+            </div>
+            <div>
+              <span><i style={{ backgroundColor: "var(--chart-2)" }} />Phí TB / lượt</span>
+              <strong>{fmt(active.item.avgPerTrip)} ₫/lượt</strong>
+            </div>
+          </div>
+          <div className="revenue-tooltip-compare">
+            <span>Kỳ trước ({prevLabel})</span>
+            <strong>
+              {money(active.item.prevRevenue)}
+              {activeDelta ? ` (${activeDelta.direction === "up" ? "▲ " : activeDelta.direction === "down" ? "▼ " : ""}${activeDelta.label})` : ""}
+            </strong>
+          </div>
+        </div>
+      )}
+
+      <div
+        className="revenue-combo-xaxis"
+        style={{
+          gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))`,
+          paddingLeft: `${(padL / W) * 100}%`,
+          paddingRight: `${(padR / W) * 100}%`,
+        }}
+      >
+        {plotted.map((point) => (
+          <div
+            key={point.item.id}
+            className={hovered === point.idx ? "revenue-combo-xitem is-hovered" : "revenue-combo-xitem"}
+            title={point.item.label}
+            onMouseEnter={() => setHovered(point.idx)}
+          >
+            <strong>{shortServiceLabel(point.item.label)}</strong>
+            <span>{compact(point.item.revenue)}</span>
+            <small>{fmt(point.item.avgPerTrip)} ₫/lượt</small>
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+}
+
 export function RevenueSubDumbbell({ items }: { items: SubDumbbellItem[] }) {
   const [hovered, setHovered] = useState<number | null>(null)
-  if (!items.length) return <div className="parking-empty">Chưa có dữ liệu hợp đồng thuê bao từ SAP</div>
+  if (!items.length) return <div className="parking-empty">Chưa có dữ liệu hợp đồng thuê bao tích hợp từ SAP về TGX</div>
 
   const maxVal = Math.max(0, ...items.map((item) => item.gross))
   const { yMax: xMax, ticks } = niceAxis(maxVal)

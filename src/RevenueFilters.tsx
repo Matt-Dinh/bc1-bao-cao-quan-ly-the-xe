@@ -192,7 +192,6 @@ export default function RevenueFilters({
           (item) => fieldOptions[key as keyof typeof fieldOptions]?.find((option) => option.value === item)?.label || item,
         )
 
-  const debtHistory = screen === "revenue-debt" && params.get("tab") === "history"
   const voucherTab = params.get("voucherTab") || "sources"
   const configuration = screen === "revenue-policies"
   const isRevenueReport = screen === "revenue-report"
@@ -200,11 +199,9 @@ export default function RevenueFilters({
   const lockedEstateName = access.estate
     ? permitted.find((item) => item.id === access.estate)?.name ?? access.estate
     : ""
-  const showSite = (screen !== "revenue-voucher" || voucherTab !== "units") && !debtHistory
+  const showSite = screen !== "revenue-voucher" || voucherTab !== "units"
   const showVehicle = showSite && !history && !(screen === "revenue-voucher" && ["sources", "report"].includes(voucherTab))
-  const showPeriod =
-    !configuration &&
-    (screen === "revenue-voucher" ? voucherTab !== "units" : screen !== "revenue-debt" || params.get("debtPeriod") === "1")
+  const showPeriod = !configuration && (screen !== "revenue-voucher" || voucherTab !== "units")
   const isReportBar = screen === "revenue-report" || (screen === "revenue-voucher" && voucherTab === "report")
   const showSearch = screen !== "revenue-report" && !(screen === "revenue-voucher" && voucherTab === "report")
 
@@ -268,11 +265,9 @@ export default function RevenueFilters({
         ? "Tìm số phiếu, khách thuê bao, mã thẻ"
         : screen === "revenue-voucher"
           ? "Tìm mã voucher, nguồn phát hành, đơn vị"
-          : screen === "revenue-debt"
-            ? "Tìm đơn vị hoặc số chứng từ"
-            : screen === "revenue-policies"
-              ? "Tìm mã hoặc tên chính sách"
-              : "Tìm mã lượt, biển số, thẻ, vé, giao dịch, voucher"
+          : screen === "revenue-policies"
+            ? "Tìm mã hoặc tên chính sách"
+            : "Tìm mã lượt, biển số, thẻ, vé, giao dịch, voucher"
 
   const periodLabel =
     screen === "revenue-report"
@@ -281,13 +276,11 @@ export default function RevenueFilters({
         ? "Ngày lập"
         : screen === "revenue-paper"
           ? "Thời điểm nhập"
-          : screen === "revenue-debt"
-            ? "Kỳ phát sinh"
-            : screen === "revenue-voucher"
-              ? voucherTab === "sources"
-                ? "Ngày phát hành"
-                : "Kỳ báo cáo sử dụng"
-              : "Khoảng ngày tra cứu"
+          : screen === "revenue-voucher"
+            ? voucherTab === "sources"
+              ? "Ngày phát hành"
+              : "Kỳ báo cáo sử dụng"
+            : "Khoảng ngày tra cứu"
 
   const presets = standardPeriodPresets(cutoff)
   const chips: VPActiveFilterChip[] = [
@@ -360,21 +353,6 @@ export default function RevenueFilters({
           label: "Trạng thái voucher",
           values: revenueValues(params.get("voucherStatus")!),
         }]
-      : []),
-    ...(screen === "revenue-debt" && params.get("unitType")
-      ? [{ key: "unitType", label: "Loại đơn vị", values: revenueValues(params.get("unitType")!) }]
-      : []),
-    ...(screen === "revenue-debt" && params.get("unit")
-      ? [{
-          key: "unit",
-          label: "Đơn vị nhận voucher",
-          values: revenueValues(params.get("unit")!).map(
-            (id) => units.find((u) => u.id === id)?.name || id,
-          ),
-        }]
-      : []),
-    ...(screen === "revenue-debt" && !debtHistory && params.get("condition")
-      ? [{ key: "condition", label: "Tình trạng công nợ", values: revenueValues(params.get("condition")!) }]
       : []),
     ...(screen === "revenue-paper" && params.get("inputStatus")
       ? [{ key: "inputStatus", label: "Trạng thái lần nhập", values: revenueValues(params.get("inputStatus")!) }]
@@ -582,25 +560,6 @@ export default function RevenueFilters({
                           ],
                     )
                   : null}
-              </>
-            ) : null}
-            {screen === "revenue-debt" ? (
-              <>
-                {multi("Loại đơn vị", "unitType", "Tất cả loại đơn vị", unitTypes)}
-                {multi(
-                  "Đơn vị nhận voucher",
-                  "unit",
-                  "Tất cả đơn vị nhận",
-                  units.map((unit) => ({ value: unit.id, label: unit.name })),
-                )}
-                {!debtHistory ? (
-                  <VPChipMultiSelect
-                    label="Tình trạng công nợ"
-                    value={revenueValues(form.condition || "")}
-                    options={["Còn nợ", "Đã trả hết"]}
-                    onChange={(values) => change({ condition: values.join("|") })}
-                  />
-                ) : null}
               </>
             ) : null}
             {screen === "revenue-paper" ? (

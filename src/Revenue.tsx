@@ -12,7 +12,7 @@ import RevenueDashboard from "./RevenueDashboard"
 import type { RevenueNavigate } from "./RevenueDashboard"
 import RevenueFilters from "./RevenueFilters"
 import { isNonTripSourceFilter } from "./revenue-lookup"
-import { RevenueClose, RevenueDebt } from "./RevenueOperations"
+import { RevenueClose } from "./RevenueOperations"
 import VoucherManagement from "./VoucherManagement"
 import { voucherPage } from "./voucher-navigation"
 import { revenueMatches, revenueValues } from "./revenue-filter-values"
@@ -105,8 +105,8 @@ export default function Revenue({ screen, params, access, model, state, save, up
     return () => window.clearTimeout(timer)
   }, [state, trips, settings, incidents, denied, needsLedger, attempt])
   const ledger = loaded?.rows ?? []
-  const error = ["revenue-policies", "revenue-voucher", "revenue-close"].includes(screen) || (screen === "revenue-debt" && params.get("debtPeriod") !== "1") ? "" : revenuePeriodError(filter, filterCutoff)
-  const limited = ["revenue-report", "revenue-debt"].includes(screen)
+  const error = ["revenue-policies", "revenue-voucher", "revenue-close"].includes(screen) ? "" : revenuePeriodError(filter, filterCutoff)
+  const limited = screen === "revenue-report"
   const menu = revenueMenus.find((item) => item.id === screen)!
   const voucherEditId = screen === "revenue-voucher" ? params.get("voucherEdit") : null
   const merchantEditId = screen === "revenue-voucher" ? params.get("merchantEdit") : null
@@ -168,7 +168,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
       {screen === "revenue-close" && <div ref={setCloseActions} className="parking-actions op-heading-actions" />}
       {screen === "revenue-voucher" && <div ref={setVoucherActions} className="op-heading-actions voucher-heading-actions" />}
       {screen === "revenue-policies" && <div ref={setConfigActions} className="parking-actions op-heading-actions" />}
-      {origin && ["revenue-close", "revenue-debt"].includes(screen) && <Button onClick={() => {
+      {origin && screen === "revenue-close" && <Button onClick={() => {
         const old = new URLSearchParams(origin)
         const target = old.get("module")
         old.delete("module")
@@ -188,7 +188,6 @@ export default function Revenue({ screen, params, access, model, state, save, up
         exportAction={(action) => reportActions ? createPortal(action, reportActions) : null} />}
       {screen === "revenue-close" && <RevenueClose {...operationProps}
         headerActions={(actions) => closeActions ? createPortal(actions, closeActions) : null} />}
-      {screen === "revenue-debt" && <RevenueDebt {...operationProps} />}
       {screen === "revenue-voucher" && <VoucherManagement access={access} params={params} update={update} exportFile={exportFile} actor={actor} notify={notify} onDirty={onDirty}
         openParking={openParking}
         headerBack={(back) => voucherBack ? createPortal(back, voucherBack) : null}

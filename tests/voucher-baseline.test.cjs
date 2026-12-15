@@ -321,7 +321,6 @@ test("Voucher has five sidebar entries with Tạo voucher first; debt links stay
       canBrowse: true,
       params: new URLSearchParams(),
       open() {},
-      debt: { active: false, open() {} },
     }),
   )
   for (const label of ["Tạo voucher", "Quản lý voucher hoá đơn", "Quản lý gian hàng", "Lịch sử voucher", "Báo cáo voucher"]) {
@@ -330,5 +329,5 @@ test("Voucher has five sidebar entries with Tạo voucher first; debt links stay
   assert.ok(!html.includes("Công nợ voucher"))
   const module = fs.readFileSync(path.resolve(__dirname, "../src/Revenue.tsx"), "utf8")
   assert.ok(module.includes("<VoucherManagement access={access}"))
-  assert.ok(module.includes('screen === "revenue-debt" && <RevenueDebt'))
+  assert.ok(!module.includes("revenue-debt"))
 })
