@@ -68,7 +68,7 @@ export function RevenueTripEditor({ existing, pendingTrips = [], access, state, 
     !candidates.tooShort && (!search.trim() || searchTrips(row, search))).slice(0, 20)
   const choices = chooseAction === "exit" ? exitCandidates : entryCandidates
   const estate = siteById(trip?.site ?? "")?.estate ?? ""
-  const day = trip?.exited != null ? revenueDay(trip.exited, estate, state) : ""
+  const day = trip?.exited != null ? revenueDay(trip.exited, estate, settings, trip.site) : ""
   const shift = trip && day ? revenueShifts(trip.site, day, settings, state).find((shift) =>
     shift.parts.some((part) => trip.exited! >= part.from && trip.exited! < part.until)) : undefined
   const locked = !!shift && (!!state.closes[shift.id] || !!state.periods[`${estate}/${day.slice(0, 7)}`])

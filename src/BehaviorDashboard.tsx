@@ -9,7 +9,6 @@ import type { BehaviorData, EventSummary } from "./behavior-model"
 import { behaviorSections } from "./behavior-routes"
 import type { BehaviorSection } from "./behavior-routes"
 import { Count, decimal, includesEvent, percent } from "./BehaviorTables"
-import type { Drill } from "./BehaviorTables"
 
 type OpenSection = (section: BehaviorSection) => void
 
@@ -35,8 +34,8 @@ function ChartCard({ section, title, note, icon, tools, open, children }: {
 const length = (value: number, max: number) => `${value / Math.max(1, max) * 100}%`
 const shortDate = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}`
 
-function ArrivalTrend({ visits, scale, drill }: {
-  visits: { day: string; kind: string; count: number; event: number }[]; scale: number; drill: Drill
+function ArrivalTrend({ visits, scale }: {
+  visits: { day: string; kind: string; count: number; event: number }[]; scale: number
 }) {
   const [active, setActive] = useState<string | null>(null)
   const selected = visits.find(({ day }) => day === active)
@@ -56,7 +55,7 @@ function ArrivalTrend({ visits, scale, drill }: {
         <span>{weekdays[weekday(selected.day)]} · {selected.kind}</span>
         <span>{fmt(selected.count)} lượt đến</span>
         {selected.event > 0 && <span className="behavior-trend-event">{fmt(selected.event)} lượt thuộc sự kiện</span>}
-      </> : <span>Rê chuột hoặc chọn điểm để xem lượt đến theo ngày</span>}
+      </> : <span>Rê chuột vào điểm để xem lượt đến theo ngày</span>}
     </div>
     <svg viewBox={`0 0 ${width} ${height}`} className="behavior-trend-svg" role="group" aria-label="Xu hướng lượt đến theo ngày">
       {visits.map(({ day, kind }, i) => kind === "Ngày thường" ? null : (
@@ -80,7 +79,6 @@ function ArrivalTrend({ visits, scale, drill }: {
       {index >= 0 && <line x1={x(index)} x2={x(index)} y1={top} y2={bottom} className="behavior-trend-crosshair" />}
       {visits.map(({ day, kind, count, event }, i) => {
         const label = `${date(day)} (${kind}) · ${fmt(count)} lượt · ${fmt(event)} thuộc sự kiện`
-        const action = () => { if (count) drill(`Lượt đến ngày ${date(day)}`, { start: day, end: day }) }
         return <g key={day}>
           <circle cx={x(i)} cy={y(count)} r={day === active ? 5 : event ? 4 : 2.5}
             fill={event ? "var(--chart-3)" : "var(--background)"} stroke={event ? "var(--chart-3)" : "var(--chart-1)"} strokeWidth="1.8" pointerEvents="none" />
@@ -88,9 +86,8 @@ function ArrivalTrend({ visits, scale, drill }: {
             <text x={x(i)} y={height - 5} textAnchor="middle" aria-hidden="true">{shortDate(day)}</text>}
           <rect x={x(i) - (i ? (x(i) - x(i - 1)) / 2 : 8)} y={top} height={bottom - top + 8}
             width={step}
-            fill="transparent" role="button" tabIndex={0} aria-disabled={!count} aria-label={label}
-            className="behavior-trend-hit" onMouseEnter={() => setActive(day)} onFocus={() => setActive(day)}
-            onClick={action} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); action() } }}>
+            fill="transparent" tabIndex={0} aria-label={label}
+            className="behavior-trend-hit" onMouseEnter={() => setActive(day)} onFocus={() => setActive(day)}>
             <title>{label}</title>
           </rect>
         </g>
@@ -148,7 +145,6 @@ export default function BehaviorDashboard({
   eventType,
   onEventType,
   onlyBicycle,
-  drill,
   open,
 }: {
   data: BehaviorData
@@ -157,7 +153,6 @@ export default function BehaviorDashboard({
   eventType: string
   onEventType: (value: string) => void
   onlyBicycle: boolean
-  drill: Drill
   open: OpenSection
 }) {
   const stats = useMemo(() => arrivalStats(data.arrivals), [data.arrivals])
@@ -177,7 +172,7 @@ export default function BehaviorDashboard({
   const maxEvent = Math.max(1, ...topEvents.flatMap(({ rows, expected }) => [rows.length, expected ?? 0]))
   const kpis = [
     { label: "Lượt đến", icon: <CarFront size={16} />, value: fmt(stats.count), note: `${fmt(stats.exited)} lượt đã ra`,
-      action: () => drill("Lượt đến"), disabled: !stats.count },
+      action: () => open("time"), disabled: false },
     { label: "Lưu trú trung bình", icon: <Clock3 size={16} />, value: stats.average === null ? "—" : `${fmt(stats.average)} phút`,
       note: `Trên ${fmt(stats.n)} lượt có lưu trú`, action: () => open("arrivals"), disabled: false },
     { label: "Lượt thuộc sự kiện", icon: <CalendarDays size={16} />, value: fmt(eventArrivals),
@@ -200,13 +195,13 @@ export default function BehaviorDashboard({
     <div className="parking-chart-layout behavior-dashboard">
       <ChartCard section="time" title="Lượt đến theo ngày" icon={<ChartNoAxesCombined size={16} />}
         note={stats.count ? `Giờ vào cao điểm ${stats.peakIn}` : undefined} open={open}>
-        {stats.count ? <ArrivalTrend visits={visits} scale={dayScale} drill={drill} />
+        {stats.count ? <ArrivalTrend visits={visits} scale={dayScale} />
           : <p className="parking-empty">Không có lượt đến trong kỳ.</p>}
       </ChartCard>
       <ChartCard section="arrivals" title="Phân bố thời gian lưu trú" icon={<Clock3 size={16} />}
         note={stats.median === null ? undefined : `Trung vị ${fmt(stats.median)} phút · ${fmt(stats.n)} lượt hợp lệ`} open={open}>
         {stats.n ? <div className="behavior-bars">
-          {dwell.map(({ band, count }, bandIndex) => {
+          {dwell.map(({ band, count }) => {
             const isPeak = count > 0 && count === maxDwell
             return <div className={`behavior-bar-row${isPeak ? " peak" : ""}`} key={band[0]}>
               <span>{band[2]}</span>
@@ -214,8 +209,7 @@ export default function BehaviorDashboard({
                 <i className="behavior-series-base" style={{ width: length(count, maxDwell) }} />
               </span>
               <span className="behavior-bar-value">
-                <Count n={count} label={band[2]} drill={drill}
-                  patch={{ bDuration: String(bandIndex) }} />
+                <Count n={count} />
                 <small>{percent(proportion(count, stats.n))}</small>
               </span>
             </div>
@@ -245,7 +239,7 @@ export default function BehaviorDashboard({
                   {expected !== null && <b style={{ left: length(expected, maxEvent) }} />}
                 </div>
                 <span className="behavior-stacked">
-                  <Count n={rows.length} label={event.name} drill={drill} patch={{ bEvent: event.id }} />
+                  <Count n={rows.length} />
                   <small className={toneClass}>
                     {gain === null
                       ? "Chưa đủ dữ liệu"

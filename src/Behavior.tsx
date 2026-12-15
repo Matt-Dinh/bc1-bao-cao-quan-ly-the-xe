@@ -4,7 +4,7 @@ import { date, fmt } from "./data"
 import { Button, Field, Heading, Overlay, Select } from "./ui"
 import { TextLink } from "./parking-ui"
 import type { ExportParking, UpdateParams } from "./parking-ui"
-import { allowedSites, canOpen, parkingGroups, parkingVehicles, shiftDay, siteById, vnToday } from "./parking-model"
+import { allowedSites, parkingGroups, parkingVehicles, shiftDay, siteById, vnToday } from "./parking-model"
 import type { ParkingAccess, Trip } from "./parking-model"
 import { tripLookupValue, tripLookupValues } from "./parking-lookup"
 import {
@@ -16,7 +16,6 @@ import { behaviorReportInputs } from "./behavior-lookup"
 import { behaviorConfig, behaviorReport, behaviorSections, behaviorTitle, readBehaviorSection } from "./behavior-routes"
 import type { BehaviorScreen, BehaviorSection } from "./behavior-routes"
 import { ArrivalsReport, ReturningReport, TimeReport } from "./BehaviorTables"
-import type { Drill } from "./BehaviorTables"
 import { EventDetail, EventsReport, PlateList } from "./BehaviorDetails"
 import BehaviorConfiguration from "./BehaviorConfiguration"
 import BehaviorDashboard from "./BehaviorDashboard"
@@ -53,7 +52,6 @@ type Props = {
   model: ReturnType<typeof useParking>
   tripUpdates?: Trip[]
   update: UpdateParams
-  openTrips: (patch: Record<string, string | null>) => void
   manageEvent: (id: string, origin: string) => void
   backToReport: (origin: string) => void
   notify: (message: string) => void
@@ -76,7 +74,7 @@ function Denied() {
   return <div className="parking-banner error" role="alert"><ShieldAlert size={17} />Bạn không có quyền truy cập trang này.</div>
 }
 
-function BehaviorReport({ access, params, model, tripUpdates, update, openTrips, manageEvent, notify }: Props) {
+function BehaviorReport({ access, params, model, tripUpdates, update, manageEvent, notify }: Props) {
   const yesterday = shiftDay(vnToday(), -1)
   const { cutoff } = model
   const section = readBehaviorSection(params.get("behaviorSection"))
@@ -146,34 +144,6 @@ function BehaviorReport({ access, params, model, tripUpdates, update, openTrips,
       vehicle: tripLookupValue(filters.vehicles), group: tripLookupValue(filters.guests) ?? "",
       behaviorRun: "1", eventDetail: null, behaviorSection: null })
     setAttempt((value) => value + 1)
-  }
-  const drill: Drill = (label, patch = {}) => {
-    if (!canOpen(access, "parking-trips")) { notify("Bạn không có quyền tra cứu lượt xe."); return }
-    const origin = new URLSearchParams(params)
-    origin.delete("module")
-    const effectiveEstates = patch.estate ? patch.estate.split("|").filter(Boolean) : applied.estates
-    const scopedSites = patch.site !== undefined
-      ? patch.site
-      : tripLookupValue(applied.sites.filter((id) => !effectiveEstates.length || effectiveEstates.includes(siteById(id)?.estate ?? "")))
-    const drillStart = applied.start > statsCutoff ? statsCutoff : applied.start
-    const target: Record<string, string | null> = {
-      originScreen: behaviorReport,
-      origin: origin.toString(),
-      start: drillStart,
-      end: statsCutoff,
-      tripMode: "incoming",
-      bContext: label,
-      bCutoff: cutoff,
-    }
-    const conditions: Record<string, string | null | undefined> = {
-      estate: tripLookupValue(applied.estates),
-      site: scopedSites,
-      vehicle: tripLookupValue(applied.vehicles),
-      group: tripLookupValue(applied.guests),
-      ...patch,
-    }
-    for (const [name, value] of Object.entries(conditions)) if (value) target[name] = value
-    openTrips(target)
   }
   const exportFile: ExportParking = (name, make, count) => {
     if (!canExportBehavior(access) || name === "DanhSachBienSo" && !canSeePlates(access)) return
@@ -361,7 +331,6 @@ function BehaviorReport({ access, params, model, tripUpdates, update, openTrips,
             eventType={eventTypesApplied.length === 1 ? eventTypesApplied[0] : ""}
             onEventType={(value) => update({ eventType: value || null })}
             onlyBicycle={applied.vehicles.length === 1 && applied.vehicles[0] === "Xe đạp"}
-            drill={drill}
             open={openSection}
           />
         </>}
@@ -378,10 +347,10 @@ function BehaviorReport({ access, params, model, tripUpdates, update, openTrips,
           <Field label="Tách theo"><Select aria-label="Tách theo" value={params.get("split") ?? splitOptions[0]}
             options={splitOptions} onChange={(e) => update({ split: e.target.value })} /></Field>
         </div>
-        <ArrivalsReport data={data} total={total} guests={applied.guests} drill={drill}
+        <ArrivalsReport data={data} total={total} guests={applied.guests}
           classification={params.get("classify")} split={params.get("split")} />
       </>}
-      {section === "time" && <TimeReport data={data} total={total} drill={drill}
+      {section === "time" && <TimeReport data={data} total={total}
         view={params.get("timeView")} average={params.get("timeAverage") === "1"} change={update} />}
       {section === "events" && <>
         <div className="mb-4">
@@ -395,14 +364,14 @@ function BehaviorReport({ access, params, model, tripUpdates, update, openTrips,
             }}
           />
         </div>
-        <EventsReport summaries={visibleEvents} total={total} drill={drill} open={(id) => update({ eventDetail: id })} />
+        <EventsReport summaries={visibleEvents} total={total} open={(id) => update({ eventDetail: id })} />
       </>}
-      {section === "returning" && <ReturningReport data={data} total={total} drill={drill} open={openPlates} />}
+      {section === "returning" && <ReturningReport data={data} total={total} open={openPlates} />}
     </Overlay>}
     {event && <EventDetail key={event.event.id} summary={event} close={() => update({ eventDetail: null })}
-      manage={canEditEvent(access) ? () => manageEvent(event.event.id, params.toString()) : undefined} drill={drill} />}
+      manage={canEditEvent(access) ? () => manageEvent(event.event.id, params.toString()) : undefined} />}
     {plates && !denied && canSeePlates(access) && <PlateList title={plates.title} items={plates.rows} close={() => setPlates(null)}
-      drill={drill} exportFile={canExportBehavior(access) ? exportFile : undefined} />}
+      exportFile={canExportBehavior(access) ? exportFile : undefined} />}
     <footer className="page-footer"><span>VParking CMS · {behaviorTitle}</span><span>Dữ liệu minh họa · GMT+7</span></footer>
   </div>
 }

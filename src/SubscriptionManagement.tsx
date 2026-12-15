@@ -57,6 +57,7 @@ import {
   vehicles,
 } from "./data"
 import type { Card } from "./data"
+import { cardRegionOptions, regionName, siteRegionCode } from "./card-regions"
 import type { OperationState } from "./operations-model"
 import { parkingRoles } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
@@ -228,6 +229,7 @@ const anyOf = (chosen: readonly string[], value: string) =>
 const emptyFilters = {
   search: "",
   estate: [] as string[],
+  regionCodes: [] as string[],
   status: [] as string[],
   kind: [] as string[],
   vehicleChoices: [] as string[],
@@ -350,6 +352,7 @@ export default function SubscriptionManagement({
   screen,
   state,
   access,
+  parkingLots,
   onChange,
   onNavigate,
   onCard,
@@ -361,6 +364,7 @@ export default function SubscriptionManagement({
   screen: ManagementScreen
   state: OperationState
   access?: ParkingAccess
+  parkingLots?: readonly { id: string; name: string; estateId: string; regionCode?: string }[]
   onChange: (next: OperationState) => void
   onNavigate: (screen: ManagementScreen, focus?: string) => void
   onCard: (card: Card, subscriberId: string) => void
@@ -400,17 +404,20 @@ export default function SubscriptionManagement({
   )
   const [search, setSearch] = useState("")
   const [estate, setEstate] = useState<string[]>([])
+  const [regionCodes, setRegionCodes] = useState<string[]>([])
   const [status, setStatus] = useState<string[]>([])
   const [kind, setKind] = useState<string[]>([])
   const [vehicleChoices, setVehicleChoices] = useState<string[]>([])
   const [issuance, setIssuance] = useState<string[]>([])
   const [park, setPark] = useState<string[]>([])
+  const [scopeNotice, setScopeNotice] = useState("")
   const [extraFilters, setExtraFilters] = useState(emptyExtraFilters)
   const [appliedFilters, setAppliedFilters] = useState(emptyFilters)
   const [filterOpen, setFilterOpen] = useState(false)
   const draftFilters = {
     search,
     estate,
+    regionCodes,
     status,
     kind,
     vehicleChoices,
@@ -420,11 +427,13 @@ export default function SubscriptionManagement({
   }
   function syncDraftFromApplied() {
     setEstate(appliedFilters.estate)
+    setRegionCodes(appliedFilters.regionCodes)
     setStatus(appliedFilters.status)
     setKind(appliedFilters.kind)
     setVehicleChoices(appliedFilters.vehicleChoices)
     setIssuance(appliedFilters.issuance)
     setPark(appliedFilters.park)
+    setScopeNotice("")
     setExtraFilters({
       customerStatus: appliedFilters.customerStatus,
       customerFace: appliedFilters.customerFace,
@@ -438,11 +447,13 @@ export default function SubscriptionManagement({
   }
   function resetSheetDraft() {
     setEstate([])
+    setRegionCodes([])
     setStatus([])
     setKind([])
     setVehicleChoices([])
     setIssuance([])
     setPark([])
+    setScopeNotice("")
     setExtraFilters(emptyExtraFilters)
   }
   const [page, setPage] = useState(1)
@@ -499,11 +510,13 @@ export default function SubscriptionManagement({
     setAppliedFilters(emptyFilters)
     setExtraFilters(emptyExtraFilters)
     setEstate([])
+    setRegionCodes([])
     setStatus([])
     setKind([])
     setVehicleChoices([])
     setIssuance([])
     setPark([])
+    setScopeNotice("")
     setPage(1)
     setPageSize(20)
     setSubscriptionSort(null)
@@ -996,11 +1009,32 @@ export default function SubscriptionManagement({
     setIssuance([])
     setSearch("")
     setEstate([])
+    setRegionCodes([])
     setStatus([])
     setKind([])
     setVehicleChoices([])
     setPark([])
+    setScopeNotice("")
     setRelated(null)
+  }
+  const effectiveDraftEstates =
+    screen === "customers" && customerPerms.scopedEstate
+      ? [customerPerms.scopedEstate]
+      : estate
+  const parksForScope = (
+    nextEstates: readonly string[],
+    nextRegions: readonly string[],
+  ) =>
+    managementParks.filter(
+      (row) =>
+        (!nextEstates.length || nextEstates.includes(row.estate)) &&
+        (!nextRegions.length ||
+          nextRegions.includes(siteRegionCode(row.id, parkingLots))),
+    )
+  const parkOptionLabel = (row: (typeof managementParks)[number]) => {
+    const live = parkingLots?.find((l) => l.id === row.id)
+    const company = estates.find((e) => e.id === row.estate)
+    return live ? `${live.name} · ${company?.short || row.estate}` : row.label
   }
   const subscriberRows = state.subscriptions.filter((sub) => {
     const profile = profiles.get(sub.id)
@@ -1031,6 +1065,10 @@ export default function SubscriptionManagement({
       (!appliedFilters.service.length ||
         profile.lots.some((lot) => appliedFilters.service.includes(lot.serviceId))) &&
       (!appliedFilters.vehicleChoices.length || subscriberEnergies(directory,profile).some(energy => matchesVehicleChoices(profile.vehicle,energy,appliedFilters.vehicleChoices))) &&
+      (!appliedFilters.regionCodes.length ||
+        profile.lots.some((lot) =>
+          appliedFilters.regionCodes.includes(siteRegionCode(lot.parkId, parkingLots)),
+        )) &&
       (!appliedFilters.park.length ||
         profile.lots.some((lot) => appliedFilters.park.includes(lot.parkId))) &&
       normalize(
@@ -1078,6 +1116,12 @@ export default function SubscriptionManagement({
     (row) =>
       anyOf(effectiveCustomerEstates, row.estate) &&
       anyOf(customerParkEstates, row.estate) &&
+      (!appliedFilters.regionCodes.length ||
+        managementParks.some(
+          (p) =>
+            p.estate === row.estate &&
+            appliedFilters.regionCodes.includes(siteRegionCode(p.id, parkingLots)),
+        )) &&
       (!appliedFilters.customerStatus ||
         String(row.active) === appliedFilters.customerStatus) &&
       (!appliedFilters.customerFace ||
@@ -1103,13 +1147,21 @@ export default function SubscriptionManagement({
         ),
       })
     }
+    if (appliedFilters.regionCodes.length) {
+      chips.push({
+        key: "regionCodes",
+        label: "Vùng",
+        values: appliedFilters.regionCodes.map(regionName),
+      })
+    }
     if (appliedFilters.park.length) {
       chips.push({
         key: "park",
-        label: "Bãi xe",
-        values: appliedFilters.park.map(
-          (id) => managementParks.find((p) => p.id === id)?.label || id,
-        ),
+        label: "TTTM/Bãi xe",
+        values: appliedFilters.park.map((id) => {
+          const found = managementParks.find((p) => p.id === id)
+          return found ? parkOptionLabel(found) : id
+        }),
       })
     }
     if (screen === "subscriptions" && appliedFilters.kind.length) {
@@ -1219,7 +1271,7 @@ export default function SubscriptionManagement({
       })
     }
     return chips
-  }, [screen, appliedFilters, customerPerms.scopedEstate, services])
+  }, [screen, appliedFilters, customerPerms.scopedEstate, services, parkingLots])
 
   function removeManagementChip(key: string) {
     setPage(1)
@@ -1231,6 +1283,9 @@ export default function SubscriptionManagement({
       setPark([])
       setExtraFilters((prev) => ({ ...prev, service: [] }))
       setAppliedFilters((prev) => ({ ...prev, estate: [], park: [], service: [] }))
+    } else if (key === "regionCodes") {
+      setRegionCodes([])
+      setAppliedFilters((prev) => ({ ...prev, regionCodes: [] }))
     } else if (key === "park") {
       setPark([])
       setAppliedFilters((prev) => ({ ...prev, park: [] }))
@@ -1329,7 +1384,13 @@ export default function SubscriptionManagement({
   }, [vehicleRows, vehicleSort, vehicleLinkedCounts])
   const serviceRows = directory.services.filter(
     (row) =>
-      serviceMatchesScope(row, appliedFilters.estate, appliedFilters.park) &&
+      serviceMatchesScope(
+        row,
+        appliedFilters.estate,
+        appliedFilters.park,
+        appliedFilters.regionCodes,
+        parkingLots,
+      ) &&
       anyOf(appliedFilters.status, String(row.active)) &&
       anyOf(appliedFilters.kind, row.category) &&
       matchesVehicleChoices(row.vehicle,row.energy,appliedFilters.vehicleChoices,true) &&
@@ -1671,8 +1732,13 @@ export default function SubscriptionManagement({
                   options={estateOptions}
                   allLabel="Tất cả công ty PnL"
                   onChange={(next) => {
-                    const nextParks = park.filter(
-                      (id) => !next.length || next.includes(id.split(":")[0]),
+                    const nextParks = park.filter((id) =>
+                      parksForScope(next, regionCodes).some((p) => p.id === id),
+                    )
+                    setScopeNotice(
+                      nextParks.length < park.length
+                        ? "Đã bỏ các TTTM/bãi xe ngoài phạm vi vừa chọn."
+                        : "",
                     )
                     setEstate(next)
                     setPark(nextParks)
@@ -1680,7 +1746,16 @@ export default function SubscriptionManagement({
                       ...extraFilters,
                       service: extraFilters.service.filter((id) => {
                         const svc = services.get(id)
-                        return !!svc && serviceMatchesScope(svc, next, nextParks)
+                        return (
+                          !!svc &&
+                          serviceMatchesScope(
+                            svc,
+                            next,
+                            nextParks,
+                            regionCodes,
+                            parkingLots,
+                          )
+                        )
                       }),
                     })
                   }}
@@ -1689,39 +1764,91 @@ export default function SubscriptionManagement({
               {(screen === "subscriptions" ||
                 screen === "services" ||
                 screen === "customers") && (
-                <CardLookupMultiFilter
-                  label="Bãi xe"
-                  value={park}
-                  allLabel="Tất cả bãi xe"
-                  note={
-                    screen === "customers"
-                      ? "Khách hàng thuộc Công ty PnL; lọc bãi xe giới hạn theo phạm vi công ty sở hữu bãi đã chọn."
-                      : undefined
-                  }
-                  onChange={(nextParks) => {
-                    setPark(nextParks)
-                    if (screen === "subscriptions") {
-                      setExtraFilters({
-                        ...extraFilters,
-                        service: extraFilters.service.filter((id) => {
-                          const svc = services.get(id)
-                          return (
-                            !!svc && serviceMatchesScope(svc, estate, nextParks)
-                          )
-                        }),
-                      })
+                <>
+                  <CardLookupMultiFilter
+                    label="Vùng"
+                    value={regionCodes}
+                    allLabel="Tất cả vùng"
+                    options={cardRegionOptions}
+                    onChange={(nextRegions) => {
+                      const nextParks = park.filter((id) =>
+                        parksForScope(effectiveDraftEstates, nextRegions).some(
+                          (p) => p.id === id,
+                        ),
+                      )
+                      setScopeNotice(
+                        nextParks.length < park.length
+                          ? "Đã bỏ các TTTM/bãi xe ngoài phạm vi vừa chọn."
+                          : "",
+                      )
+                      setRegionCodes(nextRegions)
+                      setPark(nextParks)
+                      if (screen === "subscriptions") {
+                        setExtraFilters({
+                          ...extraFilters,
+                          service: extraFilters.service.filter((id) => {
+                            const svc = services.get(id)
+                            return (
+                              !!svc &&
+                              serviceMatchesScope(
+                                svc,
+                                effectiveDraftEstates,
+                                nextParks,
+                                nextRegions,
+                                parkingLots,
+                              )
+                            )
+                          }),
+                        })
+                      }
+                    }}
+                  />
+                  <CardLookupMultiFilter
+                    label="TTTM/Bãi xe"
+                    value={park}
+                    allLabel="Tất cả TTTM/bãi xe"
+                    searchPlaceholder="Tìm TTTM/bãi xe"
+                    emptyMessage="Không có TTTM/bãi xe trong phạm vi đã chọn."
+                    note={
+                      screen === "customers"
+                        ? "Khách hàng thuộc Công ty PnL; lọc bãi xe giới hạn theo phạm vi công ty sở hữu bãi đã chọn."
+                        : undefined
                     }
-                  }}
-                  options={managementParks
-                    .filter((row) => {
-                      const scoped =
-                        screen === "customers" && customerPerms.scopedEstate
-                          ? [customerPerms.scopedEstate]
-                          : estate
-                      return !scoped.length || scoped.includes(row.estate)
-                    })
-                    .map((row) => ({ value: row.id, label: row.label }))}
-                />
+                    onChange={(nextParks) => {
+                      setScopeNotice("")
+                      setPark(nextParks)
+                      if (screen === "subscriptions") {
+                        setExtraFilters({
+                          ...extraFilters,
+                          service: extraFilters.service.filter((id) => {
+                            const svc = services.get(id)
+                            return (
+                              !!svc &&
+                              serviceMatchesScope(
+                                svc,
+                                effectiveDraftEstates,
+                                nextParks,
+                                regionCodes,
+                                parkingLots,
+                              )
+                            )
+                          }),
+                        })
+                      }
+                    }}
+                    options={parksForScope(effectiveDraftEstates, regionCodes).map(
+                      (row) => ({
+                        value: row.id,
+                        label: parkOptionLabel(row),
+                      }),
+                    )}
+                  />
+                  {scopeNotice ? (
+                    <p className="lookup-multi-notice" role="status">
+                      {scopeNotice}
+                    </p>
+                  ) : null}
+                </>
               )}
               {screen === "subscriptions" && (
                 <VPChipMultiSelect
@@ -1796,7 +1923,13 @@ export default function SubscriptionManagement({
                       .filter(
                         (row) =>
                           row.category === "Thuê bao" &&
-                          serviceMatchesScope(row, estate, park),
+                          serviceMatchesScope(
+                            row,
+                            estate,
+                            park,
+                            regionCodes,
+                            parkingLots,
+                          ),
                       )
                       .sort((a, b) => a.name.localeCompare(b.name, "vi"))
                       .map((row) => ({

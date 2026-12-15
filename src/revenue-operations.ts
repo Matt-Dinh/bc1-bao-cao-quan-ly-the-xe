@@ -33,7 +33,7 @@ export function changeLedger(
     const closed = (row?: LedgerRow) => row && (previous.closes[row.shiftId] || previous.periods[`${row.estate}/${row.revenueDay.slice(0, 7)}`])
     if (!closed(oldRow) && !closed(newRow)) continue
     if (!adjustmentAllowed) throw new Error("Ca đã chốt. Bạn cần quyền Điều chỉnh sau chốt.")
-    next = recordChange(next, oldRow, newRow, reason, actor)
+    next = recordChange(next, oldRow, newRow, reason, actor, vnNow(), parking)
   }
   return next
 }

@@ -1440,6 +1440,7 @@ export function ParkingTripList({
   revenueLedger,
   revenueState,
   revenueCutoff,
+  parkingLots,
   openNonTrip,
 }: TripProps & {
   revenueActions?: ReactNode
@@ -1451,6 +1452,7 @@ export function ParkingTripList({
   revenueLedger?: LedgerRow[]
   revenueState?: RevenueState
   revenueCutoff?: string
+  parkingLots?: readonly { id: string; regionCode?: string }[]
   openNonTrip?: (patch: Record<string, string | null>) => void
 }) {
   const [showColumns, setShowColumns] = useState(false)
@@ -1509,6 +1511,7 @@ export function ParkingTripList({
     const scope = tripLookupScope(params)
     const revScope = {
       estate: scope.estates.join("|"),
+      region: params.get("region") ?? "",
       site: scope.sites.join("|"),
       vehicle: scope.vehicles.length ? tripBaseVehicles(scope.vehicles).join("|") : "",
       start: filters.start,
@@ -1516,12 +1519,13 @@ export function ParkingTripList({
     }
     const revParams = new URLSearchParams(params)
     revParams.delete("estate")
+    revParams.delete("region")
     revParams.delete("site")
     revParams.delete("vehicle")
     revParams.delete("group")
     revParams.delete("month")
-    return selectRevenueLookup(revenueLedger, revenueState, revScope, access, revenueCutoff ?? filters.end, revParams)
-  }, [revenueActive, revenueState, revenueLedger, params, filters.start, filters.end, access, revenueCutoff])
+    return selectRevenueLookup(revenueLedger, revenueState, revScope, access, revenueCutoff ?? filters.end, revParams, parkingLots)
+  }, [revenueActive, revenueState, revenueLedger, params, filters.start, filters.end, access, revenueCutoff, parkingLots])
 
   const filteredSites = (trip: Trip) => tripMatchesScope(trip, tripLookupScope(params))
   const scopedTrips = behaviorTrips ?? (drill
@@ -1566,8 +1570,6 @@ export function ParkingTripList({
       receivable: "Còn phải thu",
       debtPaid: "Đã trả",
       debtRemaining: "Còn nợ",
-      overdue: "Quá hạn",
-      inTerm: "Trong hạn",
       receivedOrVoucher: "Tiền thực nhận và voucher",
     }[measure]) ??
     measure
@@ -1936,7 +1938,7 @@ export function ParkingAlerts({
   drill,
 }: TripProps & {
   showFlow: (site: string, day: string) => void
-  drill: (drill: TripDrill) => void
+  drill?: (drill: TripDrill) => void
 }) {
   const q = params.get("q")?.slice(0, 100) ?? ""
   const tab = Math.min(
@@ -2018,13 +2020,15 @@ export function ParkingAlerts({
           return peak ? (
             <TextLink
               onClick={() =>
-                drill({
-                  metric: "closing",
-                  label: alertTabs[0],
-                  start: peak.start,
-                  end: peak.end,
-                  sites: [row.site],
-                })
+                drill
+                  ? drill({
+                      metric: "closing",
+                      label: alertTabs[0],
+                      start: peak.start,
+                      end: peak.end,
+                      sites: [row.site],
+                    })
+                  : showFlow(row.site, row.day!)
               }
             >
               ▲ {fmt(row.peak!)}

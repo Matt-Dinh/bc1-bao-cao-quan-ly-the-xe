@@ -7,14 +7,24 @@ const {
   operationMenus,
   warehouseBalances,
   lotSummary,
+  matchesOperationGeography,
+  operationDateRangeError,
+  matchesOperationDateRange,
+  isInventoryLivePeriod,
+  inventoryPeriodError,
+  inventorySourceCards,
 } = require("/tmp/vparking-model-tests/operations-model.js")
 const {
   checkCardImportRows,
   groupImportRowsByPark,
   resolveImportParkKey,
 } = require("/tmp/vparking-model-tests/card-import.js")
-const { sortCardLookupRows } = require("/tmp/vparking-model-tests/report-model.js")
-const { estates, today } = require("/tmp/vparking-model-tests/data.js")
+const {
+  createCardGeography,
+  unclassifiedRegion,
+} = require("/tmp/vparking-model-tests/card-regions.js")
+const { lookupCards, defaultCardLookupFilters, sortCardLookupRows } = require("/tmp/vparking-model-tests/report-model.js")
+const { estates, maxDate, today } = require("/tmp/vparking-model-tests/data.js")
 const incident = (cardId, kind = "Hỏng") => ({
   id: "BB-TEST-001",
   cardId,
@@ -613,4 +623,91 @@ test("card lookup sorting orders by id, status, timestamps and numeric fields wi
     sortCardLookupRows(rows, { key: "unused", desc: true }, today).map((r) => r.card.id),
     ["C-2", "C-1", "C-10"],
   )
+})
+
+test("operation geography filter enforces Công ty → Vùng → TTTM/Bãi xe hierarchy and custom lot regions", () => {
+  const b0 = estates[1].parks[0] // Hầm B1 – VMM Ocean Park (KEY-VMM-VCC-VCP)
+  const b1 = estates[1].parks[1] // Hầm B2 – VMM Smart City (KEY-VMM-VCC)
+  const a0 = estates[0].parks[0] // Hầm B1 – S1 (UNCLASSIFIED)
+
+  assert.equal(matchesOperationGeography("B", b0, { estate: [], regionCodes: ["KEY-VMM-VCC-VCP"], park: [] }), true)
+  assert.equal(matchesOperationGeography("B", b1, { estate: [], regionCodes: ["KEY-VMM-VCC-VCP"], park: [] }), false)
+  assert.equal(matchesOperationGeography("A", a0, { estate: [], regionCodes: [unclassifiedRegion], park: [] }), true)
+  assert.equal(matchesOperationGeography("B", b0, { estate: ["B"], regionCodes: ["KEY-VMM-VCC"], park: [] }), false)
+  assert.equal(matchesOperationGeography("B", b0, { estate: ["B"], regionCodes: ["KEY-VMM-VCC-VCP"], park: [`B::${b0}`] }), true)
+  assert.equal(matchesOperationGeography("B", b0, { estate: ["B"], regionCodes: ["KEY-VMM-VCC-VCP"], park: [`B::${b1}`] }), false)
+
+  const customGeo = createCardGeography(
+    [
+      { id: "B:0", name: b0, estateId: "B", regionCode: "V1" },
+      { id: "B:1", name: b1, estateId: "B", regionCode: "V2" },
+    ],
+    "B",
+  )
+  assert.equal(matchesOperationGeography("B", b0, { estate: [], regionCodes: ["V1"], park: [] }, customGeo), true)
+  assert.equal(matchesOperationGeography("B", b0, { estate: [], regionCodes: ["KEY-VMM-VCC-VCP"], park: [] }, customGeo), false)
+  assert.equal(matchesOperationGeography("A", a0, { estate: [], regionCodes: [], park: [] }, customGeo), false)
+})
+
+test("operation date range filters lots, handoffs, and incidents accurately", () => {
+  const state = seedOperations()
+  assert.equal(operationDateRangeError({ start: "", end: "" }), "")
+  assert.equal(operationDateRangeError({ start: "2026-10-01", end: "2026-10-29" }), "")
+  assert.match(operationDateRangeError({ start: "2026-10-20", end: "2026-10-10" }), /Từ ngày/)
+
+  assert.equal(matchesOperationDateRange("2026-10-16", { start: "", end: "" }), true)
+  assert.equal(matchesOperationDateRange("2026-10-16", { start: "2026-10-16", end: "" }), true)
+  assert.equal(matchesOperationDateRange("2026-10-16", { start: "", end: "2026-10-15" }), false)
+
+  const openingLots = state.lots.filter((l) => matchesOperationDateRange(l.date, { start: "2026-09-01", end: "2026-09-30" }))
+  assert.ok(openingLots.length > 0 && openingLots.every((l) => l.opening))
+
+  const todayLots = state.lots.filter((l) => matchesOperationDateRange(l.date, { start: today, end: today }))
+  assert.ok(todayLots.length > 0 && todayLots.every((l) => !l.opening))
+
+  const oct28Handoffs = state.handoffs.filter((h) => matchesOperationDateRange(h.date, { start: maxDate, end: maxDate }))
+  assert.equal(oct28Handoffs.length, state.handoffs.length)
+  assert.equal(state.handoffs.filter((h) => matchesOperationDateRange(h.date, { start: today, end: today })).length, 0)
+
+  const octIncidents = state.incidents.filter((i) => matchesOperationDateRange(i.date, { start: "2026-10-16", end: "2026-10-16" }))
+  assert.equal(octIncidents.length, state.incidents.length)
+  assert.equal(state.incidents.filter((i) => matchesOperationDateRange(i.date, { start: "2026-10-17", end: today })).length, 0)
+})
+
+test("inventory time filter switches cleanly between live cards and historical snapshots reconciling with card lookup", () => {
+  const state = seedOperations()
+  assert.equal(isInventoryLivePeriod({ start: today, end: today }), true)
+  assert.equal(inventoryPeriodError({ start: today, end: today }), "")
+  assert.equal(inventoryPeriodError({ start: "2026-10-01", end: maxDate }), "")
+  assert.match(inventoryPeriodError({ start: "2026-08-31", end: maxDate }), /01\/09\/2026/)
+  assert.match(inventoryPeriodError({ start: "2026-10-20", end: "2026-10-10" }), /Từ ngày/)
+  assert.match(inventoryPeriodError({ start: "2026-10-01", end: today }), /01\/09\/2026/)
+
+  const live = inventorySourceCards(state.cards, { start: today, end: today })
+  assert.equal(live.isSnapshot, false)
+  assert.equal(live.cards, state.cards)
+
+  const midOct = inventorySourceCards(state.cards, { start: "2026-10-01", end: "2026-10-15" })
+  assert.equal(midOct.isSnapshot, true)
+  assert.equal(midOct.asOf, "2026-10-15")
+  assert.equal(midOct.cards.filter((c) => c.status === "Mất / hỏng").length, 0)
+
+  const endOct = inventorySourceCards(state.cards, { start: "2026-10-01", end: maxDate })
+  assert.equal(endOct.isSnapshot, true)
+  assert.equal(endOct.cards.filter((c) => c.status === "Mất / hỏng").length, 10)
+
+  const b0 = estates[1].parks[0]
+  const invB0 = endOct.cards.filter((c) =>
+    matchesOperationGeography(c.estate, c.park, { estate: ["B"], regionCodes: ["KEY-VMM-VCC-VCP"], park: [`B::${b0}`] }),
+  )
+  const lookupB0 = lookupCards({
+    ...defaultCardLookupFilters,
+    mode: "snapshot",
+    start: "2026-10-01",
+    end: maxDate,
+    estate: ["B"],
+    regionCodes: ["KEY-VMM-VCC-VCP"],
+    park: [`B::${b0}`],
+  })
+  assert.equal(invB0.length, lookupB0.cards.length)
 })

@@ -1,5 +1,7 @@
-import { cardStatuses, cardTypes, demoCardMetadata, estates, maxDate, normalize, today, vehicles } from "./data"
+import { cardStatuses, cardTypes, date, demoCardMetadata, estates, maxDate, normalize, today, vehicles } from "./data"
 import type { Card } from "./data"
+import { defaultCardGeography, lookupParkKey } from "./card-regions"
+import type { CardGeography } from "./card-regions"
 import { snapshot } from "./report-model"
 import { seedSubscriptionDirectory, synchronizeCustomerGroups } from "./subscription-model"
 import type { SubscriptionDirectory } from "./subscription-model"
@@ -689,4 +691,73 @@ export function applyOperation(
     }
   }
   return next
+}
+
+export interface CardOperationGeoFilter {
+  estate: string[]
+  regionCodes: string[]
+  park: string[]
+}
+
+export interface OperationDateRange {
+  start: string
+  end: string
+}
+
+export const inventoryFirstDate = "2026-09-01"
+
+export function matchesOperationGeography(
+  estate: string,
+  park: string,
+  geo: CardOperationGeoFilter,
+  geography: CardGeography = defaultCardGeography,
+): boolean {
+  if (!geography.matches(estate, park, geo.regionCodes)) return false
+  if (geo.estate.length && !geo.estate.includes(estate)) return false
+  if (geo.park.length && !geo.park.includes(lookupParkKey(estate, park))) return false
+  return true
+}
+
+export function operationDateRangeError(range: OperationDateRange): string {
+  if (range.start && range.end && range.start > range.end) {
+    return "Từ ngày phải trước hoặc bằng Đến ngày."
+  }
+  return ""
+}
+
+export function matchesOperationDateRange(day: string, range: OperationDateRange): boolean {
+  if (range.start && day < range.start) return false
+  if (range.end && day > range.end) return false
+  return true
+}
+
+export function isInventoryLivePeriod(range: OperationDateRange): boolean {
+  return range.start === today && range.end === today
+}
+
+export function inventoryPeriodError(range: OperationDateRange): string {
+  if (isInventoryLivePeriod(range)) return ""
+  const valid = (day: string) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    Number.isFinite(Date.parse(day)) &&
+    new Date(day).toISOString().slice(0, 10) === day &&
+    day >= inventoryFirstDate &&
+    day <= maxDate
+  if (!valid(range.start) || !valid(range.end)) {
+    return `Chọn ngày từ 01/09/2026 đến ${date(maxDate)} (hoặc chọn Hôm nay).`
+  }
+  if (range.start > range.end) {
+    return "Từ ngày phải trước hoặc bằng Đến ngày."
+  }
+  return ""
+}
+
+export function inventorySourceCards(
+  currentCards: Card[],
+  range: OperationDateRange,
+): { cards: Card[]; isSnapshot: boolean; asOf: string } {
+  if (isInventoryLivePeriod(range)) {
+    return { cards: currentCards, isSnapshot: false, asOf: today }
+  }
+  return { cards: snapshot(range.end), isSnapshot: true, asOf: range.end }
 }

@@ -1,16 +1,15 @@
 import { useEffect, useState } from "react"
 import type { ReactNode } from "react"
-import { History, Info, Pencil, Plus, Power } from "lucide-react"
+import { History, Info, Pencil, Plus } from "lucide-react"
 import { Badge, Button, Field, Form, Heading, Input, Overlay, Select, Textarea } from "./ui"
 import { date, estates, fmt, normalize } from "./data"
-import { allowedSites, displayTime, isDay, parkingVehicles, shiftDay, siteById, vnToday } from "./parking-model"
+import { allowedSites, displayTime, isDay, parkingVehicles, siteById, vnToday } from "./parking-model"
 import { allOption, ExportButton, NoMatches, TextLink } from "./parking-ui"
-import { auditRevenue, configAt, dateCell, estateName, policyTypes, revenueWrite } from "./revenue-model"
-import type { Config, Policy } from "./revenue-model"
+import { auditRevenue, dateCell, estateName, policyTypes, revenueWrite } from "./revenue-model"
+import type { Policy } from "./revenue-model"
 import { isPositiveMoney, referencePattern } from "./revenue-operations"
-import { PagedData, ReasonDialog } from "./RevenueOperations"
+import { PagedData } from "./RevenueOperations"
 import type { RevenueOperationProps } from "./RevenueOperations"
-import { DataTable } from "./RevenueDashboard"
 import {
   VPActiveFilters,
   VPChipMultiSelect,
@@ -21,12 +20,9 @@ import {
 import type { VPActiveFilterChip } from "./FilterUI"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
 
-type Draft =
-  | { type: "policy"; value: Policy; original?: Policy }
-  | { type: "config"; value: Config; original: Config }
+type Draft = { value: Policy; original?: Policy }
 
 const policyStatuses = ["Hoạt động", "Sắp áp dụng", "Hết hiệu lực", "Ngưng hoạt động"] as const
-const sapStatuses = ["Đã đầy đủ", "Chưa đầy đủ"] as const
 const splitParam = (value: string | null) => (value ? value.split("|").filter(Boolean) : [])
 
 const statusOf = (policy: Policy, day = vnToday()) => {
@@ -43,9 +39,6 @@ const formatPolicyValue = (policy: Policy) => {
   return `${fmt(policy.value)} đ`
 }
 
-const sapComplete = (config: Config) =>
-  Boolean(config.mall.trim() && config.company.trim() && config.branch.trim() && config.customer.trim())
-
 const auditFieldLabels: Record<string, string> = {
   code: "Mã chính sách",
   name: "Tên chính sách",
@@ -59,14 +52,6 @@ const auditFieldLabels: Record<string, string> = {
   active: "Trạng thái",
   sites: "Bãi áp dụng",
   note: "Mô tả",
-  hour: "Giờ bắt đầu ngày doanh thu",
-  vat: "Thuế suất VAT",
-  vatFrom: "VAT áp dụng từ",
-  overdue: "Ngưỡng quá hạn",
-  mall: "Mã TTTM",
-  company: "Mã công ty",
-  branch: "Mã chi nhánh",
-  customer: "Số hợp đồng (Assignment)",
 }
 
 function formatAuditField(key: string, value: unknown): string {
@@ -76,9 +61,7 @@ function formatAuditField(key: string, value: unknown): string {
     return "Chưa khai báo"
   }
   if (key === "active") return value ? "Hoạt động" : "Ngưng hoạt động"
-  if (key === "from" || key === "until" || key === "vatFrom") return date(String(value))
-  if (key === "vat") return `${value}%`
-  if (key === "overdue") return `${value} ngày`
+  if (key === "from" || key === "until") return date(String(value))
   if (key === "sites" && Array.isArray(value)) {
     return value.length ? value.map((id) => siteById(String(id))?.label ?? String(id)).join(", ") : "Tất cả bãi"
   }
@@ -128,7 +111,6 @@ function renderAuditDetail(detail: string): ReactNode {
 }
 
 export function RevenueConfiguration({
-  policies,
   state,
   ledger,
   access,
@@ -141,24 +123,21 @@ export function RevenueConfiguration({
   onDirty,
   headerActions,
 }: RevenueOperationProps & {
-  policies: boolean
   onDirty: (dirty: boolean) => void
   headerActions?: (actions: ReactNode) => ReactNode
 }) {
   const sites = allowedSites(access)
   const permitted = estates.filter((item) => sites.some((site) => site.estate === item.id))
-  const editable = revenueWrite(access, policies ? "policy" : "settings")
+  const editable = revenueWrite(access, "policy")
   const [draft, setDraft] = useState<Draft | null>(null)
   const [showHistory, setShowHistory] = useState(false)
   const [discard, setDiscard] = useState(false)
   const [error, setError] = useState("")
   const [siteSearch, setSiteSearch] = useState("")
-  const [toggle, setToggle] = useState<Policy | null>(null)
   const [scopeNotice, setScopeNotice] = useState("")
   const [filterOpen, setFilterOpen] = useState(false)
 
   const today = vnToday()
-  const tomorrow = shiftDay(today, 1)
 
   const applied = {
     q: params.get("q")?.slice(0, 100) || "",
@@ -167,7 +146,6 @@ export function RevenueConfiguration({
     vehicles: splitParam(params.get("vehicle")),
     statuses: splitParam(params.get("policyStatus")),
     kinds: splitParam(params.get("policyKind")),
-    sap: splitParam(params.get("sapStatus")),
   }
   const appliedSignature = JSON.stringify(applied)
   const [filterDraft, setFilterDraft] = useState(applied)
@@ -186,7 +164,6 @@ export function RevenueConfiguration({
       vehicle: next.vehicles.length ? next.vehicles.join("|") : null,
       policyStatus: next.statuses.length ? next.statuses.join("|") : null,
       policyKind: next.kinds.length ? next.kinds.join("|") : null,
-      sapStatus: next.sap.length ? next.sap.join("|") : null,
       page: null,
     })
 
@@ -198,7 +175,6 @@ export function RevenueConfiguration({
       vehicles: [] as string[],
       statuses: [] as string[],
       kinds: [] as string[],
-      sap: [] as string[],
     }
     setFilterDraft(empty)
     setScopeNotice("")
@@ -216,7 +192,6 @@ export function RevenueConfiguration({
     setError("")
     setSiteSearch("")
     setDraft({
-      type: "policy",
       value: value ?? {
         code: "",
         name: "",
@@ -235,18 +210,9 @@ export function RevenueConfiguration({
     })
   }
 
-  const config = (estate: string) =>
-    state.configs.find((row) => row.estate === estate) ?? configAt(state, estate, today)
-
-  const startConfig = (estate: string) => {
-    setError("")
-    const original = config(estate)
-    setDraft({ type: "config", value: { ...original }, original })
-  }
-
-  const updateDraft = (change: Partial<Policy> | Partial<Config>) => {
+  const updateDraft = (change: Partial<Policy>) => {
     if (!draft) return
-    setDraft({ ...draft, value: { ...draft.value, ...change } } as Draft)
+    setDraft({ ...draft, value: { ...draft.value, ...change } })
     onDirty(true)
   }
 
@@ -262,97 +228,74 @@ export function RevenueConfiguration({
   const policyEditable = (row: Policy) =>
     editable && (!access.estate || (row.sites.length > 0 && row.sites.every((id) => sites.some((site) => site.id === id))))
 
+  const togglePolicy = (row: Policy) => {
+    if (!policyEditable(row)) return
+    const nextActive = !row.active
+    if (
+      save((latest) => {
+        const current = latest.policies.find((item) => item.code === row.code)
+        if (!current || current.active !== row.active || !policyEditable(current))
+          throw new Error("Chính sách đã thay đổi.")
+        const value = { ...current, active: nextActive }
+        return auditRevenue(
+          { ...latest, policies: latest.policies.map((item) => (item.code === current.code ? value : item)) },
+          actor,
+          nextActive ? `Bật chính sách · ${current.code}` : `Ngưng chính sách · ${current.code}`,
+          access.estate,
+          JSON.stringify({ before: current, after: value }),
+        )
+      })
+    ) {
+      notify(nextActive ? `Đã bật chính sách ${row.code}.` : `Đã ngưng chính sách ${row.code}.`)
+    }
+  }
+
   const saveConfig = () => {
     if (!draft || !editable || (draft.original && !dirty)) return
-    if (draft.type === "policy") {
-      const original = draft.original
-      const value: Policy = {
-        ...draft.value,
-        code: draft.value.code.trim().toUpperCase(),
-        name: draft.value.name.trim(),
-        value: draft.value.kind === policyTypes[0] ? 0 : draft.value.value,
-        note: draft.value.note.trim(),
-      }
-      const validAmount =
-        value.kind === policyTypes[0] ||
-        (isPositiveMoney(value.value) &&
-          (value.kind !== policyTypes[1] || value.value <= 24) &&
-          (value.kind !== policyTypes[2] || value.value <= 100))
-      if (
-        !referencePattern.test(value.code) ||
-        !value.name ||
-        !validAmount ||
-        !isPositiveMoney(value.order) ||
-        !isDay(value.from) ||
-        (value.until && (!isDay(value.until) || value.until < value.from)) ||
-        (value.payer !== "VCR" && !value.payer.trim()) ||
-        (access.estate && !value.sites.length) ||
-        value.sites.some((id) => !sites.some((site) => site.id === id))
-      ) {
-        setError("Kiểm tra mã, tên, giá trị, thứ tự, phạm vi và ngày hiệu lực của chính sách.")
-        return
-      }
-      if (
-        save((latest) => {
-          if (latest.policies.some((row) => row.code === value.code && row.code !== original?.code))
-            throw new Error("Mã chính sách đã tồn tại.")
-          if (original && JSON.stringify(latest.policies.find((row) => row.code === original.code)) !== JSON.stringify(original))
-            throw new Error("Chính sách đã được cập nhật.")
-          return auditRevenue(
-            { ...latest, policies: [value, ...latest.policies.filter((row) => row.code !== original?.code)] },
-            actor,
-            original ? "Sửa chính sách" : "Thêm chính sách",
-            access.estate,
-            JSON.stringify({ before: original, after: value }),
-          )
-        })
-      ) {
-        close()
-        notify("Đã lưu chính sách.")
-      }
-      return
-    }
     const original = draft.original
-    const value: Config = {
+    const value: Policy = {
       ...draft.value,
-      mall: draft.value.mall.trim(),
-      company: draft.value.company.trim(),
-      branch: draft.value.branch.trim(),
-      customer: draft.value.customer.trim(),
+      code: draft.value.code.trim().toUpperCase(),
+      name: draft.value.name.trim(),
+      value: draft.value.kind === policyTypes[0] ? 0 : draft.value.value,
+      note: draft.value.note.trim(),
     }
-    const hourChanged = value.hour !== original.hour || value.from !== original.from
-    const vatChanged = value.vat !== original.vat || value.vatFrom !== original.vatFrom
+    const validAmount =
+      value.kind === policyTypes[0] ||
+      (isPositiveMoney(value.value) &&
+        (value.kind !== policyTypes[1] || value.value <= 24) &&
+        (value.kind !== policyTypes[2] || value.value <= 100))
     if (
-      !/^([01]\d|2[0-3]):[0-5]\d$/.test(value.hour) ||
-      (hourChanged && (!isDay(value.from) || value.from < tomorrow)) ||
-      (vatChanged && (!isDay(value.vatFrom) || value.vatFrom < tomorrow)) ||
-      !Number.isFinite(value.vat) ||
-      value.vat < 0 ||
-      value.vat > 100 ||
-      !Number.isInteger(value.overdue) ||
-      value.overdue < 1 ||
-      value.overdue > 365 ||
-      ![value.mall, value.company, value.branch].every((item) => referencePattern.test(item)) ||
-      !value.customer || value.customer.length > 50
+      !referencePattern.test(value.code) ||
+      !value.name ||
+      !validAmount ||
+      !isPositiveMoney(value.order) ||
+      !isDay(value.from) ||
+      (value.until && (!isDay(value.until) || value.until < value.from)) ||
+      (value.payer !== "VCR" && !value.payer.trim()) ||
+      (access.estate && !value.sites.length) ||
+      value.sites.some((id) => !sites.some((site) => site.id === id))
     ) {
-      setError("Kiểm tra giờ bắt đầu, ngày hiệu lực từ ngày mai, VAT, ngưỡng quá hạn và mã SAP.")
+      setError("Kiểm tra mã, tên, giá trị, thứ tự, phạm vi và ngày hiệu lực của chính sách.")
       return
     }
     if (
       save((latest) => {
-        if (JSON.stringify(latest.configs.find((row) => row.estate === value.estate)) !== JSON.stringify(original))
-          throw new Error("Cấu hình đã được cập nhật.")
+        if (latest.policies.some((row) => row.code === value.code && row.code !== original?.code))
+          throw new Error("Mã chính sách đã tồn tại.")
+        if (original && JSON.stringify(latest.policies.find((row) => row.code === original.code)) !== JSON.stringify(original))
+          throw new Error("Chính sách đã được cập nhật.")
         return auditRevenue(
-          { ...latest, configs: [value, ...latest.configs] },
+          { ...latest, policies: [value, ...latest.policies.filter((row) => row.code !== original?.code)] },
           actor,
-          "Sửa cấu hình doanh thu",
-          value.estate,
+          original ? "Sửa chính sách" : "Thêm chính sách",
+          access.estate,
           JSON.stringify({ before: original, after: value }),
         )
       })
     ) {
       close()
-      notify("Đã lưu cấu hình doanh thu.")
+      notify("Đã lưu chính sách.")
     }
   }
 
@@ -371,20 +314,6 @@ export function RevenueConfiguration({
     "Thao tác": "",
   })
 
-  const configData = (row: Config) => ({
-    "Công ty PnL": estateName(row.estate),
-    "Giờ bắt đầu": row.hour,
-    "Áp dụng từ": dateCell(row.from),
-    "VAT (%)": `${row.vat}%`,
-    "VAT áp dụng từ": dateCell(row.vatFrom),
-    "Ngưỡng quá hạn": `${row.overdue} ngày`,
-    "Mã TTTM": row.mall || "Chưa khai báo",
-    "Công ty": row.company || "Chưa khai báo",
-    "Chi nhánh": row.branch || "Chưa khai báo",
-    "Số hợp đồng (Assignment)": row.customer || "Chưa khai báo",
-    "Thao tác": "",
-  })
-
   const policyRows = state.policies
     .filter((row) => {
       if (!policyScoped(row)) return false
@@ -400,26 +329,11 @@ export function RevenueConfiguration({
     })
     .sort((a, b) => a.order - b.order)
 
-  const configRows = permitted
-    .map((item) => config(item.id))
-    .filter((row) => {
-      const estateMeta = estates.find((item) => item.id === row.estate)
-      const q = normalize(applied.q)
-      if (q && !normalize(`${estateMeta?.name ?? ""} ${estateMeta?.code ?? ""} ${row.mall} ${row.company} ${row.branch} ${row.customer}`).includes(q))
-        return false
-      if (applied.estates.length && !applied.estates.includes(row.estate)) return false
-      if (applied.sap.length) {
-        const status = sapComplete(row) ? "Đã đầy đủ" : "Chưa đầy đủ"
-        if (!applied.sap.includes(status)) return false
-      }
-      return true
-    })
-
   const historyRows = state.audit.filter(
     (row) =>
       (!access.estate || !row.scope || row.scope === access.estate) &&
       (!applied.estates.length || !row.scope || applied.estates.includes(row.scope)) &&
-      (policies ? row.action.includes("chính sách") : row.action === "Sửa cấu hình doanh thu"),
+      row.action.includes("chính sách"),
   )
 
   const hasActiveFilters = Boolean(
@@ -428,8 +342,7 @@ export function RevenueConfiguration({
       applied.sites.length ||
       applied.vehicles.length ||
       applied.statuses.length ||
-      applied.kinds.length ||
-      applied.sap.length,
+      applied.kinds.length,
   )
 
   const filteredSites = sites.filter(
@@ -440,14 +353,12 @@ export function RevenueConfiguration({
     <>
       <ExportButton
         onClick={() =>
-          exportFile(policies ? "ChinhSachMienGiam" : "CauHinhDoanhThu", () => ({
-            [policies ? "Chính sách" : "Cấu hình"]: policies
-              ? policyRows.map(policyData)
-              : configRows.map(configData),
+          exportFile("ChinhSachMienGiam", () => ({
+            "Chính sách": policyRows.map(policyData),
           }))
         }
       />
-      {policies && editable && (
+      {editable && (
         <Button variant="primary" onClick={() => startPolicy()}>
           <Plus size={15} /> Thêm mới
         </Button>
@@ -456,22 +367,18 @@ export function RevenueConfiguration({
   )
 
   const valueLabel =
-    draft?.type === "policy"
-      ? draft.value.kind === policyTypes[1]
-        ? "Số giờ miễn (1–24 giờ)"
-        : draft.value.kind === policyTypes[2]
-          ? "Tỷ lệ giảm (1–100%)"
-          : "Số tiền giảm (đ)"
-      : "Giá trị"
+    draft?.value.kind === policyTypes[1]
+      ? "Số giờ miễn (1–24 giờ)"
+      : draft?.value.kind === policyTypes[2]
+        ? "Tỷ lệ giảm (1–100%)"
+        : "Số tiền giảm (đ)"
 
   const valueMax =
-    draft?.type === "policy"
-      ? draft.value.kind === policyTypes[1]
-        ? 24
-        : draft.value.kind === policyTypes[2]
-          ? 100
-          : undefined
-      : undefined
+    draft?.value.kind === policyTypes[1]
+      ? 24
+      : draft?.value.kind === policyTypes[2]
+        ? 100
+        : undefined
 
   return (
     <>
@@ -479,9 +386,7 @@ export function RevenueConfiguration({
       <div className="settings-info">
         <Info size={16} />
         <span>
-          {policies
-            ? "Chính sách miễn / giảm áp dụng theo thứ tự ưu tiên từ nhỏ đến lớn. Khi không chọn bãi cụ thể, chính sách áp dụng cho tất cả bãi trong phạm vi."
-            : "Cấu hình doanh thu được thiết lập theo từng công ty PnL. Thay đổi giờ bắt đầu ngày doanh thu và thuế suất VAT chỉ áp dụng từ ngày hiệu lực, không làm thay đổi dữ liệu đã chốt."}
+          Chính sách miễn / giảm áp dụng theo thứ tự ưu tiên từ nhỏ đến lớn. Khi không chọn bãi cụ thể, chính sách áp dụng cho tất cả bãi trong phạm vi.
         </span>
       </div>
 
@@ -497,7 +402,7 @@ export function RevenueConfiguration({
                   },
                 ]
               : []),
-            ...(policies && applied.sites.length
+            ...(applied.sites.length
               ? [
                   {
                     key: "site",
@@ -508,7 +413,7 @@ export function RevenueConfiguration({
                   },
                 ]
               : []),
-            ...(policies && applied.vehicles.length
+            ...(applied.vehicles.length
               ? [
                   {
                     key: "vehicle",
@@ -517,7 +422,7 @@ export function RevenueConfiguration({
                   },
                 ]
               : []),
-            ...(policies && applied.kinds.length
+            ...(applied.kinds.length
               ? [
                   {
                     key: "policyKind",
@@ -526,21 +431,12 @@ export function RevenueConfiguration({
                   },
                 ]
               : []),
-            ...(policies && applied.statuses.length
+            ...(applied.statuses.length
               ? [
                   {
                     key: "policyStatus",
                     label: "Trạng thái",
                     values: applied.statuses,
-                  },
-                ]
-              : []),
-            ...(!policies && applied.sap.length
-              ? [
-                  {
-                    key: "sapStatus",
-                    label: "Khai báo SAP",
-                    values: applied.sap,
                   },
                 ]
               : []),
@@ -551,14 +447,8 @@ export function RevenueConfiguration({
                 left={
                   <VPSearchInput
                     value={applied.q}
-                    ariaLabel={
-                      policies ? "Tìm chính sách" : "Tìm cấu hình doanh thu"
-                    }
-                    placeholder={
-                      policies
-                        ? "Mã chính sách, tên chính sách, bên chịu chi phí…"
-                        : "Tên công ty PnL, mã TTTM, mã SAP…"
-                    }
+                    ariaLabel="Tìm chính sách"
+                    placeholder="Mã chính sách, tên chính sách, bên chịu chi phí…"
                     onSearch={(q) => update({ q: q || null, page: null })}
                   />
                 }
@@ -588,7 +478,6 @@ export function RevenueConfiguration({
                           vehicles: [],
                           statuses: [],
                           kinds: [],
-                          sap: [],
                         })
                         setScopeNotice("")
                       }}
@@ -624,60 +513,47 @@ export function RevenueConfiguration({
                           }))
                         }}
                       />
-                      {policies ? (
-                        <>
-                          <CardLookupMultiFilter
-                            label="Bãi xe"
-                            value={filterDraft.sites}
-                            allLabel="Tất cả bãi xe"
-                            options={filteredSites.map((site) => ({
-                              value: site.id,
-                              label: site.label,
-                            }))}
-                            onChange={(sites) =>
-                              setFilterDraft((prev) => ({ ...prev, sites }))
-                            }
-                          />
-                          {scopeNotice ? (
-                            <p className="lookup-multi-notice" role="status">
-                              {scopeNotice}
-                            </p>
-                          ) : null}
-                          <VPChipMultiSelect
-                            label="Trạng thái"
-                            value={filterDraft.statuses}
-                            options={policyStatuses}
-                            onChange={(statuses) =>
-                              setFilterDraft((prev) => ({ ...prev, statuses }))
-                            }
-                          />
-                          <VPChipMultiSelect
-                            label="Phương tiện"
-                            value={filterDraft.vehicles}
-                            options={parkingVehicles}
-                            onChange={(vehicles) =>
-                              setFilterDraft((prev) => ({ ...prev, vehicles }))
-                            }
-                          />
-                          <VPChipMultiSelect
-                            label="Cách tính"
-                            value={filterDraft.kinds}
-                            options={policyTypes}
-                            onChange={(kinds) =>
-                              setFilterDraft((prev) => ({ ...prev, kinds }))
-                            }
-                          />
-                        </>
-                      ) : (
-                        <VPChipMultiSelect
-                          label="Khai báo SAP"
-                          value={filterDraft.sap}
-                          options={sapStatuses}
-                          onChange={(sap) =>
-                            setFilterDraft((prev) => ({ ...prev, sap }))
-                          }
-                        />
-                      )}
+                      <CardLookupMultiFilter
+                        label="Bãi xe"
+                        value={filterDraft.sites}
+                        allLabel="Tất cả bãi xe"
+                        options={filteredSites.map((site) => ({
+                          value: site.id,
+                          label: site.label,
+                        }))}
+                        onChange={(sites) =>
+                          setFilterDraft((prev) => ({ ...prev, sites }))
+                        }
+                      />
+                      {scopeNotice ? (
+                        <p className="lookup-multi-notice" role="status">
+                          {scopeNotice}
+                        </p>
+                      ) : null}
+                      <VPChipMultiSelect
+                        label="Trạng thái"
+                        value={filterDraft.statuses}
+                        options={policyStatuses}
+                        onChange={(statuses) =>
+                          setFilterDraft((prev) => ({ ...prev, statuses }))
+                        }
+                      />
+                      <VPChipMultiSelect
+                        label="Phương tiện"
+                        value={filterDraft.vehicles}
+                        options={parkingVehicles}
+                        onChange={(vehicles) =>
+                          setFilterDraft((prev) => ({ ...prev, vehicles }))
+                        }
+                      />
+                      <VPChipMultiSelect
+                        label="Cách tính"
+                        value={filterDraft.kinds}
+                        options={policyTypes}
+                        onChange={(kinds) =>
+                          setFilterDraft((prev) => ({ ...prev, kinds }))
+                        }
+                      />
                     </VPFilterSheet>
                   </>
                 }
@@ -701,18 +577,36 @@ export function RevenueConfiguration({
             </>
           )
         })()}
-        {policies ? (
-          <PagedData
-            rows={policyRows}
-            id={(row) => row.code}
-            data={policyData}
-            params={params}
-            update={update}
-            empty={hasActiveFilters ? <NoMatches clear={clearFilters} /> : "Chưa có chính sách miễn / giảm"}
-            link={(row, key) => {
-              if (key === "Trạng thái") {
-                const stateLabel = statusOf(row, today)
-                return (
+        <PagedData
+          rows={policyRows}
+          id={(row) => row.code}
+          data={policyData}
+          params={params}
+          update={update}
+          empty={hasActiveFilters ? <NoMatches clear={clearFilters} /> : "Chưa có chính sách miễn / giảm"}
+          link={(row, key) => {
+            if (key === "Trạng thái") {
+              const stateLabel = statusOf(row, today)
+              const canEdit = policyEditable(row)
+              const actionLabel = row.active ? "Ngưng hoạt động" : "Hoạt động lại"
+              return (
+                <div className="revenue-policy-status">
+                  <button
+                    type="button"
+                    role="switch"
+                    className="revenue-policy-switch"
+                    aria-checked={row.active}
+                    aria-label={`${actionLabel} chính sách ${row.code}`}
+                    title={
+                      canEdit
+                        ? `${actionLabel} ${row.code}`
+                        : "Không có quyền thay đổi trạng thái chính sách này"
+                    }
+                    disabled={!canEdit}
+                    onClick={() => togglePolicy(row)}
+                  >
+                    <span className="revenue-policy-switch-thumb" aria-hidden="true" />
+                  </button>
                   <Badge
                     tone={
                       stateLabel === "Hoạt động"
@@ -724,93 +618,38 @@ export function RevenueConfiguration({
                   >
                     {stateLabel}
                   </Badge>
-                )
-              }
-              if (key === "Mã chính sách" && policyEditable(row)) {
-                return <TextLink onClick={() => startPolicy(row)}>{row.code}</TextLink>
-              }
-              if (key === "Thao tác") {
-                return policyEditable(row) ? (
-                  <div className="op-row-actions">
-                    <Button
-                      variant="ghost"
-                      title="Sửa chính sách"
-                      aria-label={`Sửa ${row.code}`}
-                      onClick={() => startPolicy(row)}
-                    >
-                      <Pencil size={14} />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      title={row.active ? "Ngưng hoạt động" : "Hoạt động lại"}
-                      aria-label={`${row.active ? "Ngưng hoạt động" : "Hoạt động lại"} ${row.code}`}
-                      onClick={() => setToggle(row)}
-                    >
-                      <Power size={14} />
-                    </Button>
-                  </div>
-                ) : (
-                  "—"
-                )
-              }
-              return undefined
-            }}
-          />
-        ) : (
-          <DataTable
-            rows={configRows}
-            rowKey={(row) => row.estate}
-            data={configData}
-            empty={hasActiveFilters ? <NoMatches clear={clearFilters} /> : "Chưa có cấu hình doanh thu"}
-            link={(row, key) => {
-              if (["Mã TTTM", "Công ty", "Chi nhánh", "Số hợp đồng (Assignment)"].includes(key)) {
-                const value =
-                  key === "Mã TTTM"
-                    ? row.mall
-                    : key === "Công ty"
-                      ? row.company
-                      : key === "Chi nhánh"
-                        ? row.branch
-                        : row.customer
-                return value ? value : <span className="muted">Chưa khai báo</span>
-              }
-              if (key === "Thao tác") {
-                return editable ? (
-                  <div className="op-row-actions">
-                    <Button
-                      variant="ghost"
-                      title="Sửa cấu hình doanh thu"
-                      aria-label={`Sửa ${estateName(row.estate)}`}
-                      onClick={() => startConfig(row.estate)}
-                    >
-                      <Pencil size={14} />
-                    </Button>
-                  </div>
-                ) : (
-                  "—"
-                )
-              }
-              return undefined
-            }}
-          />
-        )}
+                </div>
+              )
+            }
+            if (key === "Mã chính sách" && policyEditable(row)) {
+              return <TextLink onClick={() => startPolicy(row)}>{row.code}</TextLink>
+            }
+            if (key === "Thao tác") {
+              return policyEditable(row) ? (
+                <div className="op-row-actions">
+                  <Button
+                    variant="ghost"
+                    title="Sửa chính sách"
+                    aria-label={`Sửa ${row.code}`}
+                    onClick={() => startPolicy(row)}
+                  >
+                    <Pencil size={14} />
+                  </Button>
+                </div>
+              ) : (
+                "—"
+              )
+            }
+            return undefined
+          }}
+        />
       </section>
 
       {draft && (
         <Overlay
-          wide={draft.type === "policy"}
-          title={
-            draft.type === "policy"
-              ? draft.original
-                ? `Sửa chính sách · ${draft.original.code}`
-                : "Thêm chính sách miễn / giảm"
-              : `Sửa cấu hình doanh thu · ${estateName(draft.value.estate)}`
-          }
-          subtitle={
-            draft.type === "policy"
-              ? "Thiết lập điều kiện áp dụng, cách tính và thời gian hiệu lực của chính sách."
-              : "Thay đổi giờ bắt đầu ngày doanh thu và VAT chỉ áp dụng từ ngày hiệu lực."
-          }
+          wide
+          title={draft.original ? `Sửa chính sách · ${draft.original.code}` : "Thêm chính sách miễn / giảm"}
+          subtitle="Thiết lập điều kiện áp dụng, cách tính và thời gian hiệu lực của chính sách."
           onClose={closeEditor}
           footer={
             <>
@@ -833,12 +672,10 @@ export function RevenueConfiguration({
               saveConfig()
             }}
           >
-            {draft.type === "policy" ? (
-              <>
-                <div className="detail-section-heading">
-                  <Heading level={3}>Thông tin và cách tính</Heading>
-                </div>
-                <div className="parking-form-grid">
+            <div className="detail-section-heading">
+              <Heading level={3}>Thông tin và cách tính</Heading>
+            </div>
+            <div className="parking-form-grid">
                   <Field label="Mã chính sách" required>
                     <Input
                       autoFocus
@@ -908,13 +745,24 @@ export function RevenueConfiguration({
                       onChange={(e) => updateDraft({ vehicle: e.target.value })}
                     />
                   </Field>
-                  <Field label="Trạng thái">
-                    <Select
-                      value={draft.value.active ? "Hoạt động" : "Ngưng hoạt động"}
-                      options={["Hoạt động", "Ngưng hoạt động"]}
-                      onChange={(e) => updateDraft({ active: e.target.value === "Hoạt động" })}
-                    />
-                  </Field>
+                  <div className="field">
+                    <span className="field-label">Trạng thái</span>
+                    <div className="revenue-policy-switch-row">
+                      <button
+                        type="button"
+                        role="switch"
+                        className="revenue-policy-switch"
+                        aria-checked={draft.value.active}
+                        aria-label="Trạng thái chính sách"
+                        onClick={() => updateDraft({ active: !draft.value.active })}
+                      >
+                        <span className="revenue-policy-switch-thumb" aria-hidden="true" />
+                      </button>
+                      <Badge tone={draft.value.active ? "green" : "neutral"}>
+                        {draft.value.active ? "Hoạt động" : "Ngưng hoạt động"}
+                      </Badge>
+                    </div>
+                  </div>
                   <Field label="Từ ngày" required>
                     <Input
                       type="date"
@@ -975,90 +823,6 @@ export function RevenueConfiguration({
                     </Field>
                   </div>
                 </div>
-              </>
-            ) : (
-              <>
-                <div className="detail-section-heading">
-                  <Heading level={3}>Ngày doanh thu, thuế và công nợ</Heading>
-                </div>
-                <div className="parking-form-grid">
-                  <Field label="Giờ bắt đầu ngày doanh thu" required>
-                    <Input
-                      autoFocus
-                      type="time"
-                      value={draft.value.hour}
-                      onChange={(e) =>
-                        updateDraft({
-                          hour: e.target.value,
-                          from: draft.value.from < tomorrow ? tomorrow : draft.value.from,
-                        })
-                      }
-                    />
-                  </Field>
-                  <Field label="Áp dụng từ ngày" required>
-                    <Input
-                      type="date"
-                      min={tomorrow}
-                      value={draft.value.from}
-                      onChange={(e) => updateDraft({ from: e.target.value })}
-                    />
-                  </Field>
-                  <Field label="Thuế suất VAT (%)" required>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={0.01}
-                      value={Number.isNaN(draft.value.vat) ? "" : draft.value.vat}
-                      onChange={(e) =>
-                        updateDraft({
-                          vat: e.target.value === "" ? NaN : Number(e.target.value),
-                          vatFrom: draft.value.vatFrom < tomorrow ? tomorrow : draft.value.vatFrom,
-                        })
-                      }
-                    />
-                  </Field>
-                  <Field label="VAT áp dụng từ ngày" required>
-                    <Input
-                      type="date"
-                      min={tomorrow}
-                      value={draft.value.vatFrom}
-                      onChange={(e) => updateDraft({ vatFrom: e.target.value })}
-                    />
-                  </Field>
-                  <Field label="Ngưỡng quá hạn công nợ (ngày)" required>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={draft.value.overdue}
-                      onChange={(e) => updateDraft({ overdue: Number(e.target.value) })}
-                    />
-                  </Field>
-                </div>
-                <div className="detail-section-heading mt-5">
-                  <Heading level={3}>Mã SAP</Heading>
-                </div>
-                <div className="parking-form-grid">
-                  {(
-                    [
-                      ["mall", "Mã TTTM (Profit Center)"],
-                      ["company", "Mã công ty (Company Code)"],
-                      ["branch", "Mã chi nhánh (Business Place)"],
-                      ["customer", "Số hợp đồng (Assignment)"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <Field key={key} label={label} required>
-                      <Input
-                        maxLength={255}
-                        value={draft.value[key]}
-                        onChange={(e) => updateDraft({ [key]: e.target.value })}
-                      />
-                    </Field>
-                  ))}
-                </div>
-              </>
-            )}
             {error && (
               <div className="parking-banner error mt-4" role="alert">
                 {error}
@@ -1092,11 +856,7 @@ export function RevenueConfiguration({
         <Overlay
           drawer
           title="Lịch sử thay đổi"
-          subtitle={
-            policies
-              ? "Các thay đổi chính sách miễn / giảm."
-              : "Các thay đổi cấu hình doanh thu theo công ty PnL."
-          }
+          subtitle="Các thay đổi chính sách miễn / giảm."
           onClose={() => setShowHistory(false)}
           footer={<Button onClick={() => setShowHistory(false)}>Đóng</Button>}
         >
@@ -1117,35 +877,6 @@ export function RevenueConfiguration({
             <div className="parking-empty">Chưa có thay đổi</div>
           )}
         </Overlay>
-      )}
-
-      {toggle && (
-        <ReasonDialog
-          title={toggle.active ? "Ngưng hoạt động" : "Hoạt động lại"}
-          description={`${toggle.code} · ${toggle.name}`}
-          action="Xác nhận"
-          close={() => setToggle(null)}
-          submit={(reason) => {
-            if (
-              save((latest) => {
-                const current = latest.policies.find((row) => row.code === toggle.code)
-                if (!current || current.active !== toggle.active || !policyEditable(current))
-                  throw new Error("Chính sách đã thay đổi.")
-                const value = { ...current, active: !current.active }
-                return auditRevenue(
-                  { ...latest, policies: latest.policies.map((row) => (row.code === current.code ? value : row)) },
-                  actor,
-                  value.active ? "Bật chính sách" : "Ngưng chính sách",
-                  access.estate,
-                  JSON.stringify({ before: current, after: value, reason }),
-                )
-              })
-            ) {
-              setToggle(null)
-              notify("Đã cập nhật chính sách.")
-            }
-          }}
-        />
       )}
     </>
   )

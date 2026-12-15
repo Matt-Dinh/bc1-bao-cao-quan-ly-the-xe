@@ -3,9 +3,16 @@ import type { ReactNode } from "react"
 import { Field, Input } from "./ui"
 import {
   VPQuickRangeTabs,
-  matchStandardPreset,
   standardPeriodPresets,
 } from "./FilterUI"
+
+export type PeriodPreset = {
+  key: string
+  label: string
+  start: string
+  end: string
+  live?: boolean
+}
 
 type Period = { start: string; end: string }
 
@@ -16,6 +23,8 @@ export default function ReportPeriodFields({
   inputMax = max,
   error,
   label = "Kỳ báo cáo",
+  required = true,
+  presets,
   onChange,
   children,
 }: {
@@ -25,14 +34,16 @@ export default function ReportPeriodFields({
   inputMax?: string
   error?: string
   label?: string
+  required?: boolean
+  presets?: readonly PeriodPreset[]
   onChange: (period: Period) => void
   children?: ReactNode
 }) {
-  const presets = standardPeriodPresets(max)
+  const presetOptions = presets ?? standardPeriodPresets(max)
   return (
     <div className="vp-sheet-period-block">
       <div className="date-field">
-        <Field label={label} required error={error || undefined}>
+        <Field label={label} required={required} error={error || undefined}>
           <div className="date-range">
             <CalendarDays size={15} />
             <Input type="date" aria-label="Từ ngày" min={min} max={inputMax} value={period.start}
@@ -45,10 +56,10 @@ export default function ReportPeriodFields({
       </div>
       {children}
       <VPQuickRangeTabs
-        options={presets}
-        value={matchStandardPreset(period, max)}
+        options={presetOptions}
+        value={presetOptions.find((item) => item.start === period.start && item.end === period.end)?.key}
         onChange={(key) => {
-          const found = presets.find((item) => item.key === key)
+          const found = presetOptions.find((item) => item.key === key)
           if (found) onChange({ start: found.start, end: found.end })
         }}
       />

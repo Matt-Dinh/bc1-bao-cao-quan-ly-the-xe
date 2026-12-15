@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sơ đồ Quy trình &amp; Luồng Hệ thống Quản lý Doanh thu – VParking</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #1d4ed8;
+      --accent-soft: #eff6ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .tab-group {
+      display: inline-flex;
+      background: #f1f5f9;
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    button {
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 11px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button:hover { color: var(--text); background: #e2e8f0; }
+    button.active {
+      background: var(--surface);
+      color: var(--accent);
+      border-color: #cbd5e1;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    }
+    .zoom-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #f1f5f9;
+      padding: 3px 6px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .zoom-val {
+      min-width: 44px;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .btn-primary:hover { background: #1e40af; color: #ffffff; }
+    .container {
+      max-width: 1920px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+    }
+    .context-banner {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 10px;
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .context-banner strong { color: var(--text); }
+    .diagram-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin-bottom: 24px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+      overflow: hidden;
+    }
+    .diagram-card.hidden { display: none; }
+    .card-header {
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      background: #fcfcfd;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .card-header h2 {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .card-header span {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .svg-scroll {
+      overflow: auto;
+      padding: 18px;
+      background: #ffffff;
+      text-align: center;
+    }
+    .svg-wrap {
+      display: inline-block;
+      transform-origin: top left;
+    }
+    .svg-wrap svg {
+      display: block;
+      max-width: 100%;
+      height: auto;
+    }
+    body.export-mode {
+      background: #ffffff;
+      margin: 0;
+      padding: 0;
+    }
+    body.export-mode .topbar,
+    body.export-mode .context-banner,
+    body.export-mode .card-header {
+      display: none !important;
+    }
+    body.export-mode .container {
+      max-width: none;
+      margin: 0;
+      padding: 0;
+    }
+    body.export-mode .diagram-card {
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      margin: 0;
+    }
+    body.export-mode .svg-scroll {
+      padding: 0;
+      overflow: visible;
+      text-align: left;
+    }
+    body.export-mode .svg-wrap svg {
+      max-width: none;
+    }
+    @media print {
+      .topbar, .context-banner { display: none !important; }
+      .diagram-card { break-inside: avoid; border: none; box-shadow: none; }
+      .svg-scroll { padding: 0; }
+      .svg-wrap svg { max-width: 100% !important; height: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Hệ thống Quản lý Doanh thu – VParking (Edge · Central · CMS)</h1>
+      <p>Đối chiếu trực tiếp từ mã nguồn <code>vparking_edge_server</code>, <code>vparking_central_server</code> &amp; <code>vparking-cms-frontend</code></p>
+    </div>
+    <div class="controls">
+      <div class="tab-group" id="tabs">
+        <button data-tab="all" class="active">Tất cả (3 sơ đồ)</button>
+        <button data-tab="1">1. Luồng hệ thống</button>
+        <button data-tab="2">2. Doanh thu lượt gửi xe</button>
+        <button data-tab="3">3. Đặt chỗ, Ví, Chốt ca &amp; SAP</button>
+      </div>
+      <div class="zoom-group">
+        <button id="zoom-out" title="Thu nhỏ">−</button>
+        <span class="zoom-val" id="zoom-val">Vừa</span>
+        <button id="zoom-in" title="Phóng to">+</button>
+        <button id="zoom-fit" title="Vừa khung">Vừa màn</button>
+        <button id="zoom-100" title="Kích thước gốc 100%">100%</button>
+      </div>
+      <button class="btn-primary" onclick="window.print()">In / Xuất PDF</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="context-banner">
+      <strong>Ghi chú đối chiếu kiến trúc:</strong> Bộ sơ đồ này vẽ lại toàn bộ luồng doanh thu <strong>đang triển khai thực tế trong 3 repo production VParking</strong> (bút toán kép <code>prk_cashflows</code> trên Edge, quyết toán thác nước <code>ParkingSettlement</code>, ví biển số, đặt chỗ <code>Reservation</code>, trả trước <code>Portal</code>, vé âm/QR muộn trên <code>PCLite</code>, ngoại lệ <code>POWER_OUTAGE</code>, chốt ca tự động của Edge Primary qua Kafka lên Central, Phiếu kế toán realtime, xuất SAP <code>ZFI014 3.TEMP DO</code>, đối soát SFTP VPaygate và Báo cáo Voucher). Khác với bản đề xuất mở rộng <code>PRD-CMS116</code> (VCR) trong repo prototype <code>BC1</code> (chưa có trong production: công nợ voucher M9, phiếu thu cấp thẻ M6, tự động chốt ngày 07:00 ở Central, doanh thu thuê bao SAP M5).
+    </div>
+
+    <section class="diagram-card" data-card="1">
+      <div class="card-header">
+        <h2>Sơ đồ 1: Luồng hệ thống quản lý doanh thu – VParking</h2>
+        <span>1980 × 1150 px</span>
+      </div>
+      <div class="svg-scroll">
+        <div class="svg-wrap"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1980 1150" width="1980" height="1150" font-family="'Segoe UI', 'Inter', Arial, sans-serif">
+<defs>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151" />
+    </marker>
+    <marker id="arr-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6B7280" />
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#DC2626" />
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2563EB" />
+    </marker>
+  </defs>
+<rect x="0" y="0" width="1980" height="1150" fill="#FFFFFF" />
+<text x="28" y="34" font-size="20" font-weight="700" fill="#111827">Luồng hệ thống quản lý doanh thu – VParking</text>
+<text x="28" y="55" font-size="12.5" font-weight="500" fill="#4B5563">Tổng hợp kiến trúc thực tế từ Edge Server, Central Server &amp; CMS Frontend (VPaygate · Ví biển số · Đặt chỗ · Voucher · Ngoại lệ · Chốt ca · SAP ZFI014)</text>
+
+  <g class="actor">
+    <circle cx="370" cy="79" r="8" fill="#7C3AED" />
+    <path d="M 359 104 C 359 93, 364 90, 370 90 C 376 90, 381 93, 381 104 Z" fill="#7C3AED" />
+  <text x="370" y="121" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Ban Vận hành / Admin BQL</text><text x="370" y="138" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">1. Khai báo Gói dịch vụ, Bảng giá &amp; ưu đãi lượt đầu</text>
+<text x="370" y="152" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">2. Khai báo Gian hàng, Nguồn voucher (in QR) &amp; Đặt chỗ</text>
+<text x="370" y="166" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">3. Khai báo 8 mã SAP từng bãi xe &amp; ds xe VinFast</text></g>
+
+  <g class="actor">
+    <circle cx="970" cy="79" r="8" fill="#EA580C" />
+    <path d="M 959 104 C 959 93, 964 90, 970 90 C 976 90, 981 93, 981 104 Z" fill="#EA580C" />
+  <text x="970" y="121" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Gian hàng / Đối tác Voucher</text><text x="970" y="138" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">1. Phát hành voucher giảm giá cho khách gửi xe</text>
+<text x="970" y="152" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">2. Đối soát khấu trừ voucher theo gian hàng định kỳ</text></g>
+
+  <g class="actor">
+    <circle cx="1400" cy="79" r="8" fill="#78350F" />
+    <path d="M 1389 104 C 1389 93, 1394 90, 1400 90 C 1406 90, 1411 93, 1411 104 Z" fill="#78350F" />
+  <text x="1400" y="121" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Kế toán / Ban Vận hành CMS</text><text x="1400" y="138" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">1. Xem Phiếu kế toán realtime &amp; xuất PDF tổng hợp</text>
+<text x="1400" y="152" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">2. Xuất Excel SAP ZFI014 (TEMP DO) nạp lên SAP</text>
+<text x="1400" y="166" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">3. Tính lại ca (recompute) &amp; đối soát báo cáo Voucher</text></g>
+
+  <g>
+    <rect x="1710" y="95" width="160" height="58" rx="7" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="1.3" />
+  <text x="1790" y="120" text-anchor="middle" font-size="13" font-weight="700" fill="#111827"  >SAP</text><text x="1790" y="138" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  >Hệ thống kế toán tài chính</text></g>
+<rect x="76" y="236" width="1830" height="684" rx="42" fill="#FFFFFF" stroke="#374151" stroke-width="1.6" />
+<g>
+    <rect x="112" y="264" width="690" height="146" rx="12" fill="rgba(245, 243, 255, 0.38)" stroke="#A855F7" stroke-width="1.3" stroke-dasharray="5 4" />
+    <text x="126" y="284" font-size="11.5" font-weight="700" letter-spacing="0.4" fill="#7E22CE">DANH MỤC &amp; CẤU HÌNH · CENTRAL → EDGE SYNC (sync_outbox)</text>
+  </g>
+<g>
+    <rect x="130" y="298" width="205" height="94" rx="8" fill="#EDE9FE" stroke="#8B5CF6" stroke-width="1.4" />
+  <text x="232.5" y="333" text-anchor="middle" font-size="13" font-weight="700" fill="#4C1D95"  >Gói dịch vụ &amp; Bảng giá</text><text x="232.5" y="351" text-anchor="middle" font-size="11" font-weight="500" fill="#5B21B6"  >BLOCK_TIME, MONTHLY, PERIODIC</text>
+<text x="232.5" y="365" text-anchor="middle" font-size="11" font-weight="500" fill="#5B21B6"  >CUSTOM · Qua đêm, miễn phí đầu</text></g>
+<g>
+    <rect x="355" y="298" width="205" height="94" rx="8" fill="#EDE9FE" stroke="#8B5CF6" stroke-width="1.4" />
+  <text x="457.5" y="333" text-anchor="middle" font-size="13" font-weight="700" fill="#4C1D95"  >Voucher &amp; Gian hàng</text><text x="457.5" y="351" text-anchor="middle" font-size="11" font-weight="500" fill="#5B21B6"  >Merchant, Nguồn, in QR PDF</text>
+<text x="457.5" y="365" text-anchor="middle" font-size="11" font-weight="500" fill="#5B21B6"  >AMOUNT / DURATION / WINDOW</text></g>
+<g>
+    <rect x="580" y="298" width="204" height="94" rx="8" fill="#EDE9FE" stroke="#8B5CF6" stroke-width="1.4" />
+  <text x="682" y="333" text-anchor="middle" font-size="13" font-weight="700" fill="#4C1D95"  >Đặt chỗ, VinFast &amp; Mã SAP</text><text x="682" y="351" text-anchor="middle" font-size="11" font-weight="500" fill="#5B21B6"  >ReservationConfig, xe VinFast</text>
+<text x="682" y="365" text-anchor="middle" font-size="11" font-weight="500" fill="#5B21B6"  >8 trường SAP theo từng bãi xe</text></g>
+<g>
+    <rect x="870" y="292" width="210" height="100" rx="8" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="1.4" />
+  <text x="975" y="330" text-anchor="middle" font-size="13" font-weight="700" fill="#111827"  >Cổng thanh toán VPaygate</text><text x="975" y="348" text-anchor="middle" font-size="11" font-weight="500" fill="#4B5563"  >Tạo đơn QR (REST API)</text>
+<text x="975" y="362" text-anchor="middle" font-size="11" font-weight="500" fill="#4B5563"  >Callback MD5 · SFTP đối soát</text></g>
+<g>
+    <rect x="112" y="446" width="1255" height="186" rx="12" fill="rgba(254, 249, 195, 0.32)" stroke="#CA8A04" stroke-width="1.3" stroke-dasharray="5 4" />
+    <text x="126" y="466" font-size="11.5" font-weight="700" letter-spacing="0.4" fill="#A16207">TÍNH PHÍ, QUYẾT TOÁN &amp; SỔ DÒNG TIỀN · EDGE SERVER (Domain payment)</text>
+  </g>
+<g>
+    <rect x="132" y="484" width="270" height="122" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.4" />
+  <text x="267" y="526" text-anchor="middle" font-size="13" font-weight="700" fill="#78350F"  >Tính phí &amp; Khấu trừ</text><text x="267" y="544" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >PricingEngine (đổi gói planSwitchAt)</text>
+<text x="267" y="558" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >− Ưu đãi VinFast − Khung đặt chỗ</text>
+<text x="267" y="572" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >− Voucher merchant − Vé âm + Mất thẻ</text></g>
+<g>
+    <rect x="452" y="484" width="280" height="122" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.4" />
+  <text x="592" y="526" text-anchor="middle" font-size="13" font-weight="700" fill="#78350F"  >Quyết toán &amp; Thu tiền</text><text x="592" y="544" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >Thác nước: QR Ngân hàng → Nạp ví</text>
+<text x="592" y="558" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >→ Ví cũ → Thủ công (Tiền mặt / CK)</text>
+<text x="592" y="572" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >Thiếu → PENDING &amp; tạo QR bất đồng bộ</text></g>
+<g>
+    <rect x="782" y="484" width="275" height="122" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.4" />
+  <text x="919.5" y="526" text-anchor="middle" font-size="13" font-weight="700" fill="#78350F"  >Sổ dòng tiền kép &amp; Ví</text><text x="919.5" y="544" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >prk_cashflows: CUSTOMER / MERCHANT</text>
+<text x="919.5" y="558" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >OUT ↔ BOM IN (idempotency_key)</text>
+<text x="919.5" y="572" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >Ví biển số (khóa FOR UPDATE)</text></g>
+<g>
+    <rect x="1104" y="484" width="245" height="122" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.4" />
+  <text x="1226.5" y="526" text-anchor="middle" font-size="13" font-weight="700" fill="#78350F"  >Đồng bộ Edge HA (LAN)</text><text x="1226.5" y="544" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >OTHER_REPLICAS: Cashflow, Ví,</text>
+<text x="1226.5" y="558" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >QR, Bank, Voucher, Vé âm</text>
+<text x="1226.5" y="572" text-anchor="middle" font-size="11" font-weight="500" fill="#92400E"  >Đảm bảo Edge nào cũng đủ ca bãi</text></g>
+<g>
+    <rect x="112" y="668" width="625" height="186" rx="12" fill="rgba(240, 253, 250, 0.40)" stroke="#14B8A6" stroke-width="1.3" stroke-dasharray="5 4" />
+    <text x="126" y="688" font-size="11.5" font-weight="700" letter-spacing="0.4" fill="#0F766E">ĐẦU VÀO GIAO DỊCH · LÀN XE, PORTAL &amp; ĐẶT CHỖ</text>
+  </g>
+<g>
+    <rect x="130" y="706" width="188" height="124" rx="8" fill="#CCFBF1" stroke="#14B8A6" stroke-width="1.4" />
+  <text x="224" y="748" text-anchor="middle" font-size="13" font-weight="700" fill="#134E4A"  >Làn vào / ra</text>
+<text x="224" y="764" text-anchor="middle" font-size="13" font-weight="700" fill="#134E4A"  >(PCApp, PCLite)</text><text x="224" y="782" text-anchor="middle" font-size="11" font-weight="500" fill="#115E59"  >Thẻ, vé QR-, RSV-, LPN, Mặt</text>
+<text x="224" y="796" text-anchor="middle" font-size="11" font-weight="500" fill="#115E59"  >Thu tiền / Báo mất thẻ / Vé âm</text></g>
+<g>
+    <rect x="332" y="706" width="192" height="124" rx="8" fill="#CCFBF1" stroke="#14B8A6" stroke-width="1.4" />
+  <text x="428" y="748" text-anchor="middle" font-size="13" font-weight="700" fill="#134E4A"  >Portal VPaygate</text>
+<text x="428" y="764" text-anchor="middle" font-size="13" font-weight="700" fill="#134E4A"  >(Central → Edge)</text><text x="428" y="782" text-anchor="middle" font-size="11" font-weight="500" fill="#115E59"  >Tra phí dự tính · Áp voucher</text>
+<text x="428" y="796" text-anchor="middle" font-size="11" font-weight="500" fill="#115E59"  >Tạo QR trả trước PRE_PAYMENT</text></g>
+<g>
+    <rect x="538" y="706" width="182" height="124" rx="8" fill="#CCFBF1" stroke="#14B8A6" stroke-width="1.4" />
+  <text x="629" y="748" text-anchor="middle" font-size="13" font-weight="700" fill="#134E4A"  >Đặt chỗ trước</text>
+<text x="629" y="764" text-anchor="middle" font-size="13" font-weight="700" fill="#134E4A"  >(Reservation)</text><text x="629" y="782" text-anchor="middle" font-size="11" font-weight="500" fill="#115E59"  >Báo giá → Giữ chỗ → QR phí</text>
+<text x="629" y="796" text-anchor="middle" font-size="11" font-weight="500" fill="#115E59"  >Phát hành vé RSV- &amp; nhả chỗ</text></g>
+<g>
+    <rect x="756" y="668" width="611" height="186" rx="12" fill="rgba(239, 246, 255, 0.40)" stroke="#3B82F6" stroke-width="1.3" stroke-dasharray="5 4" />
+    <text x="770" y="688" font-size="11.5" font-weight="700" letter-spacing="0.4" fill="#1D4ED8">XỬ LÝ ĐẶC BIỆT, BÙ TRỪ &amp; ĐỐI SOÁT</text>
+  </g>
+<g>
+    <rect x="774" y="706" width="192" height="124" rx="8" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1.4" />
+  <text x="870" y="756" text-anchor="middle" font-size="13" font-weight="700" fill="#1E3A8A"  >Ngoại lệ &amp; Mất thẻ CMS</text><text x="870" y="774" text-anchor="middle" font-size="11" font-weight="500" fill="#1D4ED8"  >Mất điện POWER_OUTAGE (CMS→Edge)</text>
+<text x="870" y="788" text-anchor="middle" font-size="11" font-weight="500" fill="#1D4ED8"  >Biên bản /lost-cards (hạch toán riêng)</text></g>
+<g>
+    <rect x="978" y="706" width="192" height="124" rx="8" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1.4" />
+  <text x="1074" y="756" text-anchor="middle" font-size="13" font-weight="700" fill="#1E3A8A"  >Vé âm / QR về muộn</text><text x="1074" y="774" text-anchor="middle" font-size="11" font-weight="500" fill="#1D4ED8"  >PCLite nhập vé âm sau ra &amp; QR muộn</text>
+<text x="1074" y="788" text-anchor="middle" font-size="11" font-weight="500" fill="#1D4ED8"  >tự thay Tiền mặt → Vé âm / CK</text></g>
+<g>
+    <rect x="1182" y="706" width="168" height="124" rx="8" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1.4" />
+  <text x="1266" y="748" text-anchor="middle" font-size="13" font-weight="700" fill="#1E3A8A"  >Đối soát VPaygate</text>
+<text x="1266" y="764" text-anchor="middle" font-size="13" font-weight="700" fill="#1E3A8A"  >(SFTP)</text><text x="1266" y="782" text-anchor="middle" font-size="11" font-weight="500" fill="#1D4ED8"  >09:00 Edge Primary xuất CSV</text>
+<text x="1266" y="796" text-anchor="middle" font-size="11" font-weight="500" fill="#1D4ED8"  >28 cột giao dịch QR ngày T-1</text></g>
+<g>
+    <rect x="1396" y="264" width="484" height="590" rx="12" fill="rgba(255, 241, 242, 0.42)" stroke="#F43F5E" stroke-width="1.3" stroke-dasharray="5 4" />
+    <text x="1410" y="284" font-size="11.5" font-weight="700" letter-spacing="0.4" fill="#BE123C">CHỐT CA, BÁO CÁO DOANH THU &amp; XUẤT SAP</text>
+  </g>
+<g>
+    <rect x="1422" y="310" width="432" height="110" rx="8" fill="#FCE7F3" stroke="#EC4899" stroke-width="1.4" />
+  <text x="1638" y="353" text-anchor="middle" font-size="13" font-weight="700" fill="#831843"  >Chốt ca &amp; Tính lại (Edge Primary)</text><text x="1638" y="371" text-anchor="middle" font-size="11" font-weight="500" fill="#9D174D"  >RevenueShiftJob (07:00, 15:00, 23:00 · 3 ca/ngày · nối tiền thừa lũy kế)</text>
+<text x="1638" y="385" text-anchor="middle" font-size="11" font-weight="500" fill="#9D174D"  >Tự tính lại ca khi tiền về muộn hoặc gọi POST /v0/revenue/shifts/recompute</text></g>
+<g>
+    <rect x="1422" y="458" width="432" height="112" rx="8" fill="#FCE7F3" stroke="#EC4899" stroke-width="1.4" />
+  <text x="1638" y="502" text-anchor="middle" font-size="13" font-weight="700" fill="#831843"  >Phiếu kế toán doanh thu (Central + CMS)</text><text x="1638" y="520" text-anchor="middle" font-size="11" font-weight="500" fill="#9D174D"  >Ghép DB ca đã chốt + gọi Edge realtime cho ca đang chạy (/revenue-summary)</text>
+<text x="1638" y="534" text-anchor="middle" font-size="11" font-weight="500" fill="#9D174D"  >Dòng SERVICE, Mất thẻ, Đặt chỗ · Cột (A)→(P) · Xuất PDF tổng hợp chạy nền</text></g>
+<g>
+    <rect x="1422" y="604" width="432" height="106" rx="8" fill="#FCE7F3" stroke="#EC4899" stroke-width="1.4" />
+  <text x="1638" y="652" text-anchor="middle" font-size="13" font-weight="700" fill="#831843"  >Xuất SAP ZFI014 – TEMP DO (Central)</text><text x="1638" y="670" text-anchor="middle" font-size="11" font-weight="500" fill="#9D174D"  >Tiền mặt + QR theo bãi (&gt;0) + 8 mã SAP bãi · 3 dòng/bãi (PK 01/50, VAT 10% O4)</text></g>
+<g>
+    <rect x="1422" y="736" width="432" height="98" rx="8" fill="#FCE7F3" stroke="#EC4899" stroke-width="1.4" />
+  <text x="1638" y="780" text-anchor="middle" font-size="13" font-weight="700" fill="#831843"  >Báo cáo Voucher &amp; Export nền (Central)</text><text x="1638" y="798" text-anchor="middle" font-size="11" font-weight="500" fill="#9D174D"  >Nhận payment.voucher-application · BC tổng quan / gian hàng / loại · STOMP</text></g>
+<rect x="112" y="868" width="1768" height="34" rx="8" fill="#F9FAFB" stroke="#E5E7EB" stroke-width="1" />
+<text x="132" y="889" font-size="11.5" font-weight="600" fill="#374151">Giao thức đồng bộ:   <tspan fill="#6D28D9">Central → Edge:</tspan> sync_outbox HTTP /internal/sync     |     <tspan fill="#B45309">Edge ↔ Edge (HA):</tspan> LAN HTTP OTHER_REPLICAS     |     <tspan fill="#BE123C">Edge Primary → Central:</tspan> Kafka (revenue-shift-report, parking-session, voucher-application, lost-card)</text>
+<path d="M 232 392 L 232 484" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="232" y="434" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Bảng giá, ưu đãi</text>
+<path d="M 457 392 L 457 424 L 300 424 L 300 484" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="380" y="419" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Chính sách voucher</text>
+<path d="M 682 392 L 682 434 L 365 434 L 365 484" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" />
+<path d="M 784 345 L 826 345 L 826 276 L 1380 276 L 1380 656 L 1422 656" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" /><text x="1140" y="271" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">8 mã SAP bãi</text>
+<path d="M 975 392 L 975 426 L 615 426 L 615 484" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="805" y="421" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Tạo QR / Callback MD5</text>
+<path d="M 920 484 L 920 392" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 402 545 L 452 545" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="427" y="536" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Hóa đơn</text>
+<path d="M 732 545 L 782 545" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="757" y="530" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">PAID /</text>
+<text x="757" y="543" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Callback</text>
+<path d="M 1057 545 L 1104 545" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="1080" y="530" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">LAN</text>
+<text x="1080" y="543" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Sync</text>
+<path d="M 224 706 L 224 606" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="224" y="650" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Xe vào / ra</text>
+<path d="M 428 706 L 428 648 L 320 648 L 320 606" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="428" y="660" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Áp voucher &amp;</text>
+<text x="428" y="673" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">QR trả trước</text>
+<path d="M 629 706 L 629 606" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="629" y="650" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Khung đặt chỗ</text>
+<text x="629" y="663" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">&amp; phí RSV</text>
+<path d="M 870 706 L 870 606" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="870" y="650" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Lệnh ngoại lệ</text>
+<path d="M 1074 706 L 1074 648 L 960 648 L 960 606" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="1074" y="660" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Đổi PTTT</text>
+<text x="1074" y="673" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">/ tính lại</text>
+<path d="M 1266 706 L 1266 648 L 1020 648 L 1020 606" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="1266" y="660" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Đối soát</text>
+<text x="1266" y="673" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">QR</text>
+<path d="M 1057 500 L 1082 500 L 1082 365 L 1422 365" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="1254" y="359" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Dòng tiền ca (BOM IN / CUSTOMER IN)</text>
+<path d="M 1638 420 L 1638 458" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="1638" y="442" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Kafka: payment.revenue-shift-report + Query ca chạy</text>
+<path d="M 1638 570 L 1638 604" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="1638" y="591" text-anchor="middle" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Tiền mặt + QR theo bãi</text>
+<path d="M 1349 576 L 1380 576 L 1380 785 L 1422 785" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="1372" y="624" text-anchor="end" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">voucher-application</text>
+<path d="M 370 185 L 370 218 L 232 218 L 232 298" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 370 218 L 457 218 L 457 298" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 370 218 L 682 218 L 682 298" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 970 165 L 970 210 L 505 210 L 505 298" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 970 210 L 1388 210 L 1388 765 L 1422 765" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 1400 185 L 1400 222 L 1540 222 L 1540 458" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 1540 222 L 1638 222 L 1638 310" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 1854 657 L 1882 657 L 1882 128 L 1870 128" fill="none" stroke="#374151" stroke-width="1.4"  marker-end="url(#arr-dark)" /><text x="1874" y="200" text-anchor="end" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">File 3.TEMP DO (.xlsx)</text>
+<text x="1874" y="213" text-anchor="end" font-size="10.5" font-weight="600" fill="#374151"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">3 dòng hạch toán/bãi</text>
+
+  <g class="actor">
+    <circle cx="224" cy="973" r="8" fill="#64748B" />
+    <path d="M 213 998 C 213 987, 218 984, 224 984 C 230 984, 235 987, 235 998 Z" fill="#64748B" />
+  <text x="224" y="1015" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Khách hàng</text><text x="224" y="1032" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">1. Quẹt thẻ / vé QR- / RSV- / LPN / Mặt</text>
+<text x="224" y="1046" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">2. Tra phí, áp voucher, trả trước &amp; đặt chỗ Portal</text>
+<text x="224" y="1060" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">3. Thanh toán QR / Ví / Tiền mặt / Vé âm</text></g>
+
+  <g class="actor">
+    <circle cx="575" cy="973" r="8" fill="#16A34A" />
+    <path d="M 564 998 C 564 987, 569 984, 575 984 C 581 984, 586 987, 586 998 Z" fill="#16A34A" />
+  <text x="575" y="1015" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Bảo vệ / NVAN (PCApp / PCLite)</text><text x="575" y="1032" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">1. Thu tiền mặt / CK khi mở barrier thủ công</text>
+<text x="575" y="1046" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">2. Nhập vé âm tại làn hoặc sau ra (PCLite), nạp ví</text>
+<text x="575" y="1060" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">3. Ghi nhận mất thẻ tại làn (thu phí mất thẻ)</text></g>
+
+  <g class="actor">
+    <circle cx="955" cy="973" r="8" fill="#D97706" />
+    <path d="M 944 998 C 944 987, 949 984, 955 984 C 961 984, 966 987, 966 998 Z" fill="#D97706" />
+  <text x="955" y="1015" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Vận hành / CSKH (CMS)</text><text x="955" y="1032" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">1. Tạo ngoại lệ vào/ra (mất điện POWER_OUTAGE)</text>
+<text x="955" y="1046" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">2. Lập biên bản mất/hỏng thẻ (/lost-cards)</text>
+<text x="955" y="1060" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">3. Tra cứu lượt gửi, mất thẻ tại làn &amp; voucher</text></g>
+
+  <g class="actor">
+    <circle cx="1315" cy="973" r="8" fill="#2563EB" />
+    <path d="M 1304 998 C 1304 987, 1309 984, 1315 984 C 1321 984, 1326 987, 1326 998 Z" fill="#2563EB" />
+  <text x="1315" y="1015" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">IT / Quản trị hệ thống</text><text x="1315" y="1032" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">1. Quản trị cụm Edge Primary / Standby &amp; gán bãi</text>
+<text x="1315" y="1046" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">2. Cấu hình phân quyền IAM theo Khu/Bãi &amp; sync</text></g>
+
+  <g class="actor">
+    <circle cx="1685" cy="973" r="8" fill="#DB2777" />
+    <path d="M 1674 998 C 1674 987, 1679 984, 1685 984 C 1691 984, 1696 987, 1696 998 Z" fill="#DB2777" />
+  <text x="1685" y="1015" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Ban Vận hành, BQL, Kế toán</text><text x="1685" y="1032" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">1. Theo dõi doanh thu tổng hợp theo ca/ngày (A→P)</text>
+<text x="1685" y="1046" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">2. Đối soát tiền mặt, QR VPaygate, tồn ví &amp; voucher</text></g>
+<path d="M 224 958 L 224 830" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 224 938 L 428 938 L 428 830" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 428 938 L 629 938 L 629 830" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 575 958 L 575 928 L 285 928 L 285 830" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 575 928 L 1074 928 L 1074 830" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 955 958 L 955 918 L 870 918 L 870 830" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 1315 958 L 1315 910 L 1230 910 L 1230 858 L 1374 858 L 1374 570 L 1349 570" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 1685 958 L 1685 834" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+<path d="M 1685 918 L 1390 918 L 1390 514 L 1422 514" fill="none" stroke="#6B7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arr-gray)" />
+</svg></div>
+      </div>
+    </section>
+
+    <section class="diagram-card" data-card="2">
+      <div class="card-header">
+        <h2>Sơ đồ 2: Quy trình thực thi – Doanh thu của một lượt gửi xe (VParking)</h2>
+        <span>1320 × 3028 px</span>
+      </div>
+      <div class="svg-scroll">
+        <div class="svg-wrap"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 3028" width="1320" height="3028" font-family="'Segoe UI', 'Inter', Arial, sans-serif">
+<defs>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151" />
+    </marker>
+    <marker id="arr-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6B7280" />
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#DC2626" />
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2563EB" />
+    </marker>
+  </defs>
+<rect x="0" y="0" width="1320" height="3028" fill="#FFFFFF" />
+<text x="660" y="38" text-anchor="middle" font-size="19" font-weight="700" fill="#111827">Quy trình thực thi – Doanh thu của một lượt gửi xe (VParking)</text>
+<text x="660" y="57" text-anchor="middle" font-size="12" font-weight="500" fill="#4B5563">Luồng vào/ra tại làn, tính phí, quyết toán thác nước, trả trước Portal, mất thẻ, vé âm / QR muộn &amp; ngoại lệ mất điện</text>
+<line x1="20" y1="352" x2="1300" y2="352" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 5" />
+<line x1="20" y1="705" x2="1300" y2="705" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 5" />
+<line x1="20" y1="1448" x2="1300" y2="1448" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 5" />
+<line x1="20" y1="1880" x2="1300" y2="1880" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 5" />
+<line x1="20" y1="2260" x2="1300" y2="2260" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 5" />
+<line x1="20" y1="2646" x2="1300" y2="2646" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 5" />
+<rect x="636" y="64" width="148" height="2932" rx="20" fill="#DBEAFE" stroke="#60A5FA" stroke-width="1.5" />
+<text x="710" y="546.6666666666667" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">HỆ THỐNG</text>
+<text x="710" y="568.6666666666667" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">VPARKING</text>
+<text x="710" y="586.6666666666667" text-anchor="middle" font-size="11" font-weight="600" fill="#1E40AF">(Edge ↔ Central)</text>
+<text x="710" y="1524" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">HỆ THỐNG</text>
+<text x="710" y="1546" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">VPARKING</text>
+<text x="710" y="1564" text-anchor="middle" font-size="11" font-weight="600" fill="#1E40AF">(Edge ↔ Central)</text>
+<text x="710" y="2501.3333333333335" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">HỆ THỐNG</text>
+<text x="710" y="2523.3333333333335" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">VPARKING</text>
+<text x="710" y="2541.3333333333335" text-anchor="middle" font-size="11" font-weight="600" fill="#1E40AF">(Edge ↔ Central)</text>
+
+  <g class="actor">
+    <circle cx="216" cy="119" r="8" fill="#7C3AED" />
+    <path d="M 205 144 C 205 133, 210 130, 216 130 C 222 130, 227 133, 227 144 Z" fill="#7C3AED" />
+  <text x="216" y="161" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Ban Vận hành / Admin BQL</text></g>
+<text x="485.5" y="168" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Khai báo Gói dịch vụ &amp; Bảng giá (BLOCK_TIME,</text>
+<text x="485.5" y="183" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">MONTHLY, PERIODIC, CUSTOM, miễn phí đầu /</text>
+<text x="485.5" y="198" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">VinFast)</text>
+<line x1="335" y1="206" x2="632" y2="206" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 216 L 848 216 L 848 242 L 788 242" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="227" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Lưu tại Central (ServicePlan, Voucher,</text>
+<text x="862" y="243" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >ReservationConfig, Xe VinFast, 8 mã SAP bãi xe)</text>
+<text x="485.5" y="251" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Khai báo Gian hàng, Nguồn voucher (in QR PDF)</text>
+<text x="485.5" y="266" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">&amp; Cấu hình đặt chỗ theo bãi xe</text>
+<line x1="335" y1="274" x2="632" y2="274" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 284 L 848 284 L 848 310 L 788 310" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="295" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Đẩy qua sync_outbox → HTTP /internal/sync đồng bộ</text>
+<text x="862" y="311" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >cấu hình xuống Edge Server của bãi</text>
+<text x="28" y="380" font-size="14" font-weight="700" fill="#1D4ED8">Mỗi lượt gửi xe – Xe vào</text>
+
+  <g>
+    <rect x="114" y="408" width="204" height="58" rx="7" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="1.3" />
+  <text x="216" y="433" text-anchor="middle" font-size="13" font-weight="700" fill="#111827"  >Làn vào (PCApp / PCLite)</text><text x="216" y="451" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  >Đầu đọc thẻ, QR, camera LPN, mặt</text></g>
+<text x="485.5" y="469" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Khách quẹt thẻ / vé QR- / vé RSV- / nhận diện</text>
+<text x="485.5" y="484" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">LPN, khuôn mặt → POST /v0/vehicles/access (IN)</text>
+<line x1="335" y1="492" x2="632" y2="492" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 502 L 848 502 L 848 528 L 788 528" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="513" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Khóa pg_advisory_xact_lock, kiểm tra blacklist &amp;</text>
+<text x="862" y="529" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >thuê bao; đóng lượt cũ MISSED_CHECKOUT (0đ) nếu là</text>
+<text x="862" y="545" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >thuê bao</text>
+<path d="M 784 572 L 848 572 L 848 598 L 788 598" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="583" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Xác định gói &amp; kiểm tra CredentialRule; mở lượt</text>
+<text x="862" y="599" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >PARKED (prk_parking_sessions) &amp; sync</text>
+<text x="862" y="615" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >access.parking-session</text>
+<text x="345" y="638" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >Gói thuê bao MONTHLY: không thu phí từng</text>
+<text x="345" y="653" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >lượt tại làn; nếu thuê bao hết hạn trong lúc</text>
+<text x="345" y="668" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >đang gửi sẽ tách tính 2 đoạn khi ra.</text>
+<text x="28" y="733" font-size="14" font-weight="700" fill="#1D4ED8">Xe ra – Tính phí, Quyết toán &amp; Thu tiền</text>
+
+  <g>
+    <rect x="126" y="761" width="180" height="58" rx="7" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="1.3" />
+  <text x="216" y="786" text-anchor="middle" font-size="13" font-weight="700" fill="#111827"  >Làn ra (PCApp / PCLite)</text><text x="216" y="804" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  >Đầu đọc thẻ, camera</text></g>
+<text x="485.5" y="841" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Xe qua làn ra → POST /v0/vehicles/access (OUT)</text>
+<text x="485.5" y="856" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">(gửi kèm isLostCard, manualVoucherAmount nếu</text>
+<text x="485.5" y="871" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">có)</text>
+<line x1="335" y1="879" x2="632" y2="879" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 889 L 848 889 L 848 915 L 788 915" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="900" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Tính phí từ serviceplan (2 đoạn nếu đổi gói</text>
+<text x="862" y="916" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >planSwitchAt), áp miễn phí đầu / VinFast</text>
+<text x="862" y="932" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >(prk_free_turn_usages), trừ khung RESERVATION &amp;</text>
+<text x="862" y="948" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Voucher merchant, trừ Vé âm, cộng Phí mất thẻ</text>
+
+  <g class="actor">
+    <circle cx="216" cy="974" r="8" fill="#64748B" />
+    <path d="M 205 999 C 205 988, 210 985, 216 985 C 222 985, 227 988, 227 999 Z" fill="#64748B" />
+  <text x="216" y="1016" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Khách hàng</text></g>
+<line x1="216" y1="823" x2="216" y2="959" stroke="#9CA3AF" stroke-width="1.2" marker-end="url(#arr-gray)" />
+<text x="216" y="894" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563" font-style="italic" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Xem màn hình phí / mã QR</text>
+<text x="485.5" y="1072" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Thanh toán bằng QR VPaygate, Ví biển số,</text>
+<text x="485.5" y="1087" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Voucher, Vé âm hoặc Tiền mặt tại làn</text>
+<line x1="335" y1="1095" x2="632" y2="1095" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 1105 L 848 1105 L 848 1131 L 788 1131" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1116" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Quyết toán thác nước (ParkingSettlement): QR Ngân</text>
+<text x="862" y="1132" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >hàng → Nạp ví → Ví cũ (khóa FOR UPDATE). Làn tự</text>
+<text x="862" y="1148" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >động thiếu tiền → PENDING (PAYMENT_REQUIRED) &amp; gọi</text>
+<text x="862" y="1164" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >VPaygate tạo QR bất đồng bộ</text>
+
+  <g class="actor">
+    <circle cx="216" cy="1190" r="8" fill="#16A34A" />
+    <path d="M 205 1215 C 205 1204, 210 1201, 216 1201 C 222 1201, 227 1204, 227 1215 Z" fill="#16A34A" />
+  <text x="216" y="1232" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Bảo vệ / NVAN (tại làn)</text></g>
+<line x1="216" y1="1039" x2="216" y2="1175" stroke="#9CA3AF" stroke-width="1.2" marker-end="url(#arr-gray)" />
+<text x="216" y="1103" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563" font-style="italic" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Nếu mở barrier thủ công (CASH /</text>
+<text x="216" y="1117" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563" font-style="italic" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">BANK_TRANSFER)</text>
+<text x="485.5" y="1266" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Xác nhận thu tiền mặt / chuyển khoản hoặc nhập</text>
+<text x="485.5" y="1281" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">vé âm → chốt lượt ra</text>
+<line x1="335" y1="1289" x2="632" y2="1289" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 1299 L 848 1299 L 848 1325 L 788 1325" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1310" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >PAID → chốt lượt, mở barrier; ghi bút toán kép</text>
+<text x="862" y="1326" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >prk_cashflows (CUSTOMER/MERCHANT OUT ↔ BOM IN),</text>
+<text x="862" y="1342" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >chốt voucher SETTLED, đồng bộ LAN sang Edge</text>
+<text x="862" y="1358" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Standby &amp; access.parking-session lên Central</text>
+<text x="345" y="1381" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >Mọi số tiền lưu duy nhất tại sổ dòng tiền</text>
+<text x="345" y="1396" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >prk_cashflows (idempotent theo sessionId);</text>
+<text x="345" y="1411" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >prk_parking_sessions không lưu cột tiền.</text>
+<text x="28" y="1476" font-size="14" font-weight="700" fill="#1D4ED8">Trường hợp 1: Khách trả trước &amp; Áp voucher qua Portal VPaygate (khi xe đang trong bãi)</text>
+
+  <g class="actor">
+    <circle cx="216" cy="1513" r="8" fill="#64748B" />
+    <path d="M 205 1538 C 205 1527, 210 1524, 216 1524 C 222 1524, 227 1527, 227 1538 Z" fill="#64748B" />
+  <text x="216" y="1555" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Khách hàng</text></g>
+
+  <g>
+    <rect x="118" y="1620" width="196" height="58" rx="7" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="1.3" />
+  <text x="216" y="1645" text-anchor="middle" font-size="13" font-weight="700" fill="#111827"  >Portal VPaygate</text><text x="216" y="1663" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  >POST /v0/portal/parking/*</text></g>
+<line x1="216" y1="1578" x2="216" y2="1614" stroke="#9CA3AF" stroke-width="1.2" marker-end="url(#arr-gray)" />
+<text x="216" y="1592" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563" font-style="italic" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Tra phí, nhập voucher &amp; quét QR</text>
+<text x="216" y="1606" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563" font-style="italic" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">trước khi ra</text>
+<text x="485.5" y="1693" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Gọi /fee, /apply-voucher, /pre-payment/qrcode</text>
+<text x="485.5" y="1708" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">(Central định tuyến xuống Edge của bãi)</text>
+<line x1="335" y1="1716" x2="632" y2="1716" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 1726 L 848 1726 L 848 1752 L 788 1752" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1737" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Áp voucher all-or-nothing (khóa mã, đẩy</text>
+<text x="862" y="1753" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >payment.voucher-application lên Central &amp; Edge</text>
+<text x="862" y="1769" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >khác)</text>
+<path d="M 784 1796 L 848 1796 L 848 1822 L 788 1822" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1807" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Tạo đơn QR PRE_PAYMENT qua VPaygate; callback MD5</text>
+<text x="862" y="1823" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >ghi prk_bank_payments + dòng BANK_TRANSFER để trừ</text>
+<text x="862" y="1839" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >trước khi xe ra</text>
+<text x="28" y="1908" font-size="14" font-weight="700" fill="#1D4ED8">Trường hợp 2: Khách báo mất thẻ khi ra tại làn</text>
+
+  <g class="actor">
+    <circle cx="216" cy="1945" r="8" fill="#16A34A" />
+    <path d="M 205 1970 C 205 1959, 210 1956, 216 1956 C 222 1956, 227 1959, 227 1970 Z" fill="#16A34A" />
+  <text x="216" y="1987" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Bảo vệ / NVAN (tại làn)</text></g>
+<text x="485.5" y="2009" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Chọn mất thẻ (isLostCard = true, lostCard.fee)</text>
+<text x="485.5" y="2024" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">khi chốt xe ra tại làn</text>
+<line x1="335" y1="2032" x2="632" y2="2032" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 2042 L 848 2042 L 848 2068 L 788 2068" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="2053" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Cộng phí mất thẻ vào hóa đơn (voucher &amp; đặt chỗ</text>
+<text x="862" y="2069" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >không giảm phí mất thẻ); phân bổ thu LOST_CARD</text>
+<text x="862" y="2085" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >trước PARKING_FEE</text>
+<path d="M 784 2112 L 848 2112 L 848 2138 L 788 2138" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="2123" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Lưu prk_lost_cards &amp; sync access.lost-card lên</text>
+<text x="862" y="2139" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Central (khóa thẻ, hiển thị màn Báo mất thẻ tại</text>
+<text x="862" y="2155" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >làn /lane-lost-cards)</text>
+<text x="345" y="2178" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >Lưu ý: Biên bản mất/hỏng thẻ lập trên CMS</text>
+<text x="345" y="2193" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >(/lost-cards, gợi ý 50.000đ) chỉ lưu hạch</text>
+<text x="345" y="2208" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >toán riêng ở Central, không cộng vào báo cáo</text>
+<text x="345" y="2223" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >ca từ Edge.</text>
+<text x="28" y="2288" font-size="14" font-weight="700" fill="#1D4ED8">Trường hợp 3: PCLite nhập vé âm sau khi ra hoặc QR về muộn thay tiền mặt</text>
+
+  <g class="actor">
+    <circle cx="216" cy="2325" r="8" fill="#16A34A" />
+    <path d="M 205 2350 C 205 2339, 210 2336, 216 2336 C 222 2336, 227 2339, 227 2350 Z" fill="#16A34A" />
+  <text x="216" y="2367" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Bảo vệ (PCLite) / VPaygate</text></g>
+<text x="485.5" y="2374" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Gọi POST /v0/histories/{id}/pclite-correction</text>
+<text x="485.5" y="2389" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">(nhập vé âm) HOẶC callback QR về sau khi đã</text>
+<text x="485.5" y="2404" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">thu tiền mặt</text>
+<line x1="335" y1="2412" x2="632" y2="2412" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 2422 L 848 2422 L 848 2448 L 788 2448" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="2433" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Giữ nguyên dòng tiền lúc ra; ghi thêm dòng</text>
+<text x="862" y="2449" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >MANUAL_VOUCHER / BANK_TRANSFER &amp; đồng bộ LAN sang</text>
+<text x="862" y="2465" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Edge Standby</text>
+<path d="M 784 2492 L 848 2492 L 848 2518 L 788 2518" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="2503" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Khi đọc / tổng hợp ca: ManualVoucherReplacesCash</text>
+<text x="862" y="2519" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >(trước) &amp; QrReplacesCash (sau) tự chuyển Tiền mặt</text>
+<text x="862" y="2535" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >sang Vé âm (O) / Ngân hàng (F)</text>
+<path d="M 784 2562 L 848 2562 L 848 2588 L 788 2588" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="2573" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Nếu ca chứa giờ ra đã chốt → tự động kích hoạt</text>
+<text x="862" y="2589" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >tính lại ca đó và các ca sau, gửi lại Kafka lên</text>
+<text x="862" y="2605" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Central</text>
+<text x="28" y="2674" font-size="14" font-weight="700" fill="#1D4ED8">Trường hợp 4: Xử lý ngoại lệ xe vào / ra khi mất điện (POWER_OUTAGE trên CMS)</text>
+
+  <g class="actor">
+    <circle cx="216" cy="2711" r="8" fill="#D97706" />
+    <path d="M 205 2736 C 205 2725, 210 2722, 216 2722 C 222 2722, 227 2725, 227 2736 Z" fill="#D97706" />
+  <text x="216" y="2753" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Vận hành / CSKH (CMS)</text></g>
+<text x="485.5" y="2760" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Tạo ngoại lệ vào / ra tại /vehicle-exceptions</text>
+<text x="485.5" y="2775" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">(lập hóa đơn tại Central; cho sửa phí mất thẻ,</text>
+<text x="485.5" y="2790" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">vé âm, thực nhận)</text>
+<line x1="335" y1="2798" x2="632" y2="2798" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 2808 L 848 2808 L 848 2834 L 788 2834" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="2819" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Central lưu PENDING, khóa thẻ mất, chốt voucher &amp;</text>
+<text x="862" y="2835" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >đẩy sync_outbox xuống Edge Primary (RedispatchJob</text>
+<text x="862" y="2851" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >gửi lại sau 30 phút nếu treo)</text>
+<path d="M 784 2878 L 848 2878 L 848 2904 L 788 2904" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="2889" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Edge tạo/chốt lượt &amp; ghi prk_cashflows đúng số</text>
+<text x="862" y="2905" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Central (shortfallAllowed cho thu thiếu; thừa ghi</text>
+<text x="862" y="2921" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >OVERPAYMENT), đánh dấu lệch &amp; tính lại ca nếu lùi</text>
+<text x="862" y="2937" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >giờ</text>
+</svg></div>
+      </div>
+    </section>
+
+    <section class="diagram-card" data-card="3">
+      <div class="card-header">
+        <h2>Sơ đồ 3: Quy trình thực thi – Đặt chỗ, Ví biển số, Chốt ca, Báo cáo &amp; Xuất SAP</h2>
+        <span>1320 × 2542 px</span>
+      </div>
+      <div class="svg-scroll">
+        <div class="svg-wrap"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 2542" width="1320" height="2542" font-family="'Segoe UI', 'Inter', Arial, sans-serif">
+<defs>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#374151" />
+    </marker>
+    <marker id="arr-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#6B7280" />
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#DC2626" />
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2563EB" />
+    </marker>
+  </defs>
+<rect x="0" y="0" width="1320" height="2542" fill="#FFFFFF" />
+<text x="660" y="38" text-anchor="middle" font-size="19" font-weight="700" fill="#111827">Quy trình thực thi – Đặt chỗ, Ví biển số, Chốt ca, Báo cáo &amp; Xuất SAP</text>
+<text x="660" y="57" text-anchor="middle" font-size="12" font-weight="500" fill="#4B5563">Phí đặt chỗ Reservation, Ví biển số &amp; tiền thừa lũy kế, Chốt ca Edge Primary, Phiếu kế toán, SAP ZFI014 &amp; Đối soát VPaygate / Voucher</text>
+<line x1="20" y1="578" x2="1300" y2="578" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 5" />
+<line x1="20" y1="948" x2="1300" y2="948" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 5" />
+<line x1="20" y1="1424" x2="1300" y2="1424" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 5" />
+<line x1="20" y1="2064" x2="1300" y2="2064" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 5" />
+<rect x="636" y="64" width="148" height="2446" rx="20" fill="#DBEAFE" stroke="#60A5FA" stroke-width="1.5" />
+<text x="710" y="465.6666666666667" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">HỆ THỐNG</text>
+<text x="710" y="487.6666666666667" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">VPARKING</text>
+<text x="710" y="505.6666666666667" text-anchor="middle" font-size="11" font-weight="600" fill="#1E40AF">(Edge ↔ Central)</text>
+<text x="710" y="1281" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">HỆ THỐNG</text>
+<text x="710" y="1303" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">VPARKING</text>
+<text x="710" y="1321" text-anchor="middle" font-size="11" font-weight="600" fill="#1E40AF">(Edge ↔ Central)</text>
+<text x="710" y="2096.333333333333" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">HỆ THỐNG</text>
+<text x="710" y="2118.333333333333" text-anchor="middle" font-size="17" font-weight="800" fill="#0F172A">VPARKING</text>
+<text x="710" y="2136.333333333333" text-anchor="middle" font-size="11" font-weight="600" fill="#1E40AF">(Edge ↔ Central)</text>
+<text x="28" y="104" font-size="14" font-weight="700" fill="#1D4ED8">Đặt chỗ trước &amp; Ghi nhận phí đặt chỗ (Reservation)</text>
+
+  <g class="actor">
+    <circle cx="216" cy="141" r="8" fill="#64748B" />
+    <path d="M 205 166 C 205 155, 210 152, 216 152 C 222 152, 227 155, 227 166 Z" fill="#64748B" />
+  <text x="216" y="183" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Khách hàng</text></g>
+
+  <g>
+    <rect x="114" y="248" width="204" height="58" rx="7" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="1.3" />
+  <text x="216" y="273" text-anchor="middle" font-size="13" font-weight="700" fill="#111827"  >Portal VPaygate &amp; VPaygate</text><text x="216" y="291" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  >/v0/portal/reservations/*</text></g>
+<line x1="216" y1="206" x2="216" y2="242" stroke="#9CA3AF" stroke-width="1.2" marker-end="url(#arr-gray)" />
+<text x="216" y="227" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563" font-style="italic" paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Đặt chỗ trước &amp; quét QR thanh toán</text>
+<text x="485.5" y="321" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Gọi /quote → /confirm → /qrcode; VPaygate gửi</text>
+<text x="485.5" y="336" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">callback thanh toán QR thành công</text>
+<line x1="335" y1="344" x2="632" y2="344" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 354 L 848 354 L 848 380 L 788 380" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="365" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Phí 0đ xác nhận ngay; đơn QR có phí khi callback</text>
+<text x="862" y="381" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >thành công → ReservationPaymentListener xác nhận &amp;</text>
+<text x="862" y="397" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >cấp vé RSV-</text>
+<path d="M 784 424 L 848 424 L 848 450 L 788 450" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="435" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Ghi ngay 2 vế RESERVATION_FEE vào prk_cashflows</text>
+<text x="862" y="451" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >của ca tại thời điểm QR về (chưa có sessionId);</text>
+<text x="862" y="467" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >hết hạn giữ chỗ ReservationExpiryJob tự nhả</text>
+<path d="M 784 494 L 848 494 L 848 520 L 788 520" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="505" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Khi xe vào gắn sessionId vào dòng tiền (không tính</text>
+<text x="862" y="521" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >doanh thu lần 2); khi xe ra trừ khoảng miễn phí</text>
+<text x="862" y="537" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >RESERVATION khỏi phí gửi</text>
+<text x="28" y="606" font-size="14" font-weight="700" fill="#1D4ED8">Ví biển số &amp; Tiền thừa lũy kế (Wallet)</text>
+
+  <g class="actor">
+    <circle cx="216" cy="643" r="8" fill="#16A34A" />
+    <path d="M 205 668 C 205 657, 210 654, 216 654 C 222 654, 227 657, 227 668 Z" fill="#16A34A" />
+  <text x="216" y="685" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Bảo vệ / NVAN (tại làn)</text></g>
+<text x="485.5" y="707" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Nạp tiền vào ví hoặc trừ ví theo biển số: POST</text>
+<text x="485.5" y="722" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">/v0/wallet/transaction (TOPUP / PARKING_FEE)</text>
+<line x1="335" y1="730" x2="632" y2="730" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 740 L 848 740 L 848 766 L 788 766" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="751" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Khóa advisory khi tạo ví theo (bãi + biển số +</text>
+<text x="862" y="767" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >nhóm xe), khóa FOR UPDATE khi trừ (idempotent theo</text>
+<text x="862" y="783" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >sessionId)</text>
+<path d="M 784 810 L 848 810 L 848 836 L 788 836" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="821" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >TOPUP cộng vào Tiền mặt (C); dùng số dư cũ vào</text>
+<text x="862" y="837" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Tiền thừa cũ (H); cập nhật Tiền thừa phát sinh (K)</text>
+<text x="862" y="853" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >&amp; nối Tiền thừa lũy kế (L) sang ca sau</text>
+<path d="M 784 880 L 848 880 L 848 906 L 788 906" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="891" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Đồng bộ payment.wallet-transaction &amp;</text>
+<text x="862" y="907" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >payment.cashflow qua LAN tới mọi Edge khác của bãi</text>
+<text x="28" y="976" font-size="14" font-weight="700" fill="#1D4ED8">Chốt ca tự động &amp; Tính lại ca (Edge Primary → Kafka → Central)</text>
+
+  <g class="actor">
+    <circle cx="216" cy="1013" r="8" fill="#0D9488" />
+    <path d="M 205 1038 C 205 1027, 210 1024, 216 1024 C 222 1024, 227 1027, 227 1038 Z" fill="#0D9488" />
+  <text x="216" y="1055" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Cron Job (07h, 15h, 23h)</text></g>
+<text x="485.5" y="1077" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">RevenueShiftJob tự động chốt các ca vừa kết</text>
+<text x="485.5" y="1092" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">thúc (07-15, 15-23, 23-07) &amp; tự bù ca bị lỡ</text>
+<line x1="335" y1="1100" x2="632" y2="1100" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 1110 L 848 1110 L 848 1136 L 788 1136" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1121" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Cộng prk_cashflows theo giờ xe ra của từng gói +</text>
+<text x="862" y="1137" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Mất thẻ + Đặt chỗ (theo giờ QR về); nối</text>
+<text x="862" y="1153" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >accumulatedChange từ ca trước</text>
+
+  <g class="actor">
+    <circle cx="216" cy="1179" r="8" fill="#2563EB" />
+    <path d="M 205 1204 C 205 1193, 210 1190, 216 1190 C 222 1190, 227 1193, 227 1204 Z" fill="#2563EB" />
+  <text x="216" y="1221" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Vận hành / IT (khi sửa số liệu)</text></g>
+<text x="485.5" y="1243" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Hoặc gọi POST /v0/revenue/shifts/recompute</text>
+<text x="485.5" y="1258" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">trên Edge Primary (từ mốc ca sai trở về sau)</text>
+<line x1="335" y1="1266" x2="632" y2="1266" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 1276 L 848 1276 L 848 1302 L 788 1302" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1287" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Lưu prk_revenue_summary_reports (version +1); chỉ</text>
+<text x="862" y="1303" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Edge Primary đẩy payment.revenue-shift-report qua</text>
+<text x="862" y="1319" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Kafka lên Central (giữ bản computedAt mới nhất)</text>
+<text x="345" y="1342" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >Tiền về muộn (QR muộn, vé âm PCLite sau ra,</text>
+<text x="345" y="1357" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >ngoại lệ lùi giờ) tự động kích hoạt</text>
+<text x="345" y="1372" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >RevenueShiftRecomputeListener tính lại liên</text>
+<text x="345" y="1387" text-anchor="start" font-size="11.5" font-weight="400" fill="#2563EB" font-style="italic" >hoàn các ca sau.</text>
+<text x="28" y="1452" font-size="14" font-weight="700" fill="#1D4ED8">Phiếu kế toán doanh thu, Xuất PDF &amp; Xuất SAP ZFI014 (TEMP DO)</text>
+
+  <g class="actor">
+    <circle cx="216" cy="1489" r="8" fill="#78350F" />
+    <path d="M 205 1514 C 205 1503, 210 1500, 216 1500 C 222 1500, 227 1503, 227 1514 Z" fill="#78350F" />
+  <text x="216" y="1531" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Kế toán / Ban Vận hành (CMS)</text></g>
+<text x="485.5" y="1538" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Mở /revenue-summary → GET</text>
+<text x="485.5" y="1553" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">/v0/statistics/revenue/all-accounting-form</text>
+<text x="485.5" y="1568" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">(lọc công ty, bãi, khoảng thời gian)</text>
+<line x1="335" y1="1576" x2="632" y2="1576" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 1586 L 848 1586 L 848 1612 L 788 1612" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1597" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Central ghép ca đã chốt trong DB + gọi song song</text>
+<text x="862" y="1613" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Virtual Threads tới từng Edge Primary (POST</text>
+<text x="862" y="1629" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >/v0/revenue/shifts) cho khúc lẻ &amp; ca đang chạy</text>
+<path d="M 784 1656 L 848 1656 L 848 1682 L 788 1682" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1667" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Trả bảng gần thời gian thực: từng gói SERVICE →</text>
+<text x="862" y="1683" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >SERVICE_TOTAL → LOST_CARD → RESERVATION → TOTAL</text>
+<text x="862" y="1699" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >(đủ cột A → P)</text>
+<text x="485.5" y="1692" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Bấm &quot;Tải xuống&quot; (xuất PDF tổng hợp) hoặc &quot;Xuất</text>
+<text x="485.5" y="1707" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">SAP TEMP DO&quot; → POST</text>
+<text x="485.5" y="1722" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">/v0/statistics/revenue/temp-do/export</text>
+<line x1="335" y1="1730" x2="632" y2="1730" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 1740 L 848 1740 L 848 1766 L 788 1766" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1751" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Job @Async đọc 8 mã SAP của từng bãi, lấy Tiền mặt</text>
+<text x="862" y="1767" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >(C) + Ngân hàng/QR (F) dòng Tổng từng bãi (≠ 0)</text>
+<path d="M 784 1794 L 848 1794 L 848 1820 L 788 1820" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1805" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Sinh file ZFI014_TEMP_DO_ddMMyyyy-HHmmss.xlsx</text>
+<text x="862" y="1821" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >(sheet 3.TEMP DO): mỗi bãi 3 dòng hạch toán (PK 01</text>
+<text x="862" y="1837" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Khách hàng = Tổng; PK 50 Doanh thu =</text>
+<text x="862" y="1853" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >ROUNDUP(Tổng/1.1); PK 50 VAT 10% Tax O4)</text>
+<path d="M 784 1880 L 848 1880 L 848 1906 L 788 1906" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="1891" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Upload file lên Storage &amp; bắn WebSocket STOMP</text>
+<text x="862" y="1907" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Notification (topic = requestId) trả fileId để CMS</text>
+<text x="862" y="1923" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >tải về nạp SAP</text>
+
+  <g>
+    <rect x="126" y="1940" width="180" height="58" rx="7" fill="#E5E7EB" stroke="#9CA3AF" stroke-width="1.3" />
+  <text x="216" y="1965" text-anchor="middle" font-size="13" font-weight="700" fill="#111827"  >SAP</text><text x="216" y="1983" text-anchor="middle" font-size="11" font-weight="400" fill="#4B5563"  >Upload file 3.TEMP DO</text></g>
+<text x="485.5" y="2001" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Kế toán nạp file Excel ZFI014 (3.TEMP DO) vào</text>
+<text x="485.5" y="2016" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">hệ thống SAP để hạch toán doanh thu bãi xe</text>
+<line x1="335" y1="2024" x2="632" y2="2024" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<text x="28" y="2092" font-size="14" font-weight="700" fill="#1D4ED8">Đối soát ngân hàng VPaygate (SFTP) &amp; Báo cáo Voucher</text>
+
+  <g class="actor">
+    <circle cx="216" cy="2129" r="8" fill="#0D9488" />
+    <path d="M 205 2154 C 205 2143, 210 2140, 216 2140 C 222 2140, 227 2143, 227 2154 Z" fill="#0D9488" />
+  <text x="216" y="2171" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Cron Job (09:00 hằng ngày)</text></g>
+<text x="485.5" y="2193" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">VpgHistoryExportJob (Edge Primary) hoặc gọi</text>
+<text x="485.5" y="2208" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">GET /v0/histories/export/csv</text>
+<line x1="335" y1="2216" x2="632" y2="2216" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 2226 L 848 2226 L 848 2252 L 788 2252" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="2237" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Xuất file CSV 28 cột (yyyyMMdd_&lt;client-id&gt;.csv,</text>
+<text x="862" y="2253" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >UTF-8 BOM) toàn bộ giao dịch QR thành công ngày</text>
+<text x="862" y="2269" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >T-1 → đẩy SFTP sang VPaygate đối soát</text>
+
+  <g class="actor">
+    <circle cx="216" cy="2295" r="8" fill="#EA580C" />
+    <path d="M 205 2320 C 205 2309, 210 2306, 216 2306 C 222 2306, 227 2309, 227 2320 Z" fill="#EA580C" />
+  <text x="216" y="2337" text-anchor="middle" font-size="12.5" font-weight="700" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Kế toán / Gian hàng (CMS)</text></g>
+<text x="485.5" y="2359" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">Mở Báo cáo Voucher (/voucher-reports) &amp; Lịch</text>
+<text x="485.5" y="2374" text-anchor="middle" font-size="12" font-weight="600" fill="#111827"  paint-order="stroke" stroke="#FFFFFF" stroke-width="5" stroke-linejoin="round">sử áp voucher (/voucher-histories)</text>
+<line x1="335" y1="2382" x2="632" y2="2382" stroke="#1F2937" stroke-width="1.5" marker-end="url(#arr-dark)" />
+<path d="M 784 2392 L 848 2392 L 848 2418 L 788 2418" fill="none" stroke="#DC2626" stroke-width="1.35" marker-end="url(#arr-red)" />
+<text x="862" y="2403" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >Central nhận payment.voucher-application (cập nhật</text>
+<text x="862" y="2419" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >NEW → APPLIED/ACTIVE → USED, tăng usage_count),</text>
+<text x="862" y="2435" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >tổng hợp theo Gian hàng / Loại &amp; xuất CSV/Excel</text>
+<text x="862" y="2451" text-anchor="start" font-size="12" font-weight="600" fill="#991B1B"  >nền qua Storage + STOMP</text>
+</svg></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const exportId = params.get('export');
+      const cards = Array.from(document.querySelectorAll('.diagram-card'));
+      if (exportId && ['1', '2', '3'].includes(exportId)) {
+        document.body.classList.add('export-mode');
+        cards.forEach((c) => {
+          if (c.dataset.card !== exportId) c.classList.add('hidden');
+        });
+        return;
+      }
+
+      const tabs = Array.from(document.querySelectorAll('#tabs button'));
+      tabs.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          tabs.forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          const target = btn.dataset.tab;
+          cards.forEach((c) => {
+            c.classList.toggle('hidden', target !== 'all' && c.dataset.card !== target);
+          });
+        });
+      });
+
+      let zoom = null; // null = fit width
+      const zoomVal = document.getElementById('zoom-val');
+      const svgs = Array.from(document.querySelectorAll('.svg-wrap svg'));
+      function applyZoom() {
+        svgs.forEach((svg) => {
+          const origW = Number(svg.getAttribute('width'));
+          const origH = Number(svg.getAttribute('height'));
+          if (zoom === null) {
+            svg.style.width = '';
+            svg.style.height = '';
+            svg.style.maxWidth = '100%';
+          } else {
+            svg.style.maxWidth = 'none';
+            svg.style.width = Math.round(origW * zoom) + 'px';
+            svg.style.height = Math.round(origH * zoom) + 'px';
+          }
+        });
+        zoomVal.textContent = zoom === null ? 'Vừa' : Math.round(zoom * 100) + '%';
+      }
+      document.getElementById('zoom-in').addEventListener('click', () => {
+        zoom = Math.min(2.0, (zoom ?? 1.0) + 0.15);
+        applyZoom();
+      });
+      document.getElementById('zoom-out').addEventListener('click', () => {
+        zoom = Math.max(0.4, (zoom ?? 1.0) - 0.15);
+        applyZoom();
+      });
+      document.getElementById('zoom-fit').addEventListener('click', () => {
+        zoom = null;
+        applyZoom();
+      });
+      document.getElementById('zoom-100').addEventListener('click', () => {
+        zoom = 1.0;
+        applyZoom();
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -63,16 +63,19 @@ import {
   CreateLotCapacityBlock,
   CreateLotPlansSection,
   CreateLotScheduleSection,
+  CreateLotThresholdSection,
   LotCapacityVersionsBlock,
   LotDeclarationModals,
   LotPlansSection,
   LotSchedulesSection,
+  LotThresholdsSection,
   buildLotDeclModalState,
   commitCreateLotDeclarations,
   effectiveLotTotals,
   emptyCreateLotDeclarations,
   hasCreateLotDeclarationErrors,
   lotShiftSummary,
+  lotThresholdSummary,
   validateCreateLotDeclarations,
 } from "./ParkingLotDeclarations"
 import type {
@@ -173,6 +176,7 @@ const lotColumns: Record<string, string> = {
   totalSlots: "Tổng chỗ đỗ ô tô",
   totalOtherSlots: "Tổng chỗ đỗ xe khác",
   shifts: "Ca trực",
+  threshold: "Ngưỡng tồn bất thường",
   state: "Trạng thái",
   createdAt: "Ngày tạo",
   updatedAt: "Cập nhật cuối",
@@ -365,7 +369,10 @@ function downloadQrSvgAsPng(svg: SVGSVGElement, fileName: string) {
 }
 
 function parseLotSection(value: string | null | undefined): LotDeclTab | undefined {
-  return value === "schedules" || value === "capacities" || value === "plans"
+  return value === "schedules" ||
+    value === "capacities" ||
+    value === "plans" ||
+    value === "thresholds"
     ? value
     : undefined
 }
@@ -386,11 +393,14 @@ function declarationHistorySummary(row: Declaration): string {
   if ("shifts" in row) {
     return `${row.from}–${row.to} · ${row.shifts.map((s) => `${s.name} ${s.from}–${s.to}`).join(", ") || "Chưa khai báo"} · Từ ${eff}`
   }
+  if ("hours" in row && "note" in row) {
+    return `Ngưỡng tồn bất thường ${fmt(row.hours)} giờ${row.note ? ` · ${row.note}` : ""} · Từ ${eff}`
+  }
   return eff
 }
 
 const LOT_PAGE_DESCRIPTION =
-  "Quản lý danh mục bãi xe theo công ty PnL, sức chứa theo loại xe, giờ khai thác, ca trực, kế hoạch giờ đỗ, tầng/hầm và máy chủ tại biên."
+  "Quản lý danh mục bãi xe theo công ty PnL, sức chứa theo loại xe, giờ khai thác, ca trực, kế hoạch giờ đỗ, ngưỡng tồn bất thường, tầng/hầm và máy chủ tại biên."
 
 export default function InfraParkingLots({
   state,
@@ -1823,6 +1833,13 @@ export default function InfraParkingLots({
                 readOnly={readOnly}
                 onChange={setDeclDraft}
               />
+              <CreateLotThresholdSection
+                draft={declDraft}
+                errors={declErrors}
+                submitted={lotSubmitted}
+                readOnly={readOnly}
+                onChange={setDeclDraft}
+              />
             </>
           )}
 
@@ -1970,6 +1987,32 @@ export default function InfraParkingLots({
                     setDeclModal(
                       buildLotDeclModalState(
                         "plans",
+                        currentLot.id,
+                        parkingModel.settings,
+                        row,
+                      ),
+                    )
+                  }
+                  onCancel={(row) => setCancelDeclTarget(row)}
+                />
+                {/* 0c. Ngưỡng tồn bất thường (tách riêng) */}
+                <LotThresholdsSection
+                  lotId={currentLot.id}
+                  settings={parkingModel.settings}
+                  access={access}
+                  onAdd={() =>
+                    setDeclModal(
+                      buildLotDeclModalState(
+                        "thresholds",
+                        currentLot.id,
+                        parkingModel.settings,
+                      ),
+                    )
+                  }
+                  onEdit={(row) =>
+                    setDeclModal(
+                      buildLotDeclModalState(
+                        "thresholds",
                         currentLot.id,
                         parkingModel.settings,
                         row,
@@ -2964,6 +3007,16 @@ export default function InfraParkingLots({
                 .join(" · ")}
             </span>
           </div>
+        )
+      }
+      case "threshold": {
+        if (!parkingModel?.settings) return "—"
+        const summary = lotThresholdSummary(parkingModel.settings, lot.id)
+        return (
+          <span>
+            <strong>{fmt(summary.hours)} giờ</strong>
+            {!summary.custom && <span className="muted"> (mặc định)</span>}
+          </span>
         )
       }
       case "state":

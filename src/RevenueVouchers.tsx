@@ -19,7 +19,7 @@ import { cancelVoucherCode, canManageVoucherSource, issuedVoucherCodes, issueVou
 import type { VoucherApplication, VoucherSource, VoucherSourceDraft, VoucherUnit, VoucherWorkspace } from "./revenue-vouchers"
 
 const tabIds = ["sources", "units", "history", "report"]
-export default function RevenueVouchers({ state, ledger, access, filter, cutoff, actor, params, update, navigate, save, notify, exportFile, onDirty }: RevenueOperationProps & { onDirty: (dirty: boolean) => void }) {
+export default function RevenueVouchers({ state, ledger, parking, access, filter, cutoff, actor, params, update, navigate, save, notify, exportFile, onDirty }: RevenueOperationProps & { onDirty: (dirty: boolean) => void }) {
   const workspace = useMemo(() => revenueVoucherWorkspace(state), [state])
   const history = useMemo(() => voucherHistory(workspace, ledger), [workspace, ledger])
   const ledgerById = useMemo(() => new Map(ledger.map((row) => [row.id, row])), [ledger])
@@ -37,7 +37,7 @@ export default function RevenueVouchers({ state, ledger, access, filter, cutoff,
     (source.at == null || dayAt(source.at) >= filter.start && dayAt(source.at) <= filter.end) &&
     (!query || normalize(`${source.name} ${source.reference} ${source.recipient.name}`).includes(normalize(query))))
   const matches = history.filter((row) => {
-    const day = revenueDay(row.at, row.recipient.estate, state)
+    const day = revenueDay(row.at, row.recipient.estate, parking, row.site)
     return ids.has(row.site) && revenueMatches(row.recipient.estate, filter.estate) && revenueMatches(row.site, filter.site) &&
       revenueMatches(ledgerById.get(row.tripId)?.vehicle, filter.vehicle) && day >= filter.start && day <= filter.end &&
       revenueMatches(row.purpose, purpose) && revenueMatches(row.recipient.id, selectedUnit) && revenueMatches(row.sourceId, selectedSource) &&
@@ -77,7 +77,7 @@ export default function RevenueVouchers({ state, ledger, access, filter, cutoff,
     "Nguồn đang hoạt động": workspace.sources.filter((source) => source.unit === unit.id && source.active).length, "Trạng thái": unit.active ? "Hoạt động" : "Không hoạt động", "Thao tác": "" })
   const historyData = (row: VoucherApplication): ExportRow => ({ "Mã voucher": row.code, "Nguồn phát hành": row.sourceName,
     "Đơn vị nhận": row.recipient.name, "Loại nghiệp vụ": voucherPurposes[row.purpose], "Mã lượt": row.tripId,
-    "Bãi xe": siteById(row.site)?.label, "Thời điểm áp dụng": displayTime(row.at), "Ngày doanh thu": revenueDay(row.at, row.recipient.estate, state).split("-").reverse().join("/"),
+    "Bãi xe": siteById(row.site)?.label, "Thời điểm áp dụng": displayTime(row.at), "Ngày doanh thu": revenueDay(row.at, row.recipient.estate, parking, row.site).split("-").reverse().join("/"),
     "Trạng thái sử dụng": row.status === "USED" ? "Đã sử dụng" : row.status === "APPLIED" ? "Đang áp dụng" : "Bị loại khi chốt",
     "Ghi nhận doanh thu": adjustmentFor(row) ? "Điều chỉnh sau chốt" : row.status === "USED" ? "Trong số liệu kỳ" : "Chưa ghi nhận",
     "Khấu trừ thực tế (₫)": row.status === "USED" ? row.amount : null,
@@ -94,13 +94,19 @@ export default function RevenueVouchers({ state, ledger, access, filter, cutoff,
   const completedPeriod: Record<string, string | null> = filter.end > cutoff ? { end: cutoff, start: filter.start > cutoff ? cutoff : filter.start } : {}
   const goHistory = (source?: string, purpose?: string, completed = false) => update({ ...completedPeriod, voucherTab: "history", voucherSource: source || null, voucherPurpose: purpose || null, voucherStatus: completed ? "USED" : null, q: null, page: null })
   const goLookup = (row: VoucherApplication) => {
-    const day = revenueDay(row.at, row.recipient.estate, state)
+    const day = revenueDay(row.at, row.recipient.estate, parking, row.site)
     if (adjustmentFor(row)) {
       navigate({ estate: row.recipient.estate, site: row.site, start: day, end: day, ...revenueHistoryParams({ estate: row.recipient.estate, site: row.site, vehicle: "", start: day, end: day }, row.tripId, "origin"), origin: window.location.search }, "revenue-close", false)
       return
     }
-    navigate({ estate: row.recipient.estate, site: row.site, start: day, end: day, q: row.tripId, revView: "1", originScreen: "revenue-voucher",
-      ...(row.purpose === "VCR_DISCOUNT" ? { policy: row.code, amount: "reduction" } : { ...(ledgerById.get(row.tripId)?.voucher?.unit ? { unit: row.recipient.id } : {}), amount: "debt" }), origin: window.location.search }, "parking-trips", false)
+    navigate(
+      {
+        parkingLotId: ledgerById.get(row.tripId)?.site ?? row.site ?? null,
+        keyword: row.code || row.tripId,
+      },
+      "vehicle-histories",
+      false,
+    )
   }
   const exportCurrent = () => exportFile(selectedTab === "history" ? "LichSuVoucher" : selectedTab === "units" ? "DonViNhanVoucher" : selectedTab === "report" ? "BaoCaoVoucher" : "NguonPhatHanhVoucher", () => ({
     [voucherPage(params).title]: selectedTab === "history" ? matches.map(historyData) : selectedTab === "units" ? unitRows.map(unitData) : selectedTab === "report" ? reportRows.map(reportData) : sources.map(sourceData),
@@ -127,7 +133,6 @@ export default function RevenueVouchers({ state, ledger, access, filter, cutoff,
       {selectedTab === "units" && <><p className="voucher-help">Dùng chung danh mục cho phát hành, đối soát và thanh toán công nợ. Bên chịu phí được xác định trên từng nguồn phát hành.</p>
         <PagedData rows={unitRows} id={(unit) => unit.id} data={unitData} params={params} update={update} link={(unit, column) => column === "Thao tác" ? <div className="parking-inline">
           {editable && <Button onClick={() => setUnitDraft(unit)}><Pencil size={14} />Sửa</Button>}
-          {revenueAccess(access, "revenue-debt") && <Button onClick={() => navigate({ estate: unit.estate, unit: unit.id }, "revenue-debt", false)}>Xem công nợ</Button>}
         </div> : undefined} /></>}
       {selectedTab === "history" && <><p className="voucher-help">Mỗi dòng là một lần áp dụng. Chỉ “Đã sử dụng” được đối chiếu vào doanh thu; “Đang áp dụng” và “Bị loại khi chốt” chưa tạo công nợ.</p>
         <div className="parking-banner revenue-list-total">{fmt(used.length)} lượt hoàn tất · {money(regularUsed.filter((row) => row.purpose !== "VCR_DISCOUNT").reduce((n, row) => n + row.amount, 0))} công nợ phát sinh · {money(regularUsed.filter((row) => row.purpose === "VCR_DISCOUNT").reduce((n, row) => n + row.amount, 0))} miễn / giảm VCR{used.length > regularUsed.length && ` · ${used.length - regularUsed.length} lượt ghi điều chỉnh sau chốt riêng`}</div>
@@ -136,7 +141,7 @@ export default function RevenueVouchers({ state, ledger, access, filter, cutoff,
             ? <TextLink onClick={() => goLookup(row)}>{typeof value === "number" ? fmt(value) : String(value)}</TextLink> : undefined} />
       </>}
       {selectedTab === "report" && <>
-        <div className="voucher-report-intro"><Heading>Phát hành và sử dụng voucher</Heading><p>Số mã phát hành tính theo ngày cấp, gồm cả mã đã hủy; lượt sử dụng và số tiền tính theo ngày doanh thu. Công nợ còn phải thu và các lần trả tiền theo dõi tại Công nợ voucher.</p></div>
+        <div className="voucher-report-intro"><Heading>Phát hành và sử dụng voucher</Heading><p>Số mã phát hành tính theo ngày cấp, gồm cả mã đã hủy; lượt sử dụng và số tiền tính theo ngày doanh thu.</p></div>
         <PagedData rows={reportRows} id={(row) => row.purpose} params={params} update={update} data={reportData}
           link={(row, column, value) => typeof value === "number" && value > 0 ? ["Mã phát hành trong kỳ", "Trong đó mã đã hủy"].includes(column)
             ? <TextLink onClick={() => update({ voucherIssued: row.purpose, voucherIssuedStatus: column === "Trong đó mã đã hủy" ? "canceled" : null, page: null })}>{fmt(value)}</TextLink>

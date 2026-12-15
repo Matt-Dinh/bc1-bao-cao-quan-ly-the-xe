@@ -2,11 +2,11 @@ import { estates } from "./data"
 import { allowedSites, dayAt, dayStart, daysIn, goLive, shiftDay, siteById, vnNow } from "./parking-model"
 import type { ParkingSettings, Trip } from "./parking-model"
 import { readSettings } from "./parking-data"
-import { buildLedger, defaultSapConfigs, deltaFor, monthEnd, revenueCutoff, revenueShifts, revenueVoucherWorkspace } from "./revenue-model"
+import { buildLedger, deltaFor, monthEnd, revenueCutoff, revenueShifts, revenueVoucherWorkspace } from "./revenue-model"
 import type { Charge, Closing, ExcessRecord, LedgerRow, RevenueState } from "./revenue-model"
 import type { VoucherApplication, VoucherSource, VoucherUnit } from "./revenue-vouchers"
 
-export const revenueDemoVersion = 6
+export const revenueDemoVersion = 7
 const actor = "BQL · Dữ liệu minh họa"
 const merge = <T,>(existing: T[], added: T[], key: (row: T) => string) => {
   const ids = new Set(existing.map(key))
@@ -16,7 +16,7 @@ const merge = <T,>(existing: T[], added: T[], key: (row: T) => string) => {
 /** Add one coherent demonstration dataset without replacing user-created or edited records. */
 export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: ParkingSettings = readSettings()): RevenueState {
   if (state.demoVersion === revenueDemoVersion) return state
-  const anchor = revenueCutoff(state, "", now), today = dayAt(now)
+  const anchor = revenueCutoff(settings, "", now), today = dayAt(now)
   const workspace = revenueVoucherWorkspace(state)
   const units: VoucherUnit[] = estates.flatMap((estate) => [
     { id: `DEMO-${estate.id}-SHOP`, estate: estate.id, name: `Highlands Coffee · ${estate.short}`, type: "Gian hàng", contract: `DEMO-HD-${estate.id}-101`, active: true },
@@ -77,18 +77,48 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
         status, amount: 15000, purpose: source.purpose, recipient: { ...source.recipient }, sourceName: source.name, benefit: source.benefit, reason: status === "REJECTED" ? "Không đáp ứng điều kiện hóa đơn" : undefined })
     }
     charges.push({ ...makeCharge(`DEMO-MT-${estate.id}`, `${estate.id}:0`, anchor, 100000, 100000, "MT"), trip: undefined, description: "Biên bản mất thẻ minh họa · thu phí cấp lại" })
+    for (const slot of [0, 1, 2]) {
+      const site = `${estate.id}:${slot}`
+      const cashFee = slot === 1 ? 100000 : 50000
+      const cashAt = dayStart(anchor) + 615 + slot * 45
+      charges.push({
+        ...makeCharge(`DEMO-MT-CASH-${estate.id}-${slot}`, site, anchor, cashFee, cashFee, "MT"),
+        at: cashAt,
+        payments: [{ id: `DEMO-GD-MT-CASH-${estate.id}-${slot}`, at: cashAt, method: "Tiền mặt", amount: cashFee, status: "Thành công" }],
+        trip: undefined,
+        description: "Phí mất thẻ tại làn · thanh toán tiền mặt",
+      })
+      const qrAt = dayStart(anchor) + 855 + slot * 45
+      charges.push({
+        ...makeCharge(`DEMO-MT-QR-${estate.id}-${slot}`, site, anchor, 50000, 50000, "MT"),
+        at: qrAt,
+        payments: [{ id: `DEMO-GD-MT-QR-${estate.id}-${slot}`, at: qrAt, method: "QR", amount: 50000, status: "Thành công" }],
+        trip: undefined,
+        description: "Phí mất thẻ tại làn · thanh toán QR",
+      })
+    }
     for (let i = 0; i < 7; i++) {
       const day = shiftDay(anchor, i - 6)
-      for (const slot of [0, 1]) {
-        const fee = slot === 0 ? 20000 : 30000
+      for (const slot of [0, 1, 2]) {
+        const fee = slot === 0 ? 20000 : slot === 1 ? 30000 : 25000
         const at = dayStart(day) + 510 + slot * 240
         const id = `DEMO-DC-${estate.id}-${day}-${slot + 1}`
         charges.push({
           id, site: `${estate.id}:${slot}`, vehicle: "Ô tô", at, source: "DC", count: 1, price: fee, discounts: [],
           payments: [{ id: `DEMO-VSP-${id}`, at, method: "Ví", amount: fee, status: "Thành công" }],
-          description: "Đặt chỗ trước qua ứng dụng · thanh toán VSmartPay",
+          description: "Đặt chỗ trước qua ứng dụng · thanh toán QR",
         })
       }
+    }
+    for (const slot of [0, 1, 2]) {
+      const fee = slot === 0 ? 30000 : slot === 1 ? 20000 : 25000
+      const at = dayStart(anchor) + 900 + slot * 30
+      const id = `DEMO-DC-PM-${estate.id}-${slot + 1}`
+      charges.push({
+        id, site: `${estate.id}:${slot}`, vehicle: "Ô tô", at, source: "DC", count: 1, price: fee, discounts: [],
+        payments: [{ id: `DEMO-VSP-${id}`, at, method: "Ví", amount: fee, status: "Thành công" }],
+        description: "Đặt chỗ trước buổi chiều · thanh toán QR",
+      })
     }
   }
   const liveSlot = (offset: number) => {
@@ -96,14 +126,23 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
     return candidate > dayStart(anchor) + 420 ? candidate : dayStart(anchor) + 660 + offset * 15
   }
   estates.forEach((estate, estateIndex) => {
-    for (const slot of [0, 1]) {
-      const fee = slot === 0 ? 20000 : 30000
-      const at = liveSlot(estateIndex * 2 + slot)
+    for (const slot of [0, 1, 2]) {
+      const mtAt = liveSlot(estateIndex * 3 + slot + 1)
+      const mtId = `DEMO-MT-LIVE-${estate.id}-${slot}`
+      charges.push({
+        ...makeCharge(mtId, `${estate.id}:${slot}`, anchor, 50000, 50000, "MT"),
+        at: mtAt,
+        payments: [{ id: `DEMO-GD-${mtId}`, at: mtAt, method: slot % 2 === 0 ? "Tiền mặt" : "QR", amount: 50000, status: "Thành công" }],
+        trip: undefined,
+        description: "Phí mất thẻ (ca đang chạy)",
+      })
+      const fee = slot === 0 ? 20000 : slot === 1 ? 30000 : 25000
+      const at = liveSlot(estateIndex * 3 + slot)
       const id = `DEMO-DC-LIVE-${estate.id}-${slot + 1}`
       charges.push({
         id, site: `${estate.id}:${slot}`, vehicle: "Ô tô", at, source: "DC", count: 1, price: fee, discounts: [],
         payments: [{ id: `DEMO-VSP-${id}`, at, method: "Ví", amount: fee, status: "Thành công" }],
-        description: "Đặt chỗ trước (ca đang chạy) · thanh toán VSmartPay",
+        description: "Đặt chỗ trước (ca đang chạy) · thanh toán QR",
       })
     }
   })
@@ -183,13 +222,7 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
   })
   payments.push(...units.filter((unit) => unit.active && unit.type === "Gian hàng").map((unit) => ({ id: `DEMO-TT-RECENT-${unit.id}`, unit: unit.id, amount: 50000, day: anchor,
     document: `DEMO-UNC-RECENT-${unit.id}`, month: "", note: "Thanh toán phần vé âm đợt mới · minh họa", actor, at: dayStart(anchor) + 900 })))
-  const upgradedConfigs = state.configs.map((config) => {
-    const sap = defaultSapConfigs[config.estate]
-    if (!sap) return config
-    const isLegacyPlaceholder = (!config.mall && !config.company) || config.company === "VCR"
-    return isLegacyPlaceholder ? { ...config, ...sap } : config
-  })
-  let next: RevenueState = { ...state, configs: upgradedConfigs, demoVersion: revenueDemoVersion, demoAnchor: anchor,
+  let next: RevenueState = { ...state, demoVersion: revenueDemoVersion, demoAnchor: anchor,
     voucherWorkspace: { ...workspace, units: merge(workspace.units, units, (row) => row.id), sources: merge(workspace.sources, sources, (row) => row.id), codes: merge(workspace.codes, codes, (row) => row.code), applications: merge(workspace.applications, applications, (row) => row.id) },
     demoCharges: merge(state.demoCharges ?? [], charges, (row) => row.id), papers: merge(state.papers, papers, (row) => row.id), receipts: merge(state.receipts, receipts, (row) => row.id), payments: merge(state.payments, payments, (row) => row.id),
     excessRecords: merge(state.excessRecords ?? [], excessRecords, (row) => row.id),
@@ -216,8 +249,6 @@ export function withRevenueDemo(state: RevenueState, now = vnNow(), settings: Pa
       reason: "Đối soát lại phần voucher được tài trợ sau chốt · minh họa", actor: "Kế toán · Dữ liệu minh họa", delta: deltaFor(late, adjusted) }], (row) => row.id) }
   }
   return { ...next, audit: merge(next.audit, [{ at: dayStart(anchor) + 960, actor, action: "Khởi tạo dữ liệu minh họa doanh thu và voucher", scope: "", detail: "Nguồn voucher, sử dụng, vé giấy, phiếu thu, thanh toán, chốt ca/kỳ và điều chỉnh minh họa." },
-    ...next.configs.map((config) => ({ at: dayStart(shiftDay(anchor, -10)) + 540, actor: "Kế toán · Dữ liệu minh họa", action: "Sửa cấu hình doanh thu", scope: config.estate,
-      detail: JSON.stringify({ before: { ...config, overdue: 45 }, after: config }) })),
     { at: dayStart(shiftDay(anchor, -8)) + 600, actor: "Ban vận hành · Dữ liệu minh họa", action: "Ngừng chính sách miễn / giảm", scope: "", detail: "DEMO-CS-OLD · Kết thúc đợt ưu đãi minh họa" },
   ], (row) => `${row.at}/${row.action}/${row.scope}`) }
 }

@@ -223,25 +223,25 @@ test("voucher pages keep their existing entry points without a replacement hub, 
   assert.throws(() => vouchers.issueVoucherSource(workspace(), draft("", { origin: "BILL", billAmount: 200000, paidAt: "2026-11-19" }), access, "Test", undefined, now), /loại nghiệp vụ/)
 })
 
-test("Voucher has four menus and invoice creation and edits highlight the invoice list", () => {
+test("Voucher has five production menus when creatable and highlights create vs invoice list", () => {
   const Navigation = load("VoucherNavigation").default
   const nav = load("voucher-navigation")
-  assert.deepEqual(nav.voucherPages.map((page) => page.title), ["Quản lý voucher hóa đơn", "Quản lý gian hàng", "Lịch sử voucher", "Báo cáo Voucher"])
+  assert.deepEqual(nav.voucherPages.map((page) => page.title), ["Quản lý voucher hoá đơn", "Quản lý gian hàng", "Lịch sử voucher", "Báo cáo voucher"])
   const calls = []
   controls = []
   const html = renderToStaticMarkup(React.createElement(Navigation, { active: true, params: new URLSearchParams({ voucherEdit: "SRC-EXISTING" }), canCreate: true,
     open(patch) { calls.push(patch) } }))
   assert.ok(html.includes('aria-label="Voucher"'))
   const items = controls.filter((control) => control.className?.split(" ").includes("subnav-item"))
-  assert.equal(items.length, 4)
-  assert.equal(items[0]["aria-current"], "page")
+  assert.equal(items.length, 5)
+  assert.equal(items[1]["aria-current"], "page")
   items.forEach((item) => item.onClick())
-  assert.deepEqual(calls, nav.voucherPages.map((page) => nav.voucherPageParams(page.id)))
-  assert.equal(nav.voucherPage(new URLSearchParams(calls[0])).id, "sources")
-  assert.deepEqual(nav.voucherPageParams("create"), { voucherTab: "sources", voucherEdit: "new" })
-  assert.equal(nav.voucherPage(new URLSearchParams(nav.voucherPageParams("create"))).id, "sources")
+  assert.deepEqual(calls, [nav.voucherPageParams("create"), ...nav.voucherPages.map((page) => nav.voucherPageParams(page.id))])
+  assert.equal(nav.voucherPage(new URLSearchParams(calls[1])).id, "sources")
+  assert.deepEqual(nav.voucherPageParams("create"), { voucherTab: "sources", voucherEdit: "new", merchantEdit: null })
+  assert.equal(nav.voucherNavItem(new URLSearchParams(nav.voucherPageParams("create"))), "create")
   assert.equal(nav.voucherPage(new URLSearchParams({ voucherTab: "history" })).title, "Lịch sử voucher")
-  assert.equal(nav.voucherPage(new URLSearchParams({ voucherTab: "report" })).title, "Báo cáo Voucher")
+  assert.equal(nav.voucherPage(new URLSearchParams({ voucherTab: "report" })).title, "Báo cáo voucher")
   const readOnly = renderToStaticMarkup(React.createElement(Navigation, { active: false, params: new URLSearchParams(), canCreate: false, open() {} }))
   assert.ok(!readOnly.includes("Tạo voucher"))
   assert.equal(revenue.revenueMenus.find((menu) => menu.id === "revenue-voucher").group, "Voucher")
@@ -348,18 +348,18 @@ test("issuance totals open the exact issued-code list, including canceled codes"
   assert.ok(html.includes("2 mã theo ngày cấp"))
 })
 
-test("revenue navigation consolidates Đối soát doanh thu out of sidebar and keeps debt under Voucher", () => {
-  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Quản lý doanh thu").map((item) => item.id), ["revenue-close"])
-  assert.equal(revenue.revenueMenus.find((item) => item.id === "revenue-debt").group, "Voucher")
-  const Navigation = load("VoucherNavigation").default, calls = []
+test("revenue navigation consolidates Đối soát doanh thu out of sidebar, removes Công nợ voucher, and places Doanh thu tổng hợp under Báo cáo", () => {
+  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Quản lý doanh thu").map((item) => item.id), [])
+  assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Báo cáo").map((item) => item.id), ["revenue-report", "revenue-close"])
+  assert.equal(revenue.revenueMenus.some((item) => item.id === "revenue-debt"), false)
+  assert.equal(revenue.isRevenueScreen("revenue-debt"), false)
+  const Navigation = load("VoucherNavigation").default
   controls = []
-  const html = renderToStaticMarkup(React.createElement(Navigation, { active: false, params: new URLSearchParams(), canCreate: false, canBrowse: false,
-    open() {}, debt: { active: true, open() { calls.push("debt") } } }))
-  assert.ok(html.includes("Công nợ voucher"))
+  const html = renderToStaticMarkup(React.createElement(Navigation, { active: false, params: new URLSearchParams(), canCreate: false,
+    open() {} }))
+  assert.ok(!html.includes("Công nợ voucher"))
   assert.ok(!html.includes("Tạo voucher"))
-  assert.ok(!html.includes("Quản lý voucher hóa đơn"))
-  controls.find((item) => item["aria-current"] === "page").onClick()
-  assert.deepEqual(calls, ["debt"])
+  assert.ok(html.includes("Quản lý voucher hoá đơn"))
   assert.equal(revenue.revenueWrite({ role: "finance", estate: "" }, "payment"), false)
   assert.equal(revenue.revenueWrite({ role: "manager", estate: "A" }, "payment"), true)
 })
@@ -453,27 +453,26 @@ test("shared history retains late records and canceled receipts without exposing
   assert.equal(JSON.stringify(state), original)
 })
 
-test("report debt links preserve scope, recipient and the payment cutoff in the Voucher debt view", () => {
-  const { revenueDebtPatch } = load("revenue-lookup"), Debt = load("RevenueOperations").RevenueDebt
-  const state = revenue.initialRevenueState(), recipient = workspace().units.find((unit) => unit.id === "A-DV1")
-  const fee = charge({ price: 60000, voucher: { code: "VA-REPORT", unit: recipient.id, recipient, amount: 60000, negative: true } })
-  const row = { ...fee, ...revenue.moneyLayers(fee, 10), estate: "A", revenueDay: "2026-11-19" }
-  state.payments = [{ id: "PAY-BEFORE", unit: recipient.id, amount: 20000, day: "2026-11-20", at: now, document: "DOC-BEFORE" },
-    { id: "PAY-AFTER", unit: recipient.id, amount: 10000, day: "2026-11-25", at: now + 1, document: "DOC-AFTER" }]
-  const filter = { estate: "A", site: "A:0", vehicle: "Ô tô", start: "2026-11-19", end: "2026-11-19" }
-  const patch = revenueDebtPatch(filter, { label: "Còn nợ", unit: recipient.id, amount: "debtRemaining" }, "2026-11-24")
-  assert.equal(patch.unit, recipient.id)
-  assert.equal(patch.site, "A:0")
-  assert.equal(patch.debtPeriod, "1")
-  assert.equal(patch.debtAsOf, "2026-11-24")
-  const params = new URLSearchParams(Object.entries(patch).filter(([, value]) => value != null))
-  const html = renderToStaticMarkup(React.createElement(Debt, { state, ledger: [row], access, filter, cutoff: "2026-11-24", actor: "Test", params,
-    update() {}, save() {}, notify() {}, exportFile() {} }))
-  assert.ok(html.includes("Voucher còn nợ đối chiếu: 40.000 ₫"))
-  assert.ok(html.includes("24/11/2026"))
-  assert.ok(!html.includes(">Ghi nhận thanh toán</button>"))
-  assert.equal(revenueDebtPatch(filter, { label: "Thất thu", amount: "lost" }, "2026-11-24"), null)
-  assert.equal(revenueDebtPatch(filter, { label: "Nguồn có công nợ", amount: "debt", source: "VA" }, "2026-11-24"), null)
+test("removed revenue-debt route redirects to revenue-report and voucherSummaryRow reconciles Voucher vs Vé âm totals", () => {
+  const handoff = load("handoff-mode")
+  assert.equal(handoff.modeAllowsScreen("revenue", "revenue-debt"), false)
+  const { params: redirected } = handoff.initialHandoffLocation("?module=revenue-debt&debtPeriod=1&voucherKind=negative&unit=A-DV1", "revenue")
+  assert.equal(redirected.get("module"), "revenue-report")
+  assert.equal(redirected.get("debtPeriod"), null)
+  assert.equal(redirected.get("voucherKind"), null)
+  assert.equal(redirected.get("unit"), null)
+
+  const recipient = workspace().units.find((unit) => unit.id === "A-DV1")
+  const negFee = charge({ price: 60000, voucher: { code: "VA-REPORT", unit: recipient.id, recipient, amount: 60000, negative: true } })
+  const reimbFee = charge({ price: 50000, voucher: { code: "VC-REPORT", unit: recipient.id, recipient, amount: 25000, negative: false } })
+  const rows = [
+    { ...negFee, ...revenue.moneyLayers(negFee, 10), estate: "A", revenueDay: "2026-11-19" },
+    { ...reimbFee, ...revenue.moneyLayers(reimbFee, 10), estate: "A", revenueDay: "2026-11-19" },
+  ]
+  const summary = tables.voucherSummaryRow("Tổng cộng", rows)
+  assert.equal(summary["Voucher (₫)"], 25000)
+  assert.equal(summary["Vé âm (trừ phí) (₫)"], 60000)
+  assert.equal(summary["Tổng Voucher & Vé âm (₫)"], 85000)
 })
 
 test("the complete demo is idempotent, preserves edits, and connects voucher uses to balanced revenue", () => {
@@ -512,7 +511,7 @@ test("the complete demo is idempotent, preserves edits, and connects voucher use
   const owed = tables.balances(ledger, ledger, demo, demo.demoAnchor)
   assert.ok(owed.some((row) => row.remaining === 0 && row.paid > 0))
   assert.ok(owed.some((row) => row.remaining > 0 && row.paid > 0))
-  assert.ok(owed.some((row) => row.overdue > 0))
+  assert.ok(owed.every((row) => !("overdue" in row)))
   assert.ok(owed.some((row) => row.name === "Chưa xác định đơn vị"))
   assert.ok(demo.papers.some((row) => row.canceled))
   assert.ok(demo.receipts.some((row) => row.canceled))
@@ -540,4 +539,17 @@ test("multi-selection matches a union within each filter and an intersection bet
   const issued = vouchers.issuedVoucherCodes(state.voucherWorkspace, { ...filter, site: "" }, access, "NEGATIVE_TICKET|REIMBURSABLE")
   assert.ok(issued.length > 0)
   assert.ok(issued.every(({ source }) => ["A", "B"].includes(source.recipient.estate) && ["NEGATIVE_TICKET", "REIMBURSABLE"].includes(source.purpose)))
+})
+
+test("revenue-settings and revenue-debt are removed, and revenue day aligns with site shift schedule", () => {
+  const settings = readSettings()
+  assert.equal(revenue.revenueMenus.some((m) => m.id === "revenue-settings"), false)
+  assert.equal(revenue.isRevenueScreen("revenue-settings"), false)
+  assert.equal(revenue.revenueMenus.some((m) => m.id === "revenue-debt"), false)
+  assert.equal(revenue.isRevenueScreen("revenue-debt"), false)
+  assert.equal(revenue.siteStartHour("A:0", "2026-11-25", settings), "06:00")
+  assert.equal(revenue.siteStartHour("C:0", "2026-11-25", settings), "07:00")
+  const shifts = revenue.revenueShifts("A:0", "2026-11-25", settings)
+  assert.equal(shifts[0].from, parking.dayStart("2026-11-25") + 360)
+  assert.equal(shifts[0].parts.length, 1)
 })

@@ -6,17 +6,16 @@ import { applyVoucherApplications, initialVoucherWorkspace, normalizeVoucherWork
 import type { VoucherUnit, VoucherWorkspace } from "./revenue-vouchers"
 import { withRevenueDemo } from "./revenue-demo"
 import { revenueMatches, revenueIntersects } from "./revenue-filter-values"
+import { siteRegionCode } from "./card-regions"
 
 export const revenueMenus = [
   { id: "revenue-report", title: "Báo cáo doanh thu", group: "Báo cáo" },
+  { id: "revenue-close", title: "Doanh thu tổng hợp", group: "Báo cáo" },
   { id: "revenue-lookup", title: "Đối soát doanh thu", group: "Chứng từ và lịch sử" },
-  { id: "revenue-close", title: "Doanh thu tổng hợp", group: "Quản lý doanh thu" },
-  { id: "revenue-debt", title: "Công nợ voucher", group: "Voucher" },
   { id: "revenue-paper", title: "Thu tiền tại bãi", group: "Chứng từ và lịch sử" },
   { id: "revenue-receipt", title: "Phiếu thu cấp thẻ", group: "Chứng từ và lịch sử" },
   { id: "revenue-voucher", title: "Voucher", group: "Voucher" },
   { id: "revenue-policies", title: "Chính sách miễn / giảm", group: "Cấu hình" },
-  { id: "revenue-settings", title: "Cấu hình doanh thu", group: "Cấu hình" },
 ] as const
 export type RevenueScreen = typeof revenueMenus[number]["id"]
 export const isRevenueScreen = (id: string | null): id is RevenueScreen => revenueMenus.some((menu) => menu.id === id)
@@ -28,25 +27,35 @@ export function revenueAccess(access: ParkingAccess, screen: RevenueScreen) {
     case "customer": return ["revenue-lookup", "revenue-close", "revenue-receipt"].includes(screen)
     case "manager": return !["revenue-policies", "revenue-receipt"].includes(screen)
     case "finance": return !["revenue-paper", "revenue-receipt"].includes(screen)
-    case "it": return ["revenue-settings", "revenue-report", "revenue-lookup", "revenue-close"].includes(screen)
-    default: return ["revenue-report", "revenue-lookup", "revenue-policies", "revenue-close", "revenue-debt"].includes(screen)
+    case "it": return ["revenue-report", "revenue-lookup", "revenue-close"].includes(screen)
+    default: return ["revenue-report", "revenue-lookup", "revenue-policies", "revenue-close"].includes(screen)
   }
 }
-export const revenueWrite = (access: ParkingAccess, action: "shift" | "period" | "reopen" | "adjust" | "payment" | "paper" | "receipt" | "excess" | "policy" | "settings" | "trip" | "voucher") => {
+export const revenueWrite = (access: ParkingAccess, action: "shift" | "period" | "reopen" | "adjust" | "payment" | "paper" | "receipt" | "excess" | "policy" | "trip" | "voucher") => {
   const roles: Record<typeof action, string[]> = {
     shift: ["security"], period: ["finance"], reopen: ["manager"], adjust: ["finance", "manager"],
     payment: ["manager"], paper: ["security"], receipt: ["customer"], excess: ["security", "manager", "finance"],
-    policy: ["operations"], settings: ["finance", "it"], trip: ["customer"], voucher: ["manager"],
+    policy: ["operations"], trip: ["customer"], voucher: ["manager"],
   }
   return access.role === "admin" || roles[action].includes(access.role)
 }
 export const methods = ["Tiền mặt", "QR", "Ví", "VinClub"] as const
 export type Method = typeof methods[number]
+export const methodDisplayLabels: Record<Method, string> = {
+  "Tiền mặt": "Tiền mặt",
+  "QR": "Chuyển khoản",
+  "Ví": "Payoo",
+  "VinClub": "Vpoint",
+}
+export const methodDisplayName = (method: Method): string => methodDisplayLabels[method]
 export const normalizeMethod = (method: string): Method =>
-  method === "Chuyển khoản" ? "QR" : methods.includes(method as Method) ? method as Method : "Tiền mặt"
+  method === "Chuyển khoản" ? "QR"
+    : method === "Payoo" ? "Ví"
+    : method === "Vpoint" ? "VinClub"
+    : methods.includes(method as Method) ? method as Method : "Tiền mặt"
 export const sources = {
-  VL: "Tại làn", APP: "SOS App (khi mất điện)", VG: "Vé giấy (SOS App)", MT: "Mất / hỏng thẻ, vé",
-  CT: "Cấp thẻ thuê bao", DC: "Đặt chỗ trước", VA: "Công nợ voucher", FREE: "Miễn phí toàn bộ", SUB: "Lượt thuê bao",
+  VL: "Doanh thu dịch vụ", APP: "SOS App (khi mất điện)", VG: "Vé giấy (SOS App)", MT: "Phí cấp phát thẻ",
+  CT: "Cấp thẻ thuê bao", DC: "Đặt chỗ trước", VA: "Vé âm", FREE: "Miễn phí toàn bộ", SUB: "Lượt thuê bao",
 } as const
 export type RevenueSource = keyof typeof sources
 export const excessOrigins = ["SOS App", "CMS"] as const
@@ -65,7 +74,7 @@ export const demoUnits = estates.flatMap((estate) => unitTypes.map((type, index)
   contract: `HD-${estate.id}-00${index + 1}`,
 })))
 export type Policy = { code: string; name: string; kind: string; value: number; order: number; from: string; until: string; sites: string[]; vehicle: string; payer: string; note: string; active: boolean }
-export type Config = { estate: string; from: string; hour: string; vat: number; vatFrom: string; overdue: number; mall: string; company: string; branch: string; customer: string }
+export type SapConfig = { mall: string; company: string; branch: string; customer: string }
 export type Transaction = { id: string; at: number; method: Method; amount: number; status: "Thành công" | "Chờ xác nhận" | "Thất bại" | "Đã hoàn"; original?: string }
 export type Discount = { code: string; amount: number; review?: boolean }
 export type Charge = {
@@ -88,7 +97,7 @@ export type RevenueChange = { id: string; recorded: string; origin: string; esta
 export type RevenueAudit = { at: number; actor: string; action: string; scope: string; detail: string }
 export type TripUpdate = { trip: Trip; original?: Trip; reason: string; at: number }
 export type RevenueState = {
-  configs: Config[]; policies: Policy[]; papers: PaperBatch[]; receipts: Receipt[]; payments: Payment[];
+  policies: Policy[]; papers: PaperBatch[]; receipts: Receipt[]; payments: Payment[];
   vouchers: Voucher[]; closes: Record<string, Closing>; periods: Record<string, Closing>;
   changes: RevenueChange[]; audit: RevenueAudit[]; tripUpdates: TripUpdate[];
   excessRecords?: ExcessRecord[];
@@ -97,26 +106,31 @@ export type RevenueState = {
 }
 export const revenueVoucherWorkspace = (state: RevenueState) => normalizeVoucherWorkspace(state, demoUnits)
 export const revenueUnits = (state: RevenueState) => state.voucherWorkspace?.units ?? demoUnits.map((unit) => ({ ...unit, active: true }))
-const fallbackConfig = { from: "2026-01-01", hour: "07:00", vat: 10, vatFrom: "2026-01-01", overdue: 30, mall: "", company: "", branch: "", customer: "" }
-export const configAt = (state: RevenueState, estate: string, day: string) => {
-  const versions = state.configs.filter((row) => row.estate === estate)
-  const current = versions.filter((row) => row.from <= day).sort((a, b) => b.from.localeCompare(a.from))[0]
-  const vat = versions.filter((row) => row.vatFrom <= day).sort((a, b) => b.vatFrom.localeCompare(a.vatFrom))[0]
-  const latest = versions[0]
-  return { ...fallbackConfig, ...current, estate, vat: vat?.vat ?? fallbackConfig.vat,
-    overdue: latest?.overdue ?? fallbackConfig.overdue, mall: latest?.mall ?? "", company: latest?.company ?? "",
-    branch: latest?.branch ?? "", customer: latest?.customer ?? "" }
+export const DEFAULT_REVENUE_VAT = 10
+export const DEFAULT_REVENUE_START_HOUR = "07:00"
+export function siteStartHour(site: string, day: string, settings?: ParkingSettings): string {
+  const schedule = settings ? effectiveRecord(settings.schedules, site, day) : undefined
+  return schedule?.shifts[0]?.from || DEFAULT_REVENUE_START_HOUR
+}
+export function estateStartHour(estate: string, day: string, settings?: ParkingSettings): string {
+  if (!settings) return DEFAULT_REVENUE_START_HOUR
+  for (const site of allowedSites({ role: "admin", estate })) {
+    const schedule = effectiveRecord(settings.schedules, site.id, day)
+    if (schedule?.shifts[0]?.from) return schedule.shifts[0].from
+  }
+  return DEFAULT_REVENUE_START_HOUR
 }
 export const monthEnd = (month: string) => dayAt(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0) / 60000)
-export function revenueDay(at: number, estate: string, state: RevenueState) {
+export function revenueDay(at: number, estate: string, settings?: ParkingSettings, site?: string) {
   const day = dayAt(at)
-  return at - dayStart(day) < timeMinutes(configAt(state, estate, day).hour) ? shiftDay(day, -1) : day
+  const hour = site ? siteStartHour(site, day, settings) : estateStartHour(estate, day, settings)
+  return at - dayStart(day) < timeMinutes(hour) ? shiftDay(day, -1) : day
 }
-export function revenueCutoff(state: RevenueState, estate = "", now = vnNow()) {
+export function revenueCutoff(settings?: ParkingSettings, estate = "", now = vnNow()) {
   const active = estates.filter((item) => revenueMatches(item.id, estate))
-  return active.map((item) => shiftDay(revenueDay(now - 30, item.id, state), -1)).sort()[0] ?? shiftDay(dayAt(now), -1)
+  return active.map((item) => shiftDay(revenueDay(now - 30, item.id, settings), -1)).sort()[0] ?? shiftDay(dayAt(now), -1)
 }
-export type RevenueFilter = { estate: string; site: string; vehicle: string; start: string; end: string }
+export type RevenueFilter = { estate: string; region?: string; site: string; vehicle: string; start: string; end: string }
 export function revenuePeriodError(filters: RevenueFilter, cutoff: string) {
   if (!isDay(filters.start) || !isDay(filters.end)) return "Vui lòng chọn đầy đủ ngày doanh thu."
   if (filters.start > filters.end) return "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc."
@@ -124,10 +138,10 @@ export function revenuePeriodError(filters: RevenueFilter, cutoff: string) {
   if (dayStart(filters.end) - dayStart(filters.start) >= 31 * dayMinutes) return "Khoảng thời gian không được vượt quá 31 ngày."
   return ""
 }
-export function revenueShifts(site: string, day: string, settings: ParkingSettings, state: RevenueState) {
+export function revenueShifts(site: string, day: string, settings: ParkingSettings, _state?: RevenueState) {
   const estate = siteById(site)?.estate ?? ""
-  const start = dayStart(day) + timeMinutes(configAt(state, estate, day).hour)
-  const end = dayStart(shiftDay(day, 1)) + timeMinutes(configAt(state, estate, shiftDay(day, 1)).hour)
+  const start = dayStart(day) + timeMinutes(siteStartHour(site, day, settings))
+  const end = dayStart(shiftDay(day, 1)) + timeMinutes(siteStartHour(site, shiftDay(day, 1), settings))
   const schedule = effectiveRecord(settings.schedules, site, day)
   const make = (name: string, from: number, until: number) => ({
     id: `${site}/${day}/${name}`, name, site, day, estate, from, until, parts: [{ from, until }],
@@ -161,7 +175,7 @@ export const amountKeys = ["gross", "reduction", "revenue", "net", "vat", "paid"
 export type AmountKey = typeof amountKeys[number]
 export const amountLabels: Record<AmountKey, string> = {
   gross: "Giá niêm yết", reduction: "Miễn / giảm", revenue: "Doanh thu", net: "Chưa VAT", vat: "VAT",
-  paid: "Đã thu", collected: "Tiền thực nhận", debt: "Công nợ", lost: "Thất thu", excess: "Thu thừa",
+  paid: "Đã thu", collected: "Tiền thực nhận", debt: "Công nợ", lost: "Thất thu", excess: "Tiền thừa phát sinh",
 }
 export type Totals = ReturnType<typeof moneyLayers> & { count: number }
 export function totals(rows: LedgerRow[], includeExcluded = false): Totals {
@@ -182,17 +196,13 @@ export function deltaFor(before?: LedgerRow, after?: LedgerRow): Totals {
   next.moneyByMethod = next.moneyByMethod.map((amount, index) => amount - old.moneyByMethod[index])
   return next
 }
-export const defaultSapConfigs: Record<string, Pick<Config, "mall" | "company" | "branch" | "customer">> = {
+export const defaultSapConfigs: Record<string, SapConfig> = {
   A: { mall: "421020", company: "1142", branch: "B000", customer: "0000300000092" },
   B: { mall: "421021", company: "1142", branch: "B000", customer: "0000300001279" },
   C: { mall: "421004", company: "1142", branch: "B000", customer: "0000300000003" },
 }
 export function initialRevenueState(): RevenueState {
   return {
-    configs: estates.map((estate) => ({
-      estate: estate.id, ...fallbackConfig,
-      ...(defaultSapConfigs[estate.id] ?? { mall: "", company: "", branch: "", customer: "" }),
-    })),
     policies: [
       ["CS-01", "VinFast miễn 5 giờ đầu", policyTypes[1], 5],
       ["CS-02", "Giảm giá khối văn phòng", policyTypes[2], 20],
@@ -209,7 +219,10 @@ export const revenueStorageKey = "vparking:revenue:v1"
 export function readRevenueState() {
   try {
     const state = JSON.parse(localStorage.getItem(revenueStorageKey) || "null") as RevenueState | null ?? initialRevenueState()
-    const normalized = { ...state, voucherWorkspace: revenueVoucherWorkspace(state) }
+    const normalized = {
+      ...state,
+      voucherWorkspace: revenueVoucherWorkspace(state),
+    }
     const ready = withRevenueDemo(normalized)
     if (ready !== normalized) { try { localStorage.setItem(revenueStorageKey, JSON.stringify(ready)) } catch { /* Keep the demonstration usable when storage is full. */ } }
     return ready
@@ -222,11 +235,24 @@ export const chargeMatches = (row: LedgerRow, text: string) => {
   return !query || [row.id, row.trip?.id, row.trip?.plate, row.trip?.ticket, row.voucher?.code, ...row.payments.map((p) => p.id)]
     .some((value) => value && normalize(value).includes(query))
 }
-export const scopeRows = (rows: LedgerRow[], filter: RevenueFilter, access: ParkingAccess, byVehicle = true) => {
+export const scopeRows = (
+  rows: LedgerRow[],
+  filter: RevenueFilter,
+  access: ParkingAccess,
+  byVehicle = true,
+  parkingLots?: readonly { id: string; regionCode?: string }[],
+) => {
   const sites = new Set(allowedSites(access).map((site) => site.id))
-  return rows.filter((row) => sites.has(row.site) && revenueMatches(row.site, filter.site) &&
-    revenueMatches(row.estate, filter.estate) && (!byVehicle || revenueMatches(row.vehicle, filter.vehicle)) &&
-    row.revenueDay >= filter.start && row.revenueDay <= filter.end)
+  return rows.filter(
+    (row) =>
+      sites.has(row.site) &&
+      revenueMatches(row.site, filter.site) &&
+      revenueMatches(row.estate, filter.estate) &&
+      (!filter.region || revenueMatches(siteRegionCode(row.site, parkingLots), filter.region)) &&
+      (!byVehicle || revenueMatches(row.vehicle, filter.vehicle)) &&
+      row.revenueDay >= filter.start &&
+      row.revenueDay <= filter.end,
+  )
 }
 const demoTransaction = (id: string, amount: number, at: number, method: Method): Transaction =>
   ({ id, at, method, amount, status: "Thành công" })
@@ -340,28 +366,18 @@ export function buildLedger(trips: Trip[], settings: ParkingSettings, state: Rev
   })
   charges.push(...incidents)
   const cache = new Map<string, RevenueShift[]>()
-  const configCache = new Map<string, Config>()
-  const getConfig = (estate: string, day: string) => {
-    const key = `${estate}/${day}`
-    const saved = configCache.get(key)
-    if (saved) return saved
-    const value = configAt(state, estate, day)
-    configCache.set(key, value)
-    return value
-  }
   const byId = new Map<string, LedgerRow>()
   for (const charge of charges) {
     const estate = siteById(charge.site)?.estate ?? ""
     const calendarDay = dayAt(charge.at)
-    const day = charge.day ?? (charge.at - dayStart(calendarDay) < timeMinutes(getConfig(estate, calendarDay).hour)
+    const day = charge.day ?? (charge.at - dayStart(calendarDay) < timeMinutes(siteStartHour(charge.site, calendarDay, settings))
       ? shiftDay(calendarDay, -1) : calendarDay)
     const key = `${charge.site}/${day}`
     let shifts = cache.get(key)
     if (!shifts) { shifts = revenueShifts(charge.site, day, settings, state); cache.set(key, shifts) }
     const shift = shifts.find((item) => charge.shift ? item.name === charge.shift :
       item.parts.some((part) => charge.at >= part.from && charge.at < part.until)) ?? shifts[0]
-    const config = getConfig(estate, day)
-    byId.set(charge.id, { ...charge, ...moneyLayers(charge, config.vat), estate, revenueDay: day, shiftId: shift.id, shiftName: shift.name })
+    byId.set(charge.id, { ...charge, ...moneyLayers(charge, DEFAULT_REVENUE_VAT), estate, revenueDay: day, shiftId: shift.id, shiftName: shift.name })
   }
   const incidentIds = new Set(incidents.map((row) => row.id))
   for (const [id, row] of byId) {
@@ -408,7 +424,7 @@ export function cardsWithReceipts(operations: OperationState, receipts: Receipt[
   }) }
 }
 export function recordChange(state: RevenueState, oldRow: LedgerRow | undefined, newRow: LedgerRow | undefined,
-  reason: string, actor: string, at = vnNow()) {
+  reason: string, actor: string, at = vnNow(), settings?: ParkingSettings) {
   const row = oldRow ?? newRow
   if (!row) return state
   const closingKey = oldRow && state.closes[oldRow.shiftId] ? oldRow.shiftId : newRow?.shiftId
@@ -416,7 +432,7 @@ export function recordChange(state: RevenueState, oldRow: LedgerRow | undefined,
   if (!closing || !closingKey) return state
   const saved = Object.prototype.hasOwnProperty.call(closing.frozen, row.id) ? closing.frozen[row.id] : oldRow ?? null
   return { ...state, closes: { ...state.closes, [closingKey]: { ...closing, frozen: { ...closing.frozen, [row.id]: saved } } },
-    changes: [{ id: crypto.randomUUID(), recorded: revenueDay(at, row.estate, state), origin: row.revenueDay, estate: row.estate,
+    changes: [{ id: crypto.randomUUID(), recorded: revenueDay(at, row.estate, settings, row.site), origin: row.revenueDay, estate: row.estate,
       reference: row.id, reason, actor, delta: deltaFor(oldRow, newRow), site: row.site }, ...state.changes] }
 }
 export const isPeriodClosed = (state: RevenueState, estate: string, month: string, cutoff?: string) =>
@@ -429,9 +445,21 @@ export const closeStatus = (state: RevenueState, estate: string, day: string, sh
 export function auditRevenue(state: RevenueState, actor: string, action: string, scope: string, detail: string): RevenueState {
   return { ...state, audit: [{ at: vnNow(), actor, action, scope, detail }, ...state.audit] }
 }
-export function subscriptionRevenue(month: string, filter: RevenueFilter, access: ParkingAccess) {
+export function subscriptionRevenue(
+  month: string,
+  filter: RevenueFilter,
+  access: ParkingAccess,
+  parkingLots?: readonly { id: string; regionCode?: string }[],
+) {
   if (!/^2026-(09|10|11|12)$/.test(month)) return []
   const sites = allowedSites(access)
+  const matchingSiteIds = filter.region
+    ? new Set(
+        sites
+          .filter((site) => revenueMatches(siteRegionCode(site.id, parkingLots), filter.region))
+          .map((site) => site.id),
+      )
+    : null
   return estates.flatMap((estate, estateIndex) => {
     if (!revenueMatches(estate.id, filter.estate) || !sites.some((site) => site.estate === estate.id)) return []
     return Array.from({ length: 46 + estateIndex * 7 }, (_, i) => {
@@ -439,7 +467,12 @@ export function subscriptionRevenue(month: string, filter: RevenueFilter, access
       return { id: `HD-${estate.id}-${1000 + i}`, estate: estate.id, sites: locations, vehicle: i % 4 ? "Ô tô" : "Xe máy",
         group: subscriptionGroups[i % subscriptionGroups.length], month, gross: 440000 + i % 5 * 220000, paid: i % 9 !== 0,
         customer: `Thuê bao ${estate.short} ${i + 1}` }
-    }).filter((row) => revenueIntersects(row.sites, filter.site) && revenueMatches(row.vehicle, filter.vehicle))
+    }).filter(
+      (row) =>
+        (!matchingSiteIds || row.sites.some((siteId) => matchingSiteIds.has(siteId))) &&
+        revenueIntersects(row.sites, filter.site) &&
+        revenueMatches(row.vehicle, filter.vehicle),
+    )
   })
 }
 export type SubscriptionRevenue = ReturnType<typeof subscriptionRevenue>[number]

@@ -40,6 +40,7 @@ function load(name) {
   return compiled.exports
 }
 global.window = { location: { search: "?module=revenue-report&vehicle=Ô+tô" } }
+const { fmt } = load("data")
 const model = load("revenue-model")
 const parking = load("parking-model")
 const { readSettings, seedTrips } = load("parking-data")
@@ -66,86 +67,100 @@ function select(patch) {
 }
 const expectedScreen = (patch) =>
   patch.debtMeasure ? "revenue-debt" : patch.revView === "1" ? "parking-trips" : "revenue-close"
-test("all six KPI handlers open the appropriate revenue or voucher-debt view and reconcile to the displayed amount", () => {
+test("all seven KPIs render exact amounts without Đã thu, revenue-debt, or trip drill-downs while keeping in-page subscription navigation", () => {
   popup = null
-  const { calls } = render()
+  const { html, calls } = render()
+  assert.ok(!html.includes("Tra cứu lượt xe"))
+  assert.ok(!html.includes("Thất thu"))
+  assert.ok(!html.includes("Còn nợ voucher"))
+  assert.ok(!html.includes("Công nợ voucher"))
+  assert.ok(!html.includes("Đã thu (₫)"), "removes Đã thu KPI card from revenue dashboard")
+  assert.ok(html.includes("Phí cấp phát thẻ (₫)") && html.includes("Đặt chỗ trước (₫)"), "renders Phí cấp phát thẻ and Đặt chỗ trước KPI cards")
   const kpis = buttons.filter((button) => button.className?.includes("summary-card"))
-  assert.equal(kpis.length, 6)
+  assert.equal(kpis.length, 1, "only Doanh thu thuê bao KPI opens in-page detail popup; Voucher and Vé âm are display-only")
   const selected = model.scopeRows(ledger, filter, parking.demoAccess)
   const totals = model.totals(selected)
-  const expected = [totals.revenue, totals.paid, tables.balances(ledger, selected, state, filter.end).reduce((n, row) => n + row.remaining, 0),
-    totals.lost, model.totals(selected, true).reduction, tables.subscriptionRow("", model.subscriptionRevenue("2026-11", filter, parking.demoAccess))["Doanh thu (₫)"]]
-  for (const [index, button] of kpis.entries()) {
-    const before = calls.length
-    button.onClick()
-    if (index === 5) {
-      assert.equal(calls.length, before, "Subscription KPI opens in-page detail popup instead of navigating to a removed non-trip tab")
-      assert.equal(expected[5], tables.subscriptionRow("", model.subscriptionRevenue("2026-11", filter, parking.demoAccess))["Doanh thu (₫)"])
-      continue
-    }
-    const { patch, screen, preserve } = calls.at(-1)
-    assert.equal(screen, expectedScreen(patch))
-    if (screen === "parking-trips") assert.equal(patch.revView, "1")
-    assert.equal(preserve, false)
-    assert.equal(patch.origin, window.location.search)
-    assert.equal(patch.drill, null)
-    assert.equal(patch.vehicle, filter.vehicle)
-    assert.equal(patch.start, filter.start)
-    const result = select(patch)
-    const actual = result.list.reduce((n, row) => n + result.valueFor(row), 0)
-    assert.equal(actual, expected[index], button.children[0].props.children)
+  const mtRev = model.totals(selected.filter((row) => row.source === "MT")).revenue
+  const dcRev = model.totals(selected.filter((row) => row.source === "DC")).revenue
+  const vb = tables.voucherBreakdown(selected)
+  const expected = [totals.revenue, mtRev, dcRev, vb.voucher, vb.negativeVoucher,
+    model.totals(selected, true).reduction, tables.subscriptionRow("", model.subscriptionRevenue("2026-11", filter, parking.demoAccess))["Doanh thu (₫)"]]
+  for (const amount of expected) {
+    assert.ok(html.includes(fmt(amount)), `KPI HTML includes ${fmt(amount)}`)
   }
+  assert.ok(!html.includes("NaN"), "KPIs never render NaN")
+  assert.ok(html.includes("revenue-kpi-delta") && html.includes("vs kỳ trước"), "KPI cards display prior-period delta comparison")
+  // Only clickable KPI is Doanh thu thuê bao -> opens in-page popup 4 without navigating
+  const before = calls.length
+  kpis[0].onClick()
+  assert.equal(calls.length, before, "Subscription KPI opens in-page detail popup instead of navigating")
+  assert.equal(expected[6], tables.subscriptionRow("", model.subscriptionRevenue("2026-11", filter, parking.demoAccess))["Doanh thu (₫)"])
+  assert.ok(calls.every((call) => call.screen !== "parking-trips" && call.screen !== "revenue-debt"))
 })
-test("each payment mix method preserves its method across the period and includes all vehicle types", () => {
+test("payment mix displays each method total and lets users toggle daily trend focus without trip drill-downs", () => {
   popup = null
   const sample = model.scopeRows(ledger, filter, parking.demoAccess)[0]
   const payment = { id: "VINCLUB", at: sample.at, method: "VinClub", amount: 123000, status: "Thành công" }
   const extra = { ...sample, id: "VINCLUB-ROW", source: "VL", voucher: undefined, price: payment.amount, discounts: [], payments: [payment],
     ...model.moneyLayers({ price: payment.amount, discounts: [], payments: [payment] }, 10) }
   const fixture = [...ledger, extra]
-  const { calls } = render({ ledger: fixture })
+  const { html, calls } = render({ ledger: fixture })
+  assert.equal(buttons.filter((button) => button.className === "revenue-mix-amount").length, 0, "mix amount buttons removed")
+  assert.equal(buttons.filter((button) => button.className === "revenue-mix-name").length, model.methods.length + 2, "mix trend focus toggles include methods + Voucher + Vé âm")
   const all = model.scopeRows(fixture, filter, parking.demoAccess, false)
   const periodTotals = model.totals(all)
-  for (const method of [...model.methods, "Voucher"]) {
-    const drill = buttons.find((button) => button.className === "revenue-mix-amount" && button["aria-label"]?.includes(` · ${method} · `))
-    assert.ok(drill, method)
-    drill.onClick()
-    const { patch } = calls.at(-1)
-    assert.equal(patch.vehicle, "")
-    assert.equal(patch.start, filter.start)
-    assert.equal(patch.end, filter.end)
-    assert.equal(patch.debtMeasure || patch.amount, method === "Voucher" ? "debt" : `${method} (₫)`)
-    const result = lookup.selectRevenueLookup(fixture, state, { ...filter, vehicle: "" }, parking.demoAccess, filter.end, paramsFor(patch))
-    const expected = method === "Voucher" ? periodTotals.debt : periodTotals.moneyByMethod[model.methods.indexOf(method)]
-    assert.equal(result.list.reduce((n, row) => n + result.valueFor(row), 0), expected)
+  const periodVoucher = tables.voucherBreakdown(all)
+  for (const method of [...model.methods, "Voucher", "VeAm"]) {
+    const displayLabel = method === "Voucher" ? "Voucher" : method === "VeAm" ? "Vé âm" : model.methodDisplayName(method)
+    const expected = method === "Voucher" ? periodVoucher.voucher : method === "VeAm" ? periodVoucher.negativeVoucher : periodTotals.moneyByMethod[model.methods.indexOf(method)]
+    assert.ok(html.includes(displayLabel), displayLabel)
+    assert.ok(html.includes(fmt(expected)), `${displayLabel}: ${fmt(expected)}`)
   }
+  assert.equal(calls.length, 0)
 })
-test("chart labels, area/line daily trend, payment mix, PnL unit ranking, A2 debt donut, and B2 subscription dumbbell navigate, while all five detail popups remain available", () => {
+test("chart labels, area/line daily trend, payment mix, unit ranking, vehicle/service ARPU, and subscription dumbbell render cleanly without parking-trips links", () => {
   popup = null
   const { html, calls } = render()
   assert.equal(buttons.filter((button) => button.className?.includes("parking-chart-footer")).length, 5)
-  assert.ok(!html.includes("Thất thu theo lý do"), "rare loss-by-reason chart is removed from dashboard")
+  assert.ok(!html.includes("Thất thu") && !html.includes("Còn nợ voucher"), "removes Thất thu and Còn nợ voucher from dashboard")
+  assert.ok(!html.includes("Vé giấy (SOS App)") && !html.includes("Cấp thẻ thuê bao") && !html.includes("SOS App (khi mất điện)") && !html.includes("Chưa có dữ liệu · dự kiến 03/2027"), "excludes VG, CT, and APP sources from dashboard")
+  assert.ok(html.includes("Voucher") && html.includes("Vé âm"), "dashboard renders Voucher and Vé âm labels")
   assert.ok(html.includes("revenue-area-svg") && html.includes("revenue-mix-panel"), "daily chart renders Area/Line SVG + Payment Mix panel")
-  assert.ok(html.includes("Không tiền mặt (QR, Ví, VinClub)"), "payment mix footer summarizes cashless share")
-  assert.ok(html.includes("revenue-unit-panel") && html.includes("Theo công ty PnL") && html.includes("Theo nguồn thu"), "Chart 02 renders PnL unit ranking + source toggle without redundant bridge strip")
-  assert.ok(html.includes("revenue-debt-donut-block") && html.includes("revenue-top-debt"), "debt chart renders A2 Donut + 3 flat legend rows + Top 3 debtors")
+  assert.ok(html.includes("So sánh kỳ trước") && html.includes("revenue-compare-line"), "daily chart includes prior-period comparison toggle and dashed line")
+  assert.ok(html.includes("Tiền thu theo ngày và hình thức thanh toán"), "Chart 01 uses Hình thức thanh toán terminology")
+  assert.ok(html.includes("Cơ cấu theo hình thức thanh toán"), "payment mix header uses Hình thức thanh toán terminology")
+  assert.ok(html.includes("Không tiền mặt (Chuyển khoản, Payoo, Vpoint)"), "payment mix footer summarizes cashless share with aligned method labels")
+  assert.ok(html.includes("revenue-unit-panel") && html.includes("Theo công ty") && html.includes("Theo nguồn thu"), "Chart 02 renders company unit ranking + source toggle without redundant bridge strip")
+  assert.ok(html.includes("Thanh toán trực tiếp") && !html.includes("· đã thu "), "Chart 02 uses Thanh toán trực tiếp without parking đã thu % split")
+  assert.ok(html.includes("lượt tính phí") && html.includes("Tiền thừa phát sinh"), "uses lượt tính phí and Tiền thừa phát sinh terminology")
+  assert.ok(!html.includes("Theo công ty PnL") && !html.includes("Thu thừa") && !html.includes("6 nguồn nghiệp vụ"), "removes legacy PnL / Thu thừa / hardcoded 6 nguồn labels")
+  assert.ok(html.includes("Doanh thu theo loại xe &amp; gói dịch vụ") && html.includes("Theo loại xe") && html.includes("Theo gói dịch vụ"), "Chart 03 renders Vehicle/Service chart with mode toggle")
+  assert.ok(html.includes("revenue-service-panel") && html.includes("Phí bình quân chung") && html.includes("₫/lượt"), "Chart 03 renders ARPU summary")
+  assert.ok(html.includes("revenue-combo-svg") && html.includes("revenue-combo-bar") && html.includes("revenue-combo-dot") && html.includes("Phí TB/lượt"), "Chart 03 renders Combo grouped vertical bars + ARPU line")
+  assert.ok(html.includes("revenue-axis-label") && !html.includes("revenue-area-axis"), "Combo chart uses existing revenue-axis-label SVG typography")
+  assert.ok(!html.includes("Cơ cấu Voucher &amp; Vé âm") && !html.includes("revenue-debt-donut-block") && !html.includes("Voucher &amp; Vé âm theo loại đơn vị") && !html.includes("ĐƠN VỊ CÒN NỢ NHIỀU NHẤT"), "removes Cơ cấu Voucher & Vé âm chart and debt donut breakdown")
   assert.ok(html.includes("revenue-dumbbell") && html.includes("revenue-db-dot"), "subscription chart renders B2 Dumbbell dot-range chart")
-  const dayButtons = buttons.filter((button) => button.className?.includes("revenue-daily-day"))
-  for (const day of model.daysFor(filter.start, filter.end)) {
-    const label = day.slice(8) + "/" + day.slice(5, 7)
-    assert.ok(dayButtons.some((item) => item["aria-label"]?.startsWith(`${label} · Tổng `)), day)
-  }
-  for (const className of ["revenue-bar-name", "revenue-bar-value", "revenue-daily-day", "revenue-top-site-name", "revenue-debt-legend-row", "revenue-db-dot", "revenue-db-gap"]) {
-    const items = buttons.filter((button) => button.className?.split(" ").includes(className))
-    assert.ok(items.length > 0, className)
-    for (const item of items) {
-      item.onClick()
-      const { patch, screen } = calls.at(-1)
-      assert.equal(screen, expectedScreen(patch))
-      const result = select(patch)
-      assert.ok(result.subscriptions || result.list.every((row) => parking.allowedSites(parking.demoAccess).some((site) => site.id === row.site)))
+  assert.ok(html.includes("Tích hợp SAP → TGX") && html.includes("không phải dữ liệu hiện có của TGX Parking"), "subscription chart clarifies SAP-to-TGX integration source")
+
+  for (const removedBtnClass of ["revenue-daily-day", "revenue-bar-name", "revenue-bar-value", "revenue-top-site-name", "revenue-donut-row"]) {
+    const items = buttons.filter((button) => button.className?.split(" ").includes(removedBtnClass))
+    if (["revenue-bar-name", "revenue-bar-value"].includes(removedBtnClass)) {
+      // Only subscription dumbbell (Chart 4) keeps clickable row names/values
+      assert.ok(items.every((btn) => String(btn.className).includes("revenue-dumbbell-")), `${removedBtnClass} only kept on subscription dumbbell`)
+    } else {
+      assert.equal(items.length, 0, `${removedBtnClass} drill buttons removed`)
     }
   }
+  for (const activeClass of ["revenue-db-dot", "revenue-db-gap"]) {
+    const items = buttons.filter((button) => button.className?.split(" ").includes(activeClass))
+    assert.ok(items.length > 0, activeClass)
+    for (const item of items) {
+      item.onClick()
+      const last = calls.at(-1)
+      if (last) assert.equal(last.screen, expectedScreen(last.patch))
+    }
+  }
+  assert.ok(calls.every((call) => call.screen !== "parking-trips" && call.screen !== "revenue-debt"))
 })
 test("every popup continues to render and dispatch ordinary URL filters for numeric links", () => {
   // Server rendering portals needs a small DOM stub; inspect popup element trees through an Overlay substitute.
@@ -155,40 +170,52 @@ test("every popup continues to render and dispatch ordinary URL filters for nume
     for (popup = 0; popup < 5; popup++) {
       const { html, calls } = render()
       assert.ok(html.includes("parking-table"), `popup ${popup}`)
-      if (popup === 1) assert.ok(html.includes("Theo nguồn thu") && html.includes("Theo công ty PnL"), "merged M1 popup offers both tabs")
+      if (popup === 0) {
+        assert.ok(!html.includes("Thất thu (₫)"), "popup 0 omits Thất thu")
+        for (const col of ["Chuyển khoản (₫)", "Payoo (₫)", "Vpoint (₫)", "Voucher (₫)", "Vé âm (trừ phí) (₫)", "Tiền thừa phát sinh (₫)"]) {
+          assert.ok(html.includes(col), `popup 0 renders aligned column ${col}`)
+        }
+      }
+      if (popup === 1) {
+        assert.ok(html.includes("Theo nguồn thu") && html.includes("Theo công ty"), "merged M1 popup offers both tabs")
+        assert.ok(html.includes("Số lượt tính phí"), "popup 1 renders Số lượt tính phí")
+        assert.ok(!html.includes("Đã thu (₫)") && !html.includes("Thất thu (₫)") && !html.includes("Còn phải thu (₫)"), "popup 1 omits Đã thu, Thất thu, and Còn phải thu")
+        for (const col of ["Voucher (₫)", "Vé âm (trừ phí) (₫)", "Vé âm (mệnh giá) (₫)"]) {
+          assert.ok(html.includes(col), `popup 1 renders aligned column ${col}`)
+        }
+      }
+      if (popup === 2) {
+        assert.ok(html.includes("Theo loại xe") && html.includes("Theo gói dịch vụ"), "popup 2 offers vehicle and service tabs")
+        for (const col of ["Loại xe / Gói dịch vụ", "Tỷ trọng lượt", "Tỷ trọng doanh thu", "Phí bình quân / lượt (₫)", "Kỳ trước (₫)", "So với kỳ trước"]) {
+          assert.ok(html.includes(col), `popup 2 renders column ${col}`)
+        }
+      }
+      if (popup === 4) {
+        assert.ok(html.includes("Nhóm thuê bao") || html.includes("Chưa có dữ liệu SAP của tháng"), "popup 4 renders subscription detail")
+        assert.ok(!html.includes("Tách theo công ty"), "popup 4 omits Tách theo công ty toggle")
+        assert.ok(html.includes("Tích hợp từ SAP về hệ thống TGX") && html.includes("không phải dữ liệu hiện có của TGX Parking"), "popup 4 clarifies SAP-to-TGX integration source")
+      }
       const links = buttons.filter((button) => button.className === "parking-link")
       for (const link of links) link.onClick()
-      if (popup === 4) {
-        assert.ok(calls.every((call) => !call.patch.month && !call.patch.closeTab), "subscription popup has no dead links to removed non-trip tab")
-        continue
-      }
-      assert.ok(calls.length > 0, `popup ${popup} has lookup links`)
-      assert.ok(calls.every((call) => call.screen === expectedScreen(call.patch) && (call.screen === "revenue-close" || call.patch.drill === null)))
-      assert.ok(calls.every((call) => !["gross", "net", "vat"].includes(call.patch.amount)), "PRD keeps price and VAT cells read-only in detail popups")
+      assert.equal(calls.length, 0, `popup ${popup} keeps rows read-only or collapsible without navigation links`)
+      assert.ok(calls.every((call) => !call.patch.month && !call.patch.closeTab && call.screen !== "parking-trips" && call.screen !== "revenue-debt"))
     }
   } finally { ui.Overlay = original; popup = null }
 })
 
-test("daily trend day buttons reconcile to their exact lookup totals and render average reference line", () => {
+test("daily trend renders every day label and average reference line without trip drill-down buttons", () => {
   popup = null
   const { html, calls } = render()
   assert.ok(html.includes("revenue-avg-line"), "daily chart renders period daily average dashed line")
-  const all = model.scopeRows(ledger, filter, parking.demoAccess, false)
+  assert.equal(buttons.filter((button) => button.className?.includes("revenue-daily-day")).length, 0)
   for (const day of model.daysFor(filter.start, filter.end)) {
     const label = day.slice(8) + "/" + day.slice(5, 7)
-    const dayBtn = buttons.find((button) => button.className?.includes("revenue-daily-day") && button["aria-label"]?.startsWith(`${label} · Tổng `))
-    assert.ok(dayBtn, day)
-    dayBtn.onClick()
-    const { patch } = calls.at(-1)
-    assert.equal(patch.vehicle, "")
-    assert.equal(patch.start, patch.end)
-    const result = select(patch)
-    const amounts = model.totals(all.filter((row) => row.revenueDay === patch.start))
-    assert.equal(result.list.reduce((sum, row) => sum + result.valueFor(row), 0), amounts.collected + amounts.debt)
+    assert.ok(html.includes(label), day)
   }
+  assert.equal(calls.length, 0)
 })
 
-test("discount donut groups voucher codes by source, bounds long lists to Top 4 + Other, and preserves every monetary drill", () => {
+test("discount donut groups voucher codes by source, bounds long lists to Top 4 + Other, and renders non-drilling breakdown", () => {
   const { discountChartGroups, topDiscountGroups } = load("revenue-charts")
   const sample = model.scopeRows(ledger, filter, parking.demoAccess)[0]
   const row = (id, discounts) => ({ ...sample, id, source: "VL", voucher: undefined, price: 1000000, discounts, payments: [],
@@ -210,34 +237,18 @@ test("discount donut groups voucher codes by source, bounds long lists to Top 4 
   assert.equal(visible.reduce((sum, item) => sum + item.value, 0), expectedTotal)
   assert.deepEqual(visible.flatMap((item) => item.codes).sort(), groups.flatMap((item) => item.codes).sort())
   popup = null
-  const { calls } = render({ ledger: fixture, state: input })
-  const legends = buttons.filter((button) => button.className === "revenue-donut-row")
-  assert.equal(legends.length, 5)
-  assert.equal(chartKeys.length, 5)
-  for (const [index, button] of legends.entries()) {
-    button.onClick()
-    const { patch } = calls.at(-1)
-    assert.equal(patch.policy, visible[index].codes.join("|"))
-    const result = lookup.selectRevenueLookup(fixture, input, filter, parking.demoAccess, filter.end, paramsFor(patch))
-    assert.equal(result.list.reduce((sum, row) => sum + result.valueFor(row), 0), visible[index].value)
-    for (const key of ["Enter", " "]) {
-      let prevented = false
-      chartKeys[index].onKeyDown({ key, preventDefault() { prevented = true } })
-      assert.ok(prevented)
-      assert.deepEqual(calls.at(-1).patch, patch)
-    }
-  }
-  const center = buttons.find((button) => button.className === "revenue-donut-total")
-  center.onClick()
-  const total = lookup.selectRevenueLookup(fixture, input, filter, parking.demoAccess, filter.end, paramsFor(calls.at(-1).patch))
-  assert.equal(total.list.reduce((sum, row) => sum + total.valueFor(row), 0), expectedTotal)
+  const { html } = render({ ledger: fixture, state: input })
+  assert.equal(buttons.filter((button) => button.className === "revenue-donut-row").length, 0)
+  assert.equal(buttons.filter((button) => button.className === "revenue-donut-total").length, 0)
+  assert.equal(chartKeys.length, 0)
+  for (const group of visible) assert.ok(html.includes(group.label), group.label)
   buttons = []
   const changes = []
   const other = visible.at(-1).codes.join("|")
-  const html = renderToStaticMarkup(React.createElement(Filters, { screen: "revenue-lookup", filter, cutoff: filter.end,
+  const filterHtml = renderToStaticMarkup(React.createElement(Filters, { screen: "revenue-lookup", filter, cutoff: filter.end,
     access: parking.demoAccess, params: paramsFor({ ...filter, policy: other, amount: "reduction" }), state: input, ledger: fixture,
     update(value) { changes.push(value) } }))
-  assert.ok(html.includes(`${visible.at(-1).codes.length} mã chính sách / voucher`))
+  assert.ok(filterHtml.includes(`${visible.at(-1).codes.length} mã chính sách / voucher`))
   const chip = buttons.find((button) => button.title === visible.at(-1).codes.join(", "))
   assert.ok(chip, "the compact chip retains all code identities in its tooltip")
   chip.onClick()
@@ -334,4 +345,240 @@ test("paper imports filter by import time and vehicle; card receipts filter by s
   assert.ok(receipts.includes("RECEIPT-CAR"))
   assert.ok(!receipts.includes("RECEIPT-OTHER-SITE"))
   assert.ok(!receipts.includes("RECEIPT-MOTOR"))
+})
+
+test("RevenueFilters on revenue-report renders Vùng filter, active chip, clear/remove actions, and cascades Bãi xe", () => {
+  buttons = []
+  const updates = []
+  const multi = load("RevenueMultiFilter")
+  const originalMulti = multi.default
+  const renderedMulti = []
+  multi.default = (props) => {
+    renderedMulti.push(props)
+    return React.createElement(originalMulti, props)
+  }
+  let emptyRegionHtml = ""
+  let html = ""
+  try {
+    emptyRegionHtml = renderToStaticMarkup(React.createElement(Filters, {
+      screen: "revenue-report",
+      filter: { ...filter, region: "" },
+      cutoff: filter.end,
+      access: parking.demoAccess,
+      params: paramsFor({ ...filter }),
+      state,
+      ledger,
+      update() {},
+      defaultOpen: true,
+    }))
+    renderedMulti.length = 0
+    buttons = []
+    html = renderToStaticMarkup(React.createElement(Filters, {
+      screen: "revenue-report",
+      filter: { ...filter, region: "KEY-VMM-VCC", site: "B:1" },
+      cutoff: filter.end,
+      access: parking.demoAccess,
+      params: paramsFor({ ...filter, region: "KEY-VMM-VCC", site: "B:1" }),
+      state,
+      ledger,
+      update(patch) { updates.push(patch) },
+      defaultOpen: true,
+    }))
+  } finally {
+    multi.default = originalMulti
+  }
+  assert.ok(emptyRegionHtml.includes("Tất cả"), "renders Tất cả placeholder when unselected")
+  assert.ok(html.includes("Vùng VMM/VCC trọng điểm"), "renders region options and chip value")
+  assert.ok(html.includes("Vùng:"), "renders Vùng active filter chip")
+  const estateField = renderedMulti.find((item) => item.label === "Công ty")
+  const regionField = renderedMulti.find((item) => item.label === "Vùng")
+  const siteField = renderedMulti.find((item) => item.label === "Bãi xe")
+  assert.ok(estateField, "Công ty RevenueMultiFilter rendered")
+  assert.ok(regionField, "Vùng RevenueMultiFilter rendered")
+  assert.ok(siteField, "Bãi xe RevenueMultiFilter rendered")
+  assert.deepEqual(siteField.options.map((o) => o.value), ["B:1"], "Bãi xe options narrow to sites in selected Vùng")
+
+  // Locked single-company scope hides removable Công ty chip and shows locked badge
+  const lockedHtml = renderToStaticMarkup(React.createElement(Filters, {
+    screen: "revenue-report",
+    filter: { ...filter, estate: "A", region: "V1", site: "" },
+    cutoff: filter.end,
+    access: { role: "manager", estate: "A" },
+    params: paramsFor({ ...filter, estate: "A", region: "V1" }),
+    state,
+    ledger,
+    update() {},
+    defaultOpen: true,
+  }))
+  assert.ok(!lockedHtml.includes("Công ty:"), "Locked company does not render removable Công ty chip")
+  assert.ok(lockedHtml.includes("revenue-summary-locked-badge") && lockedHtml.includes("Vinhomes"), "Locked company renders read-only badge")
+
+  const removeRegionBtn = buttons.find((btn) => String(btn["aria-label"] || "").startsWith("Bỏ lọc Vùng:"))
+  assert.ok(removeRegionBtn, "Vùng chip remove button exists")
+  removeRegionBtn.onClick()
+  assert.equal(updates[0].region, null)
+  assert.equal(updates[0].shift, null)
+
+  const clearAllBtn = buttons.find((btn) => btn.className?.includes("vp-active-clear-all"))
+  assert.ok(clearAllBtn)
+  clearAllBtn.onClick()
+  assert.equal(updates[1].region, null, "Xóa tất cả clears region")
+  assert.equal(updates[1].site, null)
+
+  // Selecting a Vùng with parkingLots narrows Bãi xe options accordingly
+  renderedMulti.length = 0
+  multi.default = (props) => {
+    renderedMulti.push(props)
+    return React.createElement(originalMulti, props)
+  }
+  try {
+    renderToStaticMarkup(React.createElement(Filters, {
+      screen: "revenue-report",
+      filter: { ...filter, region: "V1", site: "" },
+      cutoff: filter.end,
+      access: parking.demoAccess,
+      params: paramsFor({ ...filter, region: "V1" }),
+      state,
+      ledger,
+      parkingLots: [
+        { id: "A:0", regionCode: "V1" },
+        { id: "B:1", regionCode: "KEY-VMM-VCC" },
+      ],
+      update() {},
+      defaultOpen: true,
+    }))
+    const customSiteField = renderedMulti.find((item) => item.label === "Bãi xe")
+    assert.deepEqual(customSiteField.options.map((o) => o.value), ["A:0"])
+  } finally {
+    multi.default = originalMulti
+  }
+})
+
+test("RevenueDashboard filters KPIs, subscriptions, exports, popups, and debt drill-downs by region and parkingLots", () => {
+  popup = null
+  const { withRevenueDemo } = load("revenue-demo")
+  const demoState = withRevenueDemo(model.initialRevenueState(), parking.dayStart("2026-11-19") + 600, settings)
+  const demoLedger = model.buildLedger(seedTrips("2026-11-19"), settings, demoState)
+  const regionFilter = { ...filter, vehicle: "", region: "KEY-VMM-VCC" }
+  const exported = []
+  const { html, calls } = render({
+    ledger: demoLedger,
+    state: demoState,
+    filter: regionFilter,
+    exportAction: (action) => action,
+    exportFile(name, make) { exported.push({ name, sheets: make() }) },
+  })
+  const rawSelected = model.scopeRows(demoLedger, regionFilter, parking.demoAccess)
+  assert.ok(rawSelected.some((row) => row.source === "VG") && rawSelected.some((row) => row.source === "CT"), "demo dataset contains VG and CT rows before dashboard exclusion")
+  const expectedSelected = rawSelected.filter((row) => !["VG", "CT", "APP"].includes(row.source))
+  assert.ok(expectedSelected.length > 0 && expectedSelected.every((row) => row.site === "B:1"), "KEY-VMM-VCC selects only B:1")
+  const expectedTotals = model.totals(expectedSelected)
+  const expectedMt = model.totals(expectedSelected.filter((row) => row.source === "MT")).revenue
+  const expectedDc = model.totals(expectedSelected.filter((row) => row.source === "DC")).revenue
+  assert.ok(expectedMt > 0 && expectedDc > 0, "KEY-VMM-VCC demo dataset includes MT and DC revenue")
+  const expectedVoucher = tables.voucherBreakdown(expectedSelected)
+  const expectedSubs = tables.subscriptionRow("", model.subscriptionRevenue("2026-11", regionFilter, parking.demoAccess))["Doanh thu (₫)"]
+  const kpiExpected = [expectedTotals.revenue, expectedMt, expectedDc, expectedVoucher.voucher, expectedVoucher.negativeVoucher, model.totals(expectedSelected, true).reduction, expectedSubs]
+  assert.ok(!html.includes("Đã thu (₫)"), "region dashboard omits Đã thu KPI")
+  for (const amount of kpiExpected) {
+    assert.ok(html.includes(fmt(amount)), `region KPI includes ${fmt(amount)}`)
+  }
+  const kpis = buttons.filter((button) => button.className?.includes("summary-card"))
+  assert.equal(kpis.length, 1, "only Doanh thu thuê bao KPI is clickable")
+
+  const beforeSub = calls.length
+  kpis[0].onClick()
+  assert.equal(calls.length, beforeSub)
+
+  // Export includes Vùng metadata and 4-Voucher (Voucher & Vé âm by company/site) without 5-ThatThu
+  const exportBtn = buttons.find((btn) => renderToStaticMarkup(React.createElement("span", null, btn.children)).includes("Xuất báo cáo"))
+  assert.ok(exportBtn)
+  exportBtn.onClick()
+  assert.equal(exported[0].sheets["Thông tin"][0]["Vùng"], "Vùng VMM/VCC trọng điểm")
+  assert.ok(exported[0].sheets["1-TongHop"].every((row) => !/Vé giấy|Cấp thẻ thuê bao|SOS App \(khi mất điện\)/.test(String(row["Đơn vị / nguồn thu"] || ""))), "export 1-TongHop omits VG, CT, and APP")
+  assert.ok(Array.isArray(exported[0].sheets["4-Voucher"]), "export includes 4-Voucher sheet")
+  const voucherTotalRow = exported[0].sheets["4-Voucher"][0]
+  assert.equal(voucherTotalRow["Voucher (₫)"], expectedVoucher.voucher)
+  assert.equal(voucherTotalRow["Vé âm (trừ phí) (₫)"], expectedVoucher.negativeVoucher)
+  assert.equal(voucherTotalRow["Loại đơn vị"], undefined)
+  assert.equal(voucherTotalRow["Còn nợ (₫)"], undefined)
+  assert.ok(Array.isArray(exported[0].sheets["5-LoaiXeDichVu"]), "export includes 5-LoaiXeDichVu sheet")
+  const svcTotalRow = exported[0].sheets["5-LoaiXeDichVu"][0]
+  assert.equal(svcTotalRow["Doanh thu (₫)"], expectedTotals.revenue - expectedMt - expectedDc)
+  assert.ok(svcTotalRow["Phí bình quân / lượt (₫)"] > 0, "service export calculates ARPU")
+  assert.equal(exported[0].sheets["5-ThatThu"], undefined, "export omits 5-ThatThu sheet")
+
+  // Popup 1, Popup 2, and Popup 4 include Vùng in subtitle with zero parking-trips or revenue-debt links
+  const ui = load("ui"), originalOverlay = ui.Overlay
+  let overlaySubtitle = ""
+  ui.Overlay = ({ subtitle, children }) => {
+    overlaySubtitle = subtitle
+    return React.createElement("div", null, children)
+  }
+  try {
+    popup = 1
+    const popup1Render = render({ ledger: demoLedger, state: demoState, filter: regionFilter })
+    assert.ok(overlaySubtitle.includes("Vùng VMM/VCC trọng điểm"), "popup subtitle displays selected Vùng")
+    for (const link of buttons.filter((btn) => btn.className === "parking-link")) link.onClick()
+    assert.ok(popup1Render.calls.every((call) => call.screen !== "parking-trips"), "popup 1 has zero parking-trips links")
+
+    popup = 2
+    const popup2Render = render({ ledger: demoLedger, state: demoState, filter: regionFilter })
+    assert.ok(overlaySubtitle.includes("Vùng VMM/VCC trọng điểm"), "popup 2 subtitle displays selected Vùng")
+    assert.ok(popup2Render.html.includes("Phí bình quân / lượt (₫)"))
+    for (const link of buttons.filter((btn) => btn.className === "parking-link")) link.onClick()
+    assert.equal(popup2Render.calls.length, 0, "popup 2 has zero navigation calls")
+
+    popup = 4
+    const popup4Render = render({ ledger: demoLedger, state: demoState, filter: regionFilter })
+    assert.ok(overlaySubtitle.includes("Vùng VMM/VCC trọng điểm"))
+    for (const link of buttons.filter((btn) => btn.className === "parking-link")) link.onClick()
+    assert.equal(popup4Render.calls.length, 0, "subscription popup 4 has zero navigation calls")
+  } finally {
+    ui.Overlay = originalOverlay
+    popup = null
+  }
+
+  // Custom parkingLots region reassignment overrides demo defaults
+  const customLots = [{ id: "A:0", regionCode: "V1" }, { id: "B:1", regionCode: "" }]
+  const customSelected = model.scopeRows(demoLedger, { ...filter, vehicle: "", region: "V1" }, parking.demoAccess, true, customLots)
+  assert.ok(customSelected.length > 0 && customSelected.every((row) => row.site === "A:0"))
+  const emptyRegionResult = lookup.selectRevenueLookup(demoLedger, demoState, { ...filter, vehicle: "", region: "V1" }, parking.demoAccess, filter.end, paramsFor({ region: "V1" }))
+  assert.equal(emptyRegionResult.list.length, 0, "default demo lots have no V1 site")
+})
+
+test("previousPeriodRange, periodDelta, and serviceBreakdownRow compute consistent calendar/rolling comparisons and ARPU", () => {
+  assert.equal(tables.previousMonth("2026-01"), "2025-12")
+  assert.equal(tables.previousMonth("2026-11"), "2026-10")
+
+  const weekPrev = tables.previousPeriodRange("2026-11-12", "2026-11-18")
+  assert.equal(weekPrev.start, "2026-11-05")
+  assert.equal(weekPrev.end, "2026-11-11")
+  assert.equal(weekPrev.days.length, 7)
+
+  const monthPrev = tables.previousPeriodRange("2026-11-01", "2026-11-30")
+  assert.equal(monthPrev.start, "2026-10-01")
+  assert.equal(monthPrev.end, "2026-10-31")
+  assert.equal(monthPrev.days.length, 31)
+
+  const up = tables.periodDelta(110, 100, "revenue")
+  assert.equal(up.label, "+10%")
+  assert.equal(up.direction, "up")
+  assert.equal(up.tone, "up")
+
+  const downNeutral = tables.periodDelta(80, 100, "neutral")
+  assert.equal(downNeutral.label, "-20%")
+  assert.equal(downNeutral.direction, "down")
+  assert.equal(downNeutral.tone, "neutral")
+
+  assert.equal(tables.periodDelta(50000, 0, "revenue").label, "Mới")
+  assert.equal(tables.periodDelta(0, 0, "revenue").label, "0%")
+
+  const rows = model.scopeRows(ledger, filter, parking.demoAccess).filter((r) => r.source !== "FREE" && r.source !== "SUB" && r.source !== "MT" && r.source !== "DC")
+  const prevRows = model.scopeRows(ledger, { ...filter, start: weekPrev.start, end: weekPrev.end }, parking.demoAccess).filter((r) => r.source !== "FREE" && r.source !== "SUB" && r.source !== "MT" && r.source !== "DC")
+  const totalSummary = model.totals(rows)
+  const svcRow = tables.serviceBreakdownRow("Ô tô", rows, prevRows, totalSummary.revenue, totalSummary.count)
+  assert.equal(svcRow["Doanh thu (₫)"], totalSummary.revenue)
+  assert.equal(svcRow["Phí bình quân / lượt (₫)"], Math.round(totalSummary.revenue / totalSummary.count))
+  assert.equal(svcRow["Tỷ trọng doanh thu"], "100%")
 })

@@ -739,9 +739,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-.parking-bullet-occ .parking-link {
+.parking-bullet-occ {
   font-weight: 600;
-  color: var(--link);
+  color: var(--foreground);
   font-size: 13px;
 }
 
@@ -753,21 +753,19 @@
 .parking-bullet-plan {
   min-width: 78px;
   text-align: right;
-}
-
-.parking-bullet-plan .parking-link {
   font-size: 12px;
   font-weight: 500;
   color: var(--attention);
 }
 
-.parking-bullet-plan.is-met .parking-link {
+.parking-bullet-plan.is-met {
   color: var(--positive);
   font-weight: 600;
 }
 
 .parking-bullet-plan small {
   font-size: 12px;
+  font-weight: 400;
   color: var(--muted-foreground);
 }
 
@@ -931,7 +929,7 @@
 }
 
 .parking-donut-slice {
-  cursor: pointer;
+  cursor: default;
   transition: stroke-width 0.16s ease, opacity 0.16s ease;
 }
 
@@ -993,7 +991,7 @@
   border: 1px solid transparent;
   background: transparent;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
   transition: background-color 0.14s ease, opacity 0.14s ease, border-color 0.14s ease;
 }
 
@@ -1043,7 +1041,7 @@
 .parking-donut-stats strong {
   font-size: 13px;
   font-weight: 600;
-  color: var(--link);
+  color: var(--foreground);
 }
 
 .parking-donut-stats small {
