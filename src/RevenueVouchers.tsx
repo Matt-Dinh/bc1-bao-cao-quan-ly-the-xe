@@ -133,7 +133,6 @@ export default function RevenueVouchers({ state, ledger, parking, access, filter
       {selectedTab === "units" && <><p className="voucher-help">Dùng chung danh mục cho phát hành, đối soát và thanh toán công nợ. Bên chịu phí được xác định trên từng nguồn phát hành.</p>
         <PagedData rows={unitRows} id={(unit) => unit.id} data={unitData} params={params} update={update} link={(unit, column) => column === "Thao tác" ? <div className="parking-inline">
           {editable && <Button onClick={() => setUnitDraft(unit)}><Pencil size={14} />Sửa</Button>}
-          {revenueAccess(access, "revenue-debt") && <Button onClick={() => navigate({ estate: unit.estate, unit: unit.id }, "revenue-debt", false)}>Xem công nợ</Button>}
         </div> : undefined} /></>}
       {selectedTab === "history" && <><p className="voucher-help">Mỗi dòng là một lần áp dụng. Chỉ “Đã sử dụng” được đối chiếu vào doanh thu; “Đang áp dụng” và “Bị loại khi chốt” chưa tạo công nợ.</p>
         <div className="parking-banner revenue-list-total">{fmt(used.length)} lượt hoàn tất · {money(regularUsed.filter((row) => row.purpose !== "VCR_DISCOUNT").reduce((n, row) => n + row.amount, 0))} công nợ phát sinh · {money(regularUsed.filter((row) => row.purpose === "VCR_DISCOUNT").reduce((n, row) => n + row.amount, 0))} miễn / giảm VCR{used.length > regularUsed.length && ` · ${used.length - regularUsed.length} lượt ghi điều chỉnh sau chốt riêng`}</div>
@@ -142,7 +141,7 @@ export default function RevenueVouchers({ state, ledger, parking, access, filter
             ? <TextLink onClick={() => goLookup(row)}>{typeof value === "number" ? fmt(value) : String(value)}</TextLink> : undefined} />
       </>}
       {selectedTab === "report" && <>
-        <div className="voucher-report-intro"><Heading>Phát hành và sử dụng voucher</Heading><p>Số mã phát hành tính theo ngày cấp, gồm cả mã đã hủy; lượt sử dụng và số tiền tính theo ngày doanh thu. Công nợ còn phải thu và các lần trả tiền theo dõi tại Công nợ voucher.</p></div>
+        <div className="voucher-report-intro"><Heading>Phát hành và sử dụng voucher</Heading><p>Số mã phát hành tính theo ngày cấp, gồm cả mã đã hủy; lượt sử dụng và số tiền tính theo ngày doanh thu.</p></div>
         <PagedData rows={reportRows} id={(row) => row.purpose} params={params} update={update} data={reportData}
           link={(row, column, value) => typeof value === "number" && value > 0 ? ["Mã phát hành trong kỳ", "Trong đó mã đã hủy"].includes(column)
             ? <TextLink onClick={() => update({ voucherIssued: row.purpose, voucherIssuedStatus: column === "Trong đó mã đã hủy" ? "canceled" : null, page: null })}>{fmt(value)}</TextLink>

@@ -174,6 +174,7 @@ export function Overlay({
   wide = false,
   drawer = false,
   dismissOnBackdrop = true,
+  className = "",
 }: {
   title: string
   subtitle?: string
@@ -183,6 +184,7 @@ export function Overlay({
   wide?: boolean
   drawer?: boolean
   dismissOnBackdrop?: boolean
+  className?: string
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
@@ -232,7 +234,7 @@ export function Overlay({
         ref={ref}
         className={`dialog ${wide ? "dialog-wide" : ""} ${
           drawer ? "drawer" : ""
-        }`}
+        } ${className}`}
         role="dialog"
         aria-modal="true"
         aria-label={title}

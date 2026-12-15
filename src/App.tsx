@@ -2332,9 +2332,8 @@ function App() {
               {renderOperationMenu("Quản lý thẻ")}
             </div>
           </div>}
-          {((modeAllows("revenue-voucher") && revenueAccess(parkingAccess, "revenue-voucher")) || (modeAllows("revenue-debt") && revenueAccess(parkingAccess, "revenue-debt"))) && <VoucherNavigation active={parking === "revenue-voucher"} params={parkingParams}
-            canBrowse={modeAllows("revenue-voucher") && revenueAccess(parkingAccess, "revenue-voucher")}
-            debt={modeAllows("revenue-debt") && revenueAccess(parkingAccess, "revenue-debt") ? { active: parking === "revenue-debt", open: () => chooseParking("revenue-debt") } : undefined}
+          {modeAllows("revenue-voucher") && revenueAccess(parkingAccess, "revenue-voucher") && <VoucherNavigation active={parking === "revenue-voucher"} params={parkingParams}
+            canBrowse={true}
             canCreate={revenueWrite(parkingAccess, "voucher")} open={(patch) => chooseParking("revenue-voucher", patch)} />}
           {modeAllows(behaviorOperations) && (canEditEvent(parkingAccess) || canEditHoliday(parkingAccess)) && <div className="nav-section behavior-operations-nav" role="group" aria-label={behaviorOperationsTitle}>
             <Button variant="ghost" className="nav-item nav-section-label" title={behaviorOperationsTitle}

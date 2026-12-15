@@ -1,8 +1,8 @@
 import { date, fmt } from "./data"
-import { displayTime, siteById } from "./parking-model"
+import { displayTime, shiftDay, siteById } from "./parking-model"
 import type { ParkingSettings } from "./parking-model"
 import type { ExportRow } from "./parking-ui"
-import { amountKeys, amountLabels, closeStatus, dateCell, revenueUnits, estateName, lossReasons, methodDisplayName, methods, revenueShifts, sources, timestampCell, totals } from "./revenue-model"
+import { amountKeys, amountLabels, closeStatus, dateCell, daysFor, monthEnd, revenueUnits, estateName, lossReasons, methodDisplayName, methods, revenueShifts, sources, timestampCell, totals } from "./revenue-model"
 import type { AmountKey, LedgerRow, RevenueChange, RevenueState, SubscriptionRevenue } from "./revenue-model"
 
 export const money = (amount: number) => `${fmt(amount)} ₫`
@@ -22,17 +22,113 @@ export const groupRows = <T,>(rows: T[], key: (row: T) => string) => {
   }
   return groups
 }
+export function voucherBreakdown(rows: readonly LedgerRow[]) {
+  let voucher = 0
+  let voucherCount = 0
+  let negativeVoucher = 0
+  let negativeVoucherCount = 0
+  let negativeVoucherFace = 0
+  for (const row of rows) {
+    if (row.source === "FREE" || row.source === "SUB" || !row.voucher || row.debt <= 0) continue
+    if (row.voucher.negative) {
+      negativeVoucher += row.debt
+      negativeVoucherCount += 1
+      negativeVoucherFace += Math.ceil(row.debt / 50000) * 50000
+    } else {
+      voucher += row.debt
+      voucherCount += 1
+    }
+  }
+  return { voucher, voucherCount, negativeVoucher, negativeVoucherCount, negativeVoucherFace }
+}
+export const voucherSummaryRow = (label: string, rows: LedgerRow[]): ExportRow => {
+  const summary = totals(rows)
+  const vb = voucherBreakdown(rows)
+  const combined = vb.voucher + vb.negativeVoucher
+  return {
+    "Đơn vị / bãi xe": label,
+    "Số lượt voucher": vb.voucherCount,
+    "Voucher (₫)": vb.voucher,
+    "Số lượt vé âm": vb.negativeVoucherCount,
+    "Vé âm (trừ phí) (₫)": vb.negativeVoucher,
+    "Vé âm (mệnh giá) (₫)": vb.negativeVoucherFace,
+    "Tổng Voucher & Vé âm (₫)": combined,
+    "Tỷ trọng doanh thu": percentage(combined, summary.revenue),
+  }
+}
+export type PeriodDelta = {
+  label: string
+  direction: "up" | "down" | "flat"
+  tone: "up" | "down" | "flat" | "neutral"
+  diff: number
+  pct: number | null
+}
+export function previousMonth(month: string) {
+  const [year, m] = month.split("-").map(Number)
+  if (!year || !m) return month
+  return m === 1 ? `${year - 1}-12` : `${year}-${String(m - 1).padStart(2, "0")}`
+}
+export function previousPeriodRange(start: string, end: string) {
+  const days = daysFor(start, end)
+  const month = start.slice(0, 7)
+  const isFullMonth = start.endsWith("-01") && month === end.slice(0, 7) && end === monthEnd(month)
+  const prevStart = isFullMonth ? `${previousMonth(month)}-01` : shiftDay(start, -Math.max(1, days.length))
+  const prevEnd = isFullMonth ? monthEnd(previousMonth(month)) : shiftDay(end, -Math.max(1, days.length))
+  return { start: prevStart, end: prevEnd, days: daysFor(prevStart, prevEnd), label: dateSpan(prevStart, prevEnd) }
+}
+export function periodDelta(current: number | null, previous: number | null, mode: "revenue" | "neutral" = "neutral"): PeriodDelta | null {
+  if (current === null || previous === null) return null
+  if (previous === 0) {
+    return current === 0
+      ? { label: "0%", direction: "flat", tone: "flat", diff: 0, pct: 0 }
+      : { label: "Mới", direction: "up", tone: "neutral", diff: current, pct: null }
+  }
+  const pct = ((current - previous) / previous) * 100
+  const direction: PeriodDelta["direction"] = pct > 0.05 ? "up" : pct < -0.05 ? "down" : "flat"
+  const formatted = Math.abs(pct).toLocaleString("vi-VN", { maximumFractionDigits: 1 })
+  const label = direction === "up" ? `+${formatted}%` : direction === "down" ? `-${formatted}%` : "0%"
+  const tone: PeriodDelta["tone"] = direction === "flat" ? "flat" : mode === "revenue" ? direction : "neutral"
+  return { label, direction, tone, diff: current - previous, pct }
+}
+export const serviceBreakdownRow = (
+  label: string,
+  rows: LedgerRow[],
+  prevRows: LedgerRow[],
+  totalRevenue: number,
+  totalCount: number,
+): ExportRow => {
+  const summary = totals(rows)
+  const prevSummary = totals(prevRows)
+  const vb = voucherBreakdown(rows)
+  const avgPerTrip = summary.count > 0 ? Math.round(summary.revenue / summary.count) : 0
+  const delta = periodDelta(summary.revenue, prevSummary.revenue, "revenue")
+  return {
+    "Loại xe / Gói dịch vụ": label,
+    "Số lượt tính phí": summary.count,
+    "Tỷ trọng lượt": percentage(summary.count, totalCount),
+    "Doanh thu (₫)": summary.revenue,
+    "Tỷ trọng doanh thu": percentage(summary.revenue, totalRevenue),
+    "Phí bình quân / lượt (₫)": avgPerTrip,
+    "Kỳ trước (₫)": prevSummary.revenue,
+    "So với kỳ trước": delta ? delta.label : "—",
+    "Voucher (₫)": vb.voucher,
+    "Vé âm (trừ phí) (₫)": vb.negativeVoucher,
+  }
+}
 export const sourceRow = (name: string, rows: LedgerRow[], source?: string): ExportRow => {
   const summary = totals(rows, true)
+  const vb = voucherBreakdown(rows)
   return { "Đơn vị / nguồn thu": name, "Số lượt tính phí": summary.count,
     "Số biên bản / phiếu": source === "MT" || source === "CT" ? rows.length : null,
-    ...selectAmounts(summary, ["gross", "reduction", "revenue", "net", "vat", "paid", "debt", "lost", "excess"]),
-    ...methodColumns(summary), [amountColumn("collected")]: summary.collected, "Còn phải thu (₫)": summary.debt + summary.lost }
+    ...selectAmounts(summary, ["gross", "reduction", "revenue", "net", "vat"]),
+    "Voucher (₫)": vb.voucher, "Vé âm (trừ phí) (₫)": vb.negativeVoucher, "Vé âm (mệnh giá) (₫)": vb.negativeVoucherFace,
+    [amountColumn("excess")]: summary.excess, ...methodColumns(summary), [amountColumn("collected")]: summary.collected }
 }
 export const dayRow = (label: string, rows: LedgerRow[], status: string): ExportRow => {
   const summary = totals(rows)
+  const vb = voucherBreakdown(rows)
   return { "Ngày doanh thu / ca": label, [amountColumn("revenue")]: summary.revenue, ...methodColumns(summary),
-    "Voucher (₫)": summary.debt, ...selectAmounts(summary, ["lost", "excess"]), "Trạng thái chốt": status }
+    "Voucher (₫)": vb.voucher, "Vé âm (trừ phí) (₫)": vb.negativeVoucher, [amountColumn("excess")]: summary.excess, "Trạng thái chốt": status }
 }
 export const lossRow = (label: string, rows: LedgerRow[]): ExportRow => {
   const summary = totals(rows)

@@ -6,7 +6,7 @@ import { siteById } from "./parking-model"
 import { balances, voucherDebtMeasures } from "./revenue-tables"
 import { revenueMatches, revenueValues } from "./revenue-filter-values"
 
-export type RevenueDrill = { label: string; source?: string; estate?: string; site?: string; vehicle?: string; day?: string; shift?: string; policy?: string; review?: string; reason?: string; unit?: string; unitType?: string; amount?: string; month?: string; group?: string; countOnly?: string; freeOnly?: string }
+export type RevenueDrill = { label: string; source?: string; estate?: string; site?: string; vehicle?: string; day?: string; shift?: string; policy?: string; review?: string; reason?: string; unit?: string; unitType?: string; voucherKind?: "negative" | "reimbursable"; amount?: string; month?: string; group?: string; countOnly?: string; freeOnly?: string }
 export const revenueLookupKeys = ["source", "amount", "balance", "shift", "policy", "review", "reason", "unit", "unitType", "month", "group", "countOnly", "freeOnly", "closeStatus"] as const
 export type RevenueLookupKey = typeof revenueLookupKeys[number]
 export const nonTripRevenueSources = new Set(["VG", "MT", "CT", "DC"])
@@ -32,7 +32,7 @@ export const revenueLookupReset = Object.fromEntries(revenueLookupKeys.map((key)
 export function revenueDebtPatch(filter: RevenueFilter, drill: RevenueDrill, cutoff: string): Record<string, string | null> | null {
   if (!Object.prototype.hasOwnProperty.call(voucherDebtMeasures, drill.amount || "") ||
     ["source", "shift", "policy", "review", "reason", "month", "group", "countOnly", "freeOnly"].some((key) => !!drill[key as keyof RevenueDrill])) return null
-  return { ...revenueLookupPatch(filter, drill), amount: null, debtMeasure: drill.amount!, debtPeriod: "1", debtAsOf: cutoff }
+  return { ...revenueLookupPatch(filter, drill), amount: null, debtMeasure: drill.amount!, debtPeriod: "1", debtAsOf: cutoff, voucherKind: drill.voucherKind ?? null }
 }
 
 // Promote report context into ordinary, editable URL filters. Legacy report links still open.
@@ -73,7 +73,7 @@ export function selectRevenueLookup(
   const values = readRevenueLookup(params, filter)
   const scope = { ...filter, ...Object.fromEntries(["estate", "region", "site", "vehicle", "start", "end"].filter((key) => values.has(key)).map((key) => [key, values.get(key)!])) }
   const get = (key: string) => values.get(key) || ""
-  const measure = get("amount"), query = get("q")
+  const measure = get("amount"), query = get("q"), voucherKind = get("voucherKind")
   const base = scopeRows(ledger, scope, access, true, parkingLots).filter((row) => {
     const unit = row.voucher?.recipient ?? revenueUnits(state).find((item) => item.id === row.voucher?.unit)
     const source = get("source"), balance = get("balance"), policy = get("policy")
@@ -84,6 +84,7 @@ export function selectRevenueLookup(
         (balance === "debt" && row.debt > 0) || (balance === "lost" && row.lost > 0) || (balance === "excess" && row.excess > 0) || (balance === "free" && row.source === "FREE")) &&
       revenueMatches(row.shiftId, get("shift")) && (!get("reason") || revenueMatches(row.reason, get("reason")) && row.lost > 0) &&
       revenueMatches(row.voucher?.unit, get("unit")) && revenueMatches(unit?.type, get("unitType")) &&
+      (!voucherKind || (voucherKind === "negative" && Boolean(row.voucher?.negative)) || (voucherKind === "reimbursable" && Boolean(row.voucher && !row.voucher.negative))) &&
       (!policy || row.discounts.some((item) => revenueValues(policy).some((value) => value === "*" || item.code === value))) &&
       (!get("review") || row.discounts.some((item) => item.review && (!policy || revenueValues(policy).some((value) => value === "*" || item.code === value)))) &&
       (!get("countOnly") || row.count > 0) && (!get("freeOnly") || row.source === "FREE") &&

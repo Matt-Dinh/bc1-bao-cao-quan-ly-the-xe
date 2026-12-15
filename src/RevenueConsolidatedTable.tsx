@@ -129,7 +129,7 @@ export function RevenueConsolidatedTable({
                 rowSpan={2}
                 className="parking-number"
                 scope="col"
-                title="Tổng số lượt gửi xe tính phí, lượt mất thẻ và lượt đặt chỗ trước trong kỳ"
+                title="Tổng số lượt gửi xe tính phí, lượt cấp phát thẻ và lượt đặt chỗ trước trong kỳ"
               >
                 <HeaderCell label="Số lượt tính phí" code={ACCOUNTING_COLUMN_CODES.quantity} />
               </th>
@@ -154,9 +154,9 @@ export function RevenueConsolidatedTable({
               <th
                 className="parking-number"
                 scope="col"
-                title="Tổng tiền thu phí phạt mất thẻ/vé (dòng Phí mất thẻ)"
+                title="Tổng tiền thu phí cấp phát thẻ (dòng Phí cấp phát thẻ)"
               >
-                <HeaderCell label="Phí mất thẻ" code={CONSOLIDATED_COLUMN_CODES.lostCardFee} />
+                <HeaderCell label="Phí cấp phát thẻ" code={CONSOLIDATED_COLUMN_CODES.lostCardFee} />
               </th>
               <th
                 className="parking-number"

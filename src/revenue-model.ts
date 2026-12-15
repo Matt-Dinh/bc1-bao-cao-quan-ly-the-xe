@@ -12,7 +12,6 @@ export const revenueMenus = [
   { id: "revenue-report", title: "Báo cáo doanh thu", group: "Báo cáo" },
   { id: "revenue-close", title: "Doanh thu tổng hợp", group: "Báo cáo" },
   { id: "revenue-lookup", title: "Đối soát doanh thu", group: "Chứng từ và lịch sử" },
-  { id: "revenue-debt", title: "Công nợ voucher", group: "Voucher" },
   { id: "revenue-paper", title: "Thu tiền tại bãi", group: "Chứng từ và lịch sử" },
   { id: "revenue-receipt", title: "Phiếu thu cấp thẻ", group: "Chứng từ và lịch sử" },
   { id: "revenue-voucher", title: "Voucher", group: "Voucher" },
@@ -29,7 +28,7 @@ export function revenueAccess(access: ParkingAccess, screen: RevenueScreen) {
     case "manager": return !["revenue-policies", "revenue-receipt"].includes(screen)
     case "finance": return !["revenue-paper", "revenue-receipt"].includes(screen)
     case "it": return ["revenue-report", "revenue-lookup", "revenue-close"].includes(screen)
-    default: return ["revenue-report", "revenue-lookup", "revenue-policies", "revenue-close", "revenue-debt"].includes(screen)
+    default: return ["revenue-report", "revenue-lookup", "revenue-policies", "revenue-close"].includes(screen)
   }
 }
 export const revenueWrite = (access: ParkingAccess, action: "shift" | "period" | "reopen" | "adjust" | "payment" | "paper" | "receipt" | "excess" | "policy" | "trip" | "voucher") => {
@@ -55,8 +54,8 @@ export const normalizeMethod = (method: string): Method =>
     : method === "Vpoint" ? "VinClub"
     : methods.includes(method as Method) ? method as Method : "Tiền mặt"
 export const sources = {
-  VL: "Tại làn", APP: "SOS App (khi mất điện)", VG: "Vé giấy (SOS App)", MT: "Phí mất thẻ",
-  CT: "Cấp thẻ thuê bao", DC: "Đặt chỗ trước", VA: "Công nợ voucher", FREE: "Miễn phí toàn bộ", SUB: "Lượt thuê bao",
+  VL: "Doanh thu dịch vụ", APP: "SOS App (khi mất điện)", VG: "Vé giấy (SOS App)", MT: "Phí cấp phát thẻ",
+  CT: "Cấp thẻ thuê bao", DC: "Đặt chỗ trước", VA: "Vé âm", FREE: "Miễn phí toàn bộ", SUB: "Lượt thuê bao",
 } as const
 export type RevenueSource = keyof typeof sources
 export const excessOrigins = ["SOS App", "CMS"] as const
