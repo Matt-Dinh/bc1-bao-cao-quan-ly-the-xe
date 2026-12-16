@@ -43,12 +43,13 @@ const { seedOperations } = load("operations-model")
 const { modeAllowsScreen } = load("handoff-mode")
 const infra = load("infra-model")
 const Infrastructure = load("Infrastructure").default
-const { ParkingLotSapSection } = load("InfraParkingLots")
+const { ParkingLotSapSection, ParkingLotGatesDraftSection } = load("InfraParkingLots")
 
 test("seedInfraState aligns with all Công ty PnL parks and exposes expected menus", () => {
   const state = infra.seedInfraState()
   const expectedLotCount = estates.reduce((sum, e) => sum + e.parks.length, 0)
   assert.equal(state.parkingLots.length, expectedLotCount)
+  assert.equal(state.parkingLots.every((lot) => !("regionCode" in lot)), true)
   assert.ok(state.lanes.length >= 10)
   assert.ok(state.parkingFloors.length >= 4)
   assert.ok(state.areas.some((a) => a.dataSource === "COMS"))
@@ -797,6 +798,7 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.equal(editHtml.includes('role="tablist"'), false, "Edit lot should split into separate sections, not a bundled tablist")
   assert.equal(editHtml.includes("Tổng chỗ đỗ ô tô"), false, "Redundant Tổng chỗ đỗ ô tô input should be omitted when Sức chứa theo loại xe is active")
   assert.equal(editHtml.includes("Tổng chỗ đỗ xe khác"), false, "Redundant Tổng chỗ đỗ xe khác input should be omitted when Sức chứa theo loại xe is active")
+  assert.equal(editHtml.includes('aria-label="Vùng"'), false, "Region selector must not render on Parking Lot edit screen")
   assert.ok(editHtml.includes("Sức chứa theo loại xe"))
   assert.match(
     editHtml,
@@ -814,4 +816,281 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.ok(editHtml.includes("Cập nhật ngưỡng"))
   assert.ok(editHtml.includes("48 giờ"))
   assert.ok(editHtml.includes("36 giờ"))
+})
+
+test("parking gate lifecycle, create-lot gate drafts, dependent lane assignment, and SSR", () => {
+  let state = infra.seedInfraState()
+  assert.ok(state.parkingGates.length >= 4)
+  assert.ok(state.lanes.some((l) => l.gateId === "gate-1"))
+
+  // Derived gate status: gate-1 (all ACTIVE) -> ACTIVE, gate-6 (0 lanes) -> INACTIVE
+  assert.equal(infra.deriveParkingGateStatus(state.lanes, "gate-1"), "ACTIVE")
+  assert.equal(infra.deriveParkingGateStatus(state.lanes, "gate-6"), "INACTIVE")
+
+  // Gate validation: required name, duplicate name in lot, invalid/duplicate code
+  const emptyErr = infra.validateParkingGateInput(state, {
+    parkingLotId: "A:0",
+    code: "",
+    name: " ",
+    description: "",
+  })
+  assert.ok(emptyErr.name)
+
+  const dupNameErr = infra.validateParkingGateInput(state, {
+    parkingLotId: "A:0",
+    code: "",
+    name: "cổng 1a",
+    description: "",
+  })
+  assert.ok(dupNameErr.name)
+
+  const dupCodeErr = infra.validateParkingGateInput(state, {
+    parkingLotId: "A:0",
+    code: "cg-vh01-01",
+    name: "Cổng 3A",
+    description: "",
+  })
+  assert.ok(dupCodeErr.code)
+
+  const badCodeErr = infra.validateParkingGateInput(state, {
+    parkingLotId: "A:0",
+    code: "CG 03",
+    name: "Cổng 3A",
+    description: "",
+  })
+  assert.ok(badCodeErr.code)
+
+  // Save new gate on existing lot -> auto-generates sequential code & starts INACTIVE (0 lanes)
+  const createdGate = infra.saveParkingGate(
+    state,
+    {
+      parkingLotId: "A:0",
+      code: "",
+      name: "Cổng 3A",
+      description: "Cổng mới thêm trên màn sửa bãi",
+    },
+    "Admin Local",
+  )
+  state = createdGate.state
+  assert.equal(createdGate.created, true)
+  assert.match(createdGate.record.code, /^CG-VH01-\d+$/)
+  assert.equal(infra.deriveParkingGateStatus(state.lanes, createdGate.record.id), "INACTIVE")
+
+  // Edit gate -> code stays immutable, audit recorded
+  const editedGate = infra.saveParkingGate(
+    state,
+    {
+      id: createdGate.record.id,
+      parkingLotId: "A:0",
+      code: "HACKED-CODE",
+      name: "Cổng 3A – Mở rộng",
+      description: "Cập nhật mô tả",
+    },
+    "IT VCR",
+  )
+  state = editedGate.state
+  assert.equal(editedGate.record.code, createdGate.record.code)
+  assert.equal(editedGate.state.audits[0].action, "Cập nhật cổng")
+
+  // Cannot assign a gate from another parking lot to a lane
+  const crossLotErr = infra.validateLaneInput(state, {
+    parkingLotId: "A:0",
+    gateId: "gate-4",
+    name: "Làn thử nghiệm",
+    direction: "IN",
+    vehicleType: "CAR",
+    openMode: "AUTO",
+    status: "ACTIVE",
+    ip: "",
+    hauntFace: false,
+    description: "",
+  })
+  assert.ok(crossLotErr.gateId)
+
+  // Assign ACTIVE lane + INACTIVE lane to gate -> ACTIVE -> LIMITED -> INACTIVE
+  const activeLane = infra.saveLane(
+    state,
+    {
+      parkingLotId: "A:0",
+      gateId: createdGate.record.id,
+      name: "Làn thử nghiệm Cổng 3A - 1",
+      direction: "IN",
+      vehicleType: "CAR",
+      openMode: "AUTO",
+      status: "ACTIVE",
+      ip: "",
+      hauntFace: false,
+      description: "",
+    },
+    "Admin Local",
+  )
+  state = activeLane.state
+  assert.equal(activeLane.record.gateId, createdGate.record.id)
+  assert.equal(infra.deriveParkingGateStatus(state.lanes, createdGate.record.id), "ACTIVE")
+
+  const inactiveLane = infra.saveLane(
+    state,
+    {
+      parkingLotId: "A:0",
+      gateId: createdGate.record.id,
+      name: "Làn thử nghiệm Cổng 3A - 2",
+      direction: "OUT",
+      vehicleType: "CAR",
+      openMode: "AUTO",
+      status: "INACTIVE",
+      ip: "",
+      hauntFace: false,
+      description: "",
+    },
+    "Admin Local",
+  )
+  state = inactiveLane.state
+  assert.equal(infra.deriveParkingGateStatus(state.lanes, createdGate.record.id), "LIMITED")
+
+  // Switch active lane to INACTIVE -> gate becomes INACTIVE
+  state = infra.saveLane(
+    state,
+    {
+      id: activeLane.record.id,
+      parkingLotId: "A:0",
+      gateId: createdGate.record.id,
+      name: activeLane.record.name,
+      direction: "IN",
+      vehicleType: "CAR",
+      openMode: "AUTO",
+      status: "INACTIVE",
+      ip: "",
+      hauntFace: false,
+      description: "",
+    },
+    "Admin Local",
+  ).state
+  assert.equal(infra.deriveParkingGateStatus(state.lanes, createdGate.record.id), "INACTIVE")
+
+  // Gate deletion blocked while lanes remain attached
+  assert.throws(() => infra.deleteParkingGate(state, createdGate.record.id, "Admin Local"), /làn xe trực thuộc/)
+
+  // Unlink lanes from gate -> gate can now be deleted
+  const unlinkedLane = infra.saveLane(
+    state,
+    {
+      id: activeLane.record.id,
+      parkingLotId: "A:0",
+      gateId: "",
+      name: activeLane.record.name,
+      direction: "IN",
+      vehicleType: "CAR",
+      openMode: "AUTO",
+      status: "INACTIVE",
+      ip: "",
+      hauntFace: false,
+      description: "",
+    },
+    "Admin Local",
+  )
+  state = unlinkedLane.state
+  assert.equal(unlinkedLane.record.gateId, undefined)
+  assert.ok(unlinkedLane.state.audits[0].changes.some((c) => c.field === "Cổng"))
+
+  state = infra.saveLane(
+    state,
+    {
+      id: inactiveLane.record.id,
+      parkingLotId: "A:0",
+      gateId: "",
+      name: inactiveLane.record.name,
+      direction: "OUT",
+      vehicleType: "CAR",
+      openMode: "AUTO",
+      status: "INACTIVE",
+      ip: "",
+      hauntFace: false,
+      description: "",
+    },
+    "Admin Local",
+  ).state
+  state = infra.deleteParkingGate(state, createdGate.record.id, "Admin Local")
+  assert.equal(state.parkingGates.some((g) => g.id === createdGate.record.id), false)
+
+  // Create parking lot with initial gate drafts -> creates gates & blocks lot deletion
+  const gateDrafts = [
+    { id: "d1", code: "", name: "Cổng Đông", description: "Đón khách chính" },
+    { id: "d2", code: "SVD_TD_TAY", name: "Cổng Tây", description: "" },
+  ]
+  assert.deepEqual(infra.validateCreateGateDrafts(state, gateDrafts), {})
+  const lotWithGates = infra.saveParkingLot(
+    state,
+    {
+      name: "Bãi 1 - Sân Vận Động",
+      estateId: "C",
+      state: "ACTIVE",
+      areaId: "",
+      blockCode: "",
+      floorId: "",
+      totalSlots: "20000",
+      limitCarSlotEnabled: true,
+      totalOtherSlots: "0",
+      limitOtherSlotEnabled: false,
+      latitude: "",
+      longitude: "",
+      description: "",
+    },
+    "Admin Local",
+    gateDrafts,
+  )
+  const newLotGates = infra.gatesOfLot(lotWithGates.state, lotWithGates.record.id)
+  assert.equal(newLotGates.length, 2)
+  assert.equal(newLotGates[1].code, "SVD_TD_TAY")
+  assert.throws(() => infra.deleteParkingLot(lotWithGates.state, lotWithGates.record.id, 0), /còn cấu hình/)
+
+  // SSR: Create lot gate drafts section omits manual Trạng thái column
+  const draftHtml = renderToStaticMarkup(
+    React.createElement(ParkingLotGatesDraftSection, {
+      drafts: gateDrafts,
+      errors: {},
+      submitted: false,
+      readOnly: false,
+      onChange: () => {},
+    }),
+  )
+  assert.ok(draftHtml.includes("Cổng bãi xe"))
+  assert.ok(draftHtml.includes("Thêm cổng"))
+  assert.ok(draftHtml.includes("Cổng Đông"))
+  assert.ok(draftHtml.includes("SVD_TD_TAY"))
+  assert.equal(draftHtml.includes("<th>Trạng thái</th>"), false)
+
+  // SSR: Edit lot gates table shows derived status Đang hoạt động
+  const editLotHtml = renderToStaticMarkup(
+    React.createElement(Infrastructure, {
+      screen: "infra-parking-lots",
+      state,
+      onChange: () => {},
+      access: { role: "admin", estate: "" },
+      operations: seedOperations(),
+      params: new URLSearchParams({ lotId: "A:0" }),
+      update: () => {},
+      onNavigateServices: () => {},
+      notify: () => {},
+      onDirty: () => {},
+    }),
+  )
+  assert.ok(editLotHtml.includes("Cấu hình cổng bãi xe"))
+  assert.ok(editLotHtml.includes("Cổng 1A"))
+  assert.ok(editLotHtml.includes("Cổng 2A"))
+  assert.ok(editLotHtml.includes("Đang hoạt động"))
+
+  const laneListHtml = renderToStaticMarkup(
+    React.createElement(Infrastructure, {
+      screen: "infra-lanes",
+      state,
+      onChange: () => {},
+      access: { role: "admin", estate: "" },
+      operations: seedOperations(),
+      onNavigateServices: () => {},
+      notify: () => {},
+      onDirty: () => {},
+    }),
+  )
+  assert.ok(laneListHtml.includes("<th>Cổng</th>"))
+  assert.ok(laneListHtml.includes("Cổng 1A"))
 })

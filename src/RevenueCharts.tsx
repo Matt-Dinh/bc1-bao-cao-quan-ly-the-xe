@@ -87,17 +87,9 @@ export type DailyTrendPoint = {
 export function RevenueDailyTrend({
   days,
   methods,
-  compareDays,
-  compareLabel,
-  showCompare,
-  onToggleCompare,
 }: {
   days: DailyTrendPoint[]
   methods: DailyTrendMethod[]
-  compareDays?: DailyTrendPoint[]
-  compareLabel?: string
-  showCompare?: boolean
-  onToggleCompare?: () => void
 }) {
   const [focus, setFocus] = useState<string | null>(null)
   const [hovered, setHovered] = useState<number | null>(null)
@@ -107,17 +99,8 @@ export function RevenueDailyTrend({
   const seriesColor = activeMethod ? activeMethod.color : "var(--chart-1)"
   const values = days.map((item) => (activeMethod ? item.values[activeMethod.key] ?? 0 : item.total))
   const seriesSum = values.reduce((n, v) => n + v, 0)
-  const hasCompareData = Boolean(compareDays && compareDays.some((item) => item.total > 0))
-  const compareActive = Boolean(showCompare && hasCompareData)
-  const prevValues = compareActive
-    ? days.map((_, i) => (compareDays![i] ? (activeMethod ? compareDays![i].values[activeMethod.key] ?? 0 : compareDays![i].total) : null))
-    : []
-  const prevSeriesSum = compareActive
-    ? compareDays!.reduce((n, item) => n + (activeMethod ? item.values[activeMethod.key] ?? 0 : item.total), 0)
-    : null
-  const compareDelta = compareActive ? periodDelta(seriesSum, prevSeriesSum, "revenue") : null
   const activeAverage = days.length > 1 ? Math.round(seriesSum / days.length) : 0
-  const maxVal = Math.max(0, ...values, ...prevValues.filter((v): v is number => v !== null))
+  const maxVal = Math.max(0, ...values)
   const { yMax, ticks } = niceAxis(maxVal)
 
   const W = 740
@@ -139,10 +122,6 @@ export function RevenueDailyTrend({
   const areaPath = points.length > 1
     ? `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${points[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
     : ""
-  const comparePoints = compareActive
-    ? prevValues.flatMap((val, index) => (val !== null ? [{ x: xFor(index), y: yFor(val) }] : []))
-    : []
-  const comparePath = comparePoints.length > 1 ? monotonePath(comparePoints, padT, baseY) : ""
   const avgY = activeAverage > 0 ? yFor(activeAverage) : null
   const colStep = days.length > 1 ? spanW / (days.length - 1) : plotW
   const bandW = Math.min(62, Math.max(16, colStep * 0.66))
@@ -166,14 +145,8 @@ export function RevenueDailyTrend({
           </span>
           {activeMethod && <button type="button" className="revenue-trend-reset" onClick={() => setFocus(null)}>× Xem tổng</button>}
           {activeAverage > 0 && <span className="revenue-trend-avg-key"><i />Trung bình ngày ({compact(activeAverage)})</span>}
-          {compareActive && <span className="revenue-trend-compare-key"><i />Kỳ trước{compareLabel ? ` (${compareLabel})` : ""}{compareDelta ? ` · ${compareDelta.label}` : ""}</span>}
         </div>
-        <div className="revenue-trend-right">
-          {hasWeekend && <span className="revenue-trend-wknd-key"><i />Cuối tuần (T7/CN)</span>}
-          {hasCompareData && onToggleCompare && <button type="button" className={`revenue-compare-toggle${compareActive ? " is-active" : ""}`} aria-pressed={compareActive} onClick={onToggleCompare}>
-            So sánh kỳ trước
-          </button>}
-        </div>
+        {hasWeekend && <span className="revenue-trend-wknd-key"><i />Cuối tuần (T7/CN)</span>}
       </div>
 
       <div className="revenue-trend-stage" onMouseLeave={() => setHovered(null)}>
@@ -202,7 +175,6 @@ export function RevenueDailyTrend({
           })}
 
           {areaPath && maxVal > 0 && <path d={areaPath} fill={`url(#${gradId})`} />}
-          {comparePath && <path className="revenue-compare-line" d={comparePath} fill="none" stroke="var(--muted-foreground)" strokeWidth="1.75" strokeDasharray="4 4" strokeOpacity="0.85" strokeLinecap="round" strokeLinejoin="round" />}
           {points.length > 1 && <path d={linePath} fill="none" stroke={seriesColor} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />}
 
           {avgY !== null && <g className="revenue-avg-line">
@@ -212,7 +184,6 @@ export function RevenueDailyTrend({
 
           {hoveredPoint && <line x1={hoveredPoint.x} x2={hoveredPoint.x} y1={padT - 4} y2={baseY}
             stroke={seriesColor} strokeWidth="1" strokeOpacity="0.35" strokeDasharray="3 3" />}
-          {hoveredPoint && compareActive && prevValues[hovered!] != null && <circle cx={hoveredPoint.x} cy={yFor(prevValues[hovered!]!)} r="3.5" fill="var(--background)" stroke="var(--muted-foreground)" strokeWidth="1.75" />}
 
           {points.map((pt, index) => {
             const isHovered = hovered === index
@@ -240,15 +211,6 @@ export function RevenueDailyTrend({
             <span>{hoveredPoint.item.label}{hoveredPoint.item.subLabel ? ` · ${hoveredPoint.item.subLabel}` : ""}</span>
             <strong>{money(hoveredPoint.item.total)}</strong>
           </div>
-          {compareActive && prevValues[hovered!] != null && (() => {
-            const prevDay = compareDays?.[hovered!]
-            const prevVal = prevValues[hovered!]!
-            const hoverDelta = periodDelta(hoveredPoint.value, prevVal, "revenue")
-            return <div className="revenue-tooltip-compare">
-              <span>Kỳ trước{prevDay ? ` (${prevDay.label})` : ""}</span>
-              <span><strong>{money(prevVal)}</strong>{hoverDelta ? ` · ${hoverDelta.label}` : ""}</span>
-            </div>
-          })()}
           <div className="revenue-tooltip-rows">
             {sortedMethods.map((method) => {
               const v = hoveredPoint.item.values[method.key] ?? 0
@@ -477,46 +439,6 @@ export function RevenueUnitRanking({
         </div>}
       </div>)}
     </div>}
-  </div>
-}
-
-export type SourceBarItem = {
-  code: string; label: string; revenue: number; countText: string; color: string
-  missing?: string; action?: () => void
-}
-
-export function RevenueSourceList({ items, totalRevenue }: { items: SourceBarItem[]; totalRevenue: number }) {
-  const max = Math.max(1, ...items.map((item) => item.revenue))
-  if (!items.length) return <div className="parking-empty">Chưa có dữ liệu</div>
-  return <div className="revenue-source-list">
-    {items.map((item) => {
-      const share = percentage(item.revenue, totalRevenue)
-      const pctWidth = item.revenue > 0 ? Math.max(2, item.revenue / max * 100) : 0
-      return <div className="revenue-source-row" key={item.code} title={item.missing ? `${item.label} · ${item.missing}` : `${item.label} · ${money(item.revenue)} · ${share}`}>
-        <div className="revenue-source-meta">
-          {item.action ? <button type="button" className="revenue-bar-name" disabled={!!item.missing || !item.revenue} onClick={item.action}>{item.label}</button>
-            : <span className="revenue-bar-name">{item.label}</span>}
-          {item.missing ? <em className="muted">{item.missing}</em> : <small className="muted">{item.countText}</small>}
-        </div>
-        {item.missing ? <div className="revenue-source-missing">—</div> : <>
-          <div className="revenue-source-track">
-            {item.action ? <button type="button" disabled={!item.revenue} onClick={item.action}
-              aria-label={`${item.label} · Doanh thu · ${money(item.revenue)}`}
-              style={{ width: `${pctWidth}%`, backgroundColor: item.color }} />
-              : <span style={{ width: `${pctWidth}%`, backgroundColor: item.color }} />}
-          </div>
-          {item.action ? <button type="button" className="revenue-bar-value revenue-source-amount" disabled={!item.revenue} onClick={item.action}
-            aria-label={`${item.label} · Tổng ${money(item.revenue)}`}>
-            <span>{fmt(item.revenue)}</span>
-            <small>{share}</small>
-          </button> : <span className="revenue-bar-value revenue-source-amount"
-            aria-label={`${item.label} · Tổng ${money(item.revenue)}`}>
-            <span>{fmt(item.revenue)}</span>
-            <small>{share}</small>
-          </span>}
-        </>}
-      </div>
-    })}
   </div>
 }
 

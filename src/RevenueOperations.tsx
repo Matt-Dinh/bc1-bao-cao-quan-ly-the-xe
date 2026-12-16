@@ -22,7 +22,6 @@ import {
   buildConsolidatedRevenueRows,
   emptyConsolidatedMetrics,
   resolveSiteMetadata,
-  resolveSiteRegionCode,
 } from "./revenue-consolidated"
 import {
   buildRevenueAccountingForm,
@@ -88,8 +87,6 @@ export function RevenueClose({
   const selectedEstates = estateFilter
     ? revenueValues(estateFilter).filter((id) => permittedEstates.includes(id))
     : permittedEstates
-  const regionFilter = params.get("region") ?? ""
-  const selectedRegions = revenueValues(regionFilter)
   const selectedSiteIds = revenueValues(filter.site)
   const isSingleLotView = selectedSiteIds.length === 1 || accessibleSites.length === 1
 
@@ -98,10 +95,9 @@ export function RevenueClose({
       accessibleSites.filter(
         (site) =>
           selectedEstates.includes(site.estate) &&
-          (!selectedRegions.length || selectedRegions.includes(resolveSiteRegionCode(site.id, parkingLots))) &&
           revenueMatches(site.id, filter.site),
       ),
-    [accessibleSites, selectedEstates, selectedRegions, parkingLots, filter.site],
+    [accessibleSites, selectedEstates, filter.site],
   )
   const scopedSiteIdSet = useMemo(() => new Set(scopedSites.map((site) => site.id)), [scopedSites])
 
@@ -214,7 +210,6 @@ export function RevenueClose({
         rows: consolidated.rows,
         totals: consolidated.totals,
         estates: selectedEstates,
-        regions: selectedRegions,
         sites: selectedSiteIds,
         window: summaryWindow,
         actor,
@@ -291,27 +286,25 @@ export function RevenueClose({
             <div className="revenue-single-lot-title">
               <MapPin size={14} aria-hidden="true" />
               <span>
-                {singleSiteMeta.estateName} › {singleSiteMeta.regionName} ›{" "}
+                {singleSiteMeta.estateName} ›{" "}
                 <strong>{singleSiteMeta.siteName}</strong>
               </span>
               <span className="revenue-scope-pill">Phiếu kế toán chi tiết</span>
             </div>
             <Button variant="ghost" onClick={() => update({ site: null, page: null })}>
               <ArrowLeft size={14} />
-              Quay lại tổng hợp Vùng / Công ty
+              Quay lại tổng hợp Công ty / Bãi xe
             </Button>
           </div>
         ) : null}
         <RevenueSummaryFilters
           estate={estateFilter}
-          region={regionFilter}
           site={filter.site}
           from={summaryWindow.from}
           to={summaryWindow.to}
           cutoff={cutoff}
           startHour={startHour}
           access={access}
-          parkingLots={parkingLots}
           update={update}
         />
         {isSingleLotView ? (

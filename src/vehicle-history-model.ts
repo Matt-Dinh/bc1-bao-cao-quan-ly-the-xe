@@ -1,6 +1,5 @@
 import type { VPActiveFilterChip } from "./FilterUI"
 import { date, estates } from "./data"
-import { regionName, siteRegionCode } from "./card-regions"
 import type { InfraState, LaneRecord, ParkingLotRecord } from "./infra-model"
 import { normalizeSearch } from "./infra-model"
 import type { OperationState } from "./operations-model"
@@ -579,7 +578,6 @@ export interface VehicleHistoryFilterValues {
 
 export interface VehicleHistoryFilterDraft extends VehicleHistoryFilterValues {
   companyId: string
-  regionCode: string
 }
 
 export interface VehicleHistorySort {
@@ -1244,12 +1242,8 @@ export function buildVehicleHistoryExportWorkbook(
   const estateName =
     estates.find((estate) => estate.id === context.lot.estateId)?.name ??
     context.lot.estateId
-  const regionLabel = regionName(
-    siteRegionCode(context.lot.id, [context.lot]),
-  )
   const infoRow: ExportRow = {
     "Công ty PnL": estateName,
-    "Vùng": regionLabel,
     "Bãi xe": `${context.lot.name} (${context.lot.code})`,
     "Từ khóa": context.filters.keyword || "Tất cả",
     "Lọc thời gian theo": context.filters.timeBy

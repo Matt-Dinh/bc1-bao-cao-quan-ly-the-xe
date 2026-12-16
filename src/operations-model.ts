@@ -1,7 +1,7 @@
 import { cardStatuses, cardTypes, date, demoCardMetadata, estates, maxDate, normalize, today, vehicles } from "./data"
 import type { Card } from "./data"
-import { defaultCardGeography, lookupParkKey } from "./card-regions"
-import type { CardGeography } from "./card-regions"
+import { defaultCardGeography, lookupParkKey } from "./card-geography"
+import type { CardGeography } from "./card-geography"
 import { snapshot } from "./report-model"
 import { seedSubscriptionDirectory, synchronizeCustomerGroups } from "./subscription-model"
 import type { SubscriptionDirectory } from "./subscription-model"
@@ -695,7 +695,6 @@ export function applyOperation(
 
 export interface CardOperationGeoFilter {
   estate: string[]
-  regionCodes: string[]
   park: string[]
 }
 
@@ -712,7 +711,7 @@ export function matchesOperationGeography(
   geo: CardOperationGeoFilter,
   geography: CardGeography = defaultCardGeography,
 ): boolean {
-  if (!geography.matches(estate, park, geo.regionCodes)) return false
+  if (!geography.matches(estate)) return false
   if (geo.estate.length && !geo.estate.includes(estate)) return false
   if (geo.park.length && !geo.park.includes(lookupParkKey(estate, park))) return false
   return true

@@ -5,8 +5,8 @@ import { cardTypes, customerGroups, date, estates, maxDate, today, vehicles } fr
 import ReportPeriodFields from "./ReportPeriodFields"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
 import CardGeographyFields from "./CardGeographyFields"
-import { defaultCardGeography, regionName } from "./card-regions"
-import type { CardGeography } from "./card-regions"
+import { defaultCardGeography } from "./card-geography"
+import type { CardGeography } from "./card-geography"
 import { cardTechnologies, unknownTechnology } from "./vehicle-energy"
 import {
   lookupAlerts,
@@ -101,9 +101,6 @@ export default function CardLookupFilterPanel({
           },
         ]
       : []),
-    ...(filters.regionCodes?.length
-      ? [{ key: "regionCodes", label: "Vùng", values: filters.regionCodes.map(regionName) }]
-      : []),
     ...(filters.park.length
       ? [
           {
@@ -181,8 +178,6 @@ export default function CardLookupFilterPanel({
       })
     } else if (key === "estate") {
       onApply({ ...filters, estate: [], park: [] })
-    } else if (key === "regionCodes") {
-      onApply({ ...filters, regionCodes: [] })
     } else if (key === "park") {
       onApply({ ...filters, park: [] })
     } else if (key === "type") {
@@ -270,7 +265,7 @@ export default function CardLookupFilterPanel({
               </div>
               <CardGeographyFields
                 geography={geography}
-                value={{ ...draft, regionCodes: draft.regionCodes ?? [] }}
+                value={{ estate: draft.estate, park: draft.park }}
                 onChange={(selection) => {
                   setScopeNotice(
                     selection.park.length < draft.park.length

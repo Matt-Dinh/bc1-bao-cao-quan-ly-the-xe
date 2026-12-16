@@ -18,8 +18,8 @@ import {
   vehicles,
 } from "./data"
 import type { Card, Filters, Threshold } from "./data"
-import { cardRegionOptions, defaultCardGeography, lookupParkKey } from "./card-regions"
-import type { CardGeography } from "./card-regions"
+import { defaultCardGeography, lookupParkKey } from "./card-geography"
+import type { CardGeography } from "./card-geography"
 import { cardTechnologies, unknownTechnology } from "./vehicle-energy"
 
 interface State {
@@ -80,9 +80,8 @@ export type ReportLookupSelection = (
   | { kind: "metric"; index: number; estate?: string; park?: string }
   | { kind: "circulation"; groupBy?: CirculationGrouping; group?: string; status?: CirculationStatus; estate?: string }
   | { kind: "alert"; id: number | "all" }
-) & { regionCode?: string; parkKey?: string }
+) & { estate?: string; parkKey?: string }
 export type CardLookupFilters = {
-  regionCodes?: string[]
   technology?: string[]
   mode: "current" | "snapshot" | "movement"
   keyword: string
@@ -118,7 +117,7 @@ export { lookupParkKey }
 export const lookupParkOptions = defaultCardGeography.parks
 const selected = (values: readonly string[], value: string) => !values.length || values.includes(value)
 const inLookupScope = (card: Card, f: CardLookupFilters, geography: CardGeography, park = card.park) =>
-  geography.matches(card.estate, park, f.regionCodes ?? []) &&
+  geography.matches(card.estate) &&
   selected(f.estate, card.estate) && selected(f.park, lookupParkKey(card.estate, park)) &&
   selected(f.type, card.type) && selected(f.vehicle, card.vehicle) &&
   selected(f.technology || [], card.technology || unknownTechnology)
@@ -316,10 +315,10 @@ export function snapshot(
     return card
   })
 }
-type CardScope = Pick<Filters, "estate" | "regionCodes" | "park" | "type" | "vehicle">
+type CardScope = Pick<Filters, "estate" | "park" | "type" | "vehicle">
 type CardPeriod = CardScope & Pick<Filters, "start" | "end">
-const inScope = (card: Card, f: CardScope, geography: CardGeography, regionCodes: string[], park = card.park) =>
-  geography.matches(card.estate, park, regionCodes) &&
+const inScope = (card: Card, f: CardScope, geography: CardGeography, park = card.park) =>
+  geography.matches(card.estate) &&
   matchFilter(f.estate, card.estate) &&
   matchParkFilter(f.park, card.estate, park) &&
   matchFilter(f.type, card.type) &&
@@ -344,11 +343,10 @@ function movementsInScope(f: Pick<CardPeriod, "start" | "end">, kinds: readonly 
 }
 
 export function metricCards(f: Filters, metric: number, thresholds?: (estate: string) => Threshold, geography = defaultCardGeography): MetricResult {
-  const regionCodes = splitFilter(f.regionCodes ?? "")
-  if (metric >= 2 && metric <= 5) return movementsInScope(f, [movementKinds[metric - 2]], thresholds, (card, park) => inScope(card, f, geography, regionCodes, park))
+  if (metric >= 2 && metric <= 5) return movementsInScope(f, [movementKinds[metric - 2]], thresholds, (card, park) => inScope(card, f, geography, park))
   const occurrences: Record<string, number> = {}
   const rows = snapshot(metric < 2 ? openingSnapshotDay(f.start) : f.end, thresholds).filter(
-    (card) => inScope(card, f, geography, regionCodes) && (metric === 0 || metric === 6
+    (card) => inScope(card, f, geography) && (metric === 0 || metric === 6
       ? card.status === "Trong kho"
       : isCirculating(card)),
   )
@@ -356,7 +354,7 @@ export function metricCards(f: Filters, metric: number, thresholds?: (estate: st
   return { cards: rows, occurrences, count: rows.length, events: [] }
 }
 export function stockMetrics(f: Filters, geography = defaultCardGeography) {
-  const key = JSON.stringify([f.start, f.end, f.estate, f.regionCodes, f.park, f.type, f.vehicle])
+  const key = JSON.stringify([f.start, f.end, f.estate, f.park, f.type, f.vehicle])
   const cache = metricsCache.get(geography) ?? new Map<string, number[]>()
   metricsCache.set(geography, cache)
   const cached = cache.get(key)
@@ -394,8 +392,7 @@ export function managementReport(
   groupBy: CirculationGrouping = "Loại thẻ",
   geography = defaultCardGeography,
 ) {
-  const regionCodes = splitFilter(f.regionCodes ?? "")
-  const closing = snapshot(f.end, thresholds).filter((card) => inScope(card, f, geography, regionCodes))
+  const closing = snapshot(f.end, thresholds).filter((card) => inScope(card, f, geography))
   const circulation = closing.filter(isCirculating)
   const categories = circulationGroups(groupBy)
   return {
@@ -442,14 +439,12 @@ export function isReportCardLookup(params: URLSearchParams) {
 }
 
 export function reportLookupFilters(applied: Filters, selection: ReportLookupSelection): CardLookupFilters {
-  const regionCodes = selection.regionCode ? [selection.regionCode] : splitFilter(applied.regionCodes ?? "")
   const filters: CardLookupFilters = {
     ...defaultCardLookupFilters,
     mode: "snapshot",
     start: applied.start,
     end: applied.end,
-    estate: selection.kind !== "alert" && selection.estate ? [selection.estate] : splitFilter(applied.estate),
-    ...(regionCodes.length ? { regionCodes } : {}),
+    estate: selection.estate ? [selection.estate] : splitFilter(applied.estate),
     park: [],
     type: splitFilter(applied.type),
     vehicle: splitFilter(applied.vehicle),
@@ -502,7 +497,7 @@ export function lookupDateError(filters: CardLookupFilters) {
 }
 
 const lookupFields = ["mode", "keyword", "start", "end"] as const
-const lookupMultiFields = ["estate", "regionCodes", "park", "type", "vehicle", "technology", "group", "alert", "movement"] as const
+const lookupMultiFields = ["estate", "park", "type", "vehicle", "technology", "group", "alert", "movement"] as const
 const lookupParam = (field: string) => `lookup${field[0].toUpperCase()}${field.slice(1)}`
 
 export function setCardLookupParams(params: URLSearchParams, filters: CardLookupFilters) {
@@ -542,14 +537,12 @@ export function readCardLookupParams(params: URLSearchParams, reportFilters: Fil
       selected(estate, option.estate) && rawParks.includes(option.park),
     ).map((option) => option.value),
   ])]
-  const regionCodes = options(cardRegionOptions.map(({ value }) => value), "regionCodes")
   const filters: CardLookupFilters = {
     mode: mode === "snapshot" || mode === "movement" ? mode : "current",
     keyword: value("keyword").slice(0, 100),
     start: mode === "snapshot" || mode === "movement" ? value("start") || defaults.start : today,
     end: mode === "snapshot" || mode === "movement" ? value("end") || defaults.end : today,
     estate,
-    ...(regionCodes.length ? { regionCodes } : {}),
     park,
     type: options(cardTypes, "type"),
     vehicle: options(vehicles, "vehicle"),
@@ -680,7 +673,6 @@ export function cardHistory(card: Card, day: string) {
   return entries.sort((a, b) => b.at.localeCompare(a.at))
 }
 export function lossBreakdown(f: Filters, geography = defaultCardGeography) {
-  const regionCodes = splitFilter(f.regionCodes ?? "")
   const values = {
     warehouseLost: 0,
     warehouseDamaged: 0,
@@ -693,7 +685,7 @@ export function lossBreakdown(f: Filters, geography = defaultCardGeography) {
       entry.kind !== "loss" ||
       entry.at.slice(0, 10) < f.start ||
       entry.at.slice(0, 10) > f.end ||
-      !inScope(card, f, geography, regionCodes, entry.park)
+      !inScope(card, f, geography, entry.park)
     )
       continue
     const damaged = Number(card.id.slice(-1)) % 2 === 0

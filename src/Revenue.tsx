@@ -16,7 +16,6 @@ import { RevenueClose } from "./RevenueOperations"
 import VoucherManagement from "./VoucherManagement"
 import { voucherPage } from "./voucher-navigation"
 import { revenueMatches, revenueValues } from "./revenue-filter-values"
-import { siteRegionCode } from "./card-regions"
 import { RevenueConfiguration } from "./RevenueConfiguration"
 import type useParking from "./useParking"
 import type { RevenueSave } from "./revenue-operations"
@@ -40,7 +39,6 @@ export default function Revenue({ screen, params, access, model, state, save, up
       navigate(
         {
           estate: params.get("estate"),
-          region: params.get("region"),
           site: params.get("site"),
           start: params.get("start"),
           end: params.get("end"),
@@ -54,7 +52,6 @@ export default function Revenue({ screen, params, access, model, state, save, up
       navigate(
         {
           estate: params.get("estate"),
-          region: params.get("region"),
           site: params.get("site"),
           start: params.get("start"),
           end: params.get("end"),
@@ -67,20 +64,18 @@ export default function Revenue({ screen, params, access, model, state, save, up
     }
   }, [screen, params, access, navigate])
   const estate = params.get("estate") ?? ""
-  const region = params.get("region") ?? ""
   const site = params.get("site") ?? ""
   const cutoff = revenueCutoff(model.settings, estate)
   const filterCutoff = screen === "revenue-voucher" && (!params.get("voucherTab") || params.get("voucherTab") === "sources") ? vnToday() : cutoff
   const filter = useMemo<RevenueFilter>(
     () => ({
       estate,
-      region,
       site,
       vehicle: params.get("vehicle") ?? "",
       start: params.get("start") ?? shiftDay(filterCutoff, -6),
       end: params.get("end") ?? filterCutoff,
     }),
-    [estate, region, site, filterCutoff, params],
+    [estate, site, filterCutoff, params],
   )
   const [reportActions, setReportActions] = useState<HTMLDivElement | null>(null)
   const [closeActions, setCloseActions] = useState<HTMLDivElement | null>(null)
@@ -127,7 +122,6 @@ export default function Revenue({ screen, params, access, model, state, save, up
   const reportScopedSites = accessible.filter(
     (item) =>
       revenueMatches(item.estate, estate) &&
-      (!region || revenueMatches(siteRegionCode(item.id, parkingLots), region)) &&
       revenueMatches(item.id, site),
   )
   const estateOptions = estates.filter((item) => reportScopedSites.some((s) => s.estate === item.id))
@@ -158,7 +152,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
               : screen === "revenue-close"
                   ? isSingleLotSummary
                     ? "Phiếu kế toán doanh thu cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Gồm cả ca đang chạy, tính đến thời điểm xem; bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng."
-                    : "Tổng hợp doanh thu theo phân cấp Công ty → Vùng → Bãi xe dùng chung bộ cột phiếu kế toán. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem chi tiết theo từng gói dịch vụ."
+                    : "Tổng hợp doanh thu theo Công ty và Bãi xe dùng chung bộ cột phiếu kế toán. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem chi tiết theo từng gói dịch vụ."
                   : screen === "revenue-voucher" ? "Dữ liệu minh họa · GMT+7"
                   : `Số liệu đến hết ngày doanh thu ${date(cutoff)} · GMT+7 · Dữ liệu minh họa`}</p>
           )}
@@ -176,7 +170,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
       }}><ArrowLeft size={15} />{new URLSearchParams(origin).get("module") === "revenue-voucher" ? "Quay lại Voucher" : "Quay lại báo cáo"}</Button>}
     </div>
     {limited && !params.get("voucherEdit") && <>
-      <RevenueFilters key={screen} screen={screen} filter={filter} cutoff={filterCutoff} access={access} params={params} state={state} ledger={ledger} parkingLots={parkingLots} update={update} />
+      <RevenueFilters key={screen} screen={screen} filter={filter} cutoff={filterCutoff} access={access} params={params} state={state} ledger={ledger} update={update} />
       {screen === "revenue-report" && <div className="revenue-period-status">Kỳ {reportMonth.split("-").reverse().join("/")} ·
         {estateOptions.length > 0 && closedEstatesCount === estateOptions.length ? " Đã tự động chốt kỳ" :
           closedEstatesCount > 0 ? ` ${closedEstatesCount}/${estateOptions.length} công ty đã chốt kỳ` : " Đang mở"}</div>}

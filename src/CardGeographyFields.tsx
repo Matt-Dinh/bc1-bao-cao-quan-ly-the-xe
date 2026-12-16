@@ -1,9 +1,8 @@
 import { estates } from "./data"
-import { cardRegionOptions } from "./card-regions"
-import type { CardGeography } from "./card-regions"
+import type { CardGeography } from "./card-geography"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
 
-type GeographySelection = { estate: string[]; regionCodes: string[]; park: string[] }
+type GeographySelection = { estate: string[]; park: string[] }
 
 export default function CardGeographyFields({
   geography,
@@ -14,18 +13,16 @@ export default function CardGeographyFields({
   value: GeographySelection
   onChange: (value: GeographySelection) => void
 }) {
-  const parksFor = (estate: string[], regionCodes: string[]) =>
-    geography.parks.filter((park) =>
-      (!estate.length || estate.includes(park.estate)) &&
-      (!regionCodes.length || regionCodes.includes(park.region)),
-    )
-  const parks = parksFor(value.estate, value.regionCodes)
-  const selectedParks = parks.filter((p) => value.park.includes(p.value) || value.park.includes(p.park))
+  const parksFor = (estate: string[]) =>
+    geography.parks.filter((park) => !estate.length || estate.includes(park.estate))
+  const parks = parksFor(value.estate)
+  const selectedParks = parks
+    .filter((p) => value.park.includes(p.value) || value.park.includes(p.park))
     .map((p) => p.value)
-  function changeScope(estate: string[], regionCodes: string[]) {
-    const options = parksFor(estate, regionCodes)
+  function changeScope(estate: string[]) {
+    const options = parksFor(estate)
     const park = selectedParks.filter((key) => options.some((p) => p.value === key))
-    onChange({ estate, regionCodes, park })
+    onChange({ estate, park })
   }
   return (
     <>
@@ -34,14 +31,7 @@ export default function CardGeographyFields({
         value={value.estate}
         allLabel="Tất cả công ty PnL"
         options={estates.map(({ id, name }) => ({ value: id, label: name }))}
-        onChange={(estate) => changeScope(estate, value.regionCodes)}
-      />
-      <CardLookupMultiFilter
-        label="Vùng"
-        value={value.regionCodes}
-        allLabel="Tất cả vùng"
-        options={cardRegionOptions}
-        onChange={(regions) => changeScope(value.estate, regions)}
+        onChange={changeScope}
       />
       <CardLookupMultiFilter
         label="TTTM/Bãi xe"
