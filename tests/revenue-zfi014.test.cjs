@@ -229,7 +229,7 @@ test("Doanh thu tổng hợp single-lot mode (site=B:0) renders 17-column produc
   )
   for (const required of [
     "Tải xuống",
-    "Quay lại tổng hợp Vùng / Công ty",
+    "Quay lại tổng hợp Công ty / Bãi xe",
     "Phiếu kế toán chi tiết",
     "Thời gian: ",
     "Bộ lọc",
@@ -854,7 +854,7 @@ test("ZFI014 71-TTTM VCR export matches official template colors, merges, T-2 fa
   assert.equal(tempDoFree[5][6], 1)
 })
 
-test("Revenue screen for revenue-close supports dual-scope flat Company/Region view sharing single-lot accounting columns (with SAP TEMP DO + Excel) and single-lot service-breakdown view", () => {
+test("Revenue screen for revenue-close supports dual-scope flat Company/Lot view sharing single-lot accounting columns (with SAP TEMP DO + Excel) and single-lot service-breakdown view", () => {
   const state = revenue.initialRevenueState()
   const settings = readSettings()
   const trips = seedTrips("2026-11-19")
@@ -883,7 +883,7 @@ test("Revenue screen for revenue-close supports dual-scope flat Company/Region v
   assert.ok(shellHtml.includes("Doanh thu tổng hợp"))
   assert.ok(
     shellHtml.includes(
-      "Tổng hợp doanh thu theo phân cấp Công ty → Vùng → Bãi xe dùng chung bộ cột phiếu kế toán. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem chi tiết theo từng gói dịch vụ.",
+      "Tổng hợp doanh thu theo Công ty và Bãi xe dùng chung bộ cột phiếu kế toán. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem chi tiết theo từng gói dịch vụ.",
     ),
   )
   assert.ok(!shellHtml.includes("parking-tabs"), "revenue-close page has zero top-level tabs")
@@ -911,7 +911,6 @@ test("Revenue screen for revenue-close supports dual-scope flat Company/Region v
   for (const required of [
     "Xuất SAP TEMP DO",
     "Tải xuống Excel",
-    "Vùng",
     "Mã TTTM/Bãi xe",
     "Tên TTTM/Bãi xe",
     "Ngày báo cáo",
@@ -945,13 +944,13 @@ test("Revenue screen for revenue-close supports dual-scope flat Company/Region v
   ]) {
     assert.ok(consolidatedHtml.includes(required), required)
   }
-  const regionHeaderPos = consolidatedHtml.indexOf(">Vùng<")
   const codeHeaderPos = consolidatedHtml.indexOf(">Mã TTTM/Bãi xe<")
   const nameHeaderPos = consolidatedHtml.indexOf(">Tên TTTM/Bãi xe<")
-  assert.ok(regionHeaderPos > -1 && codeHeaderPos > regionHeaderPos && nameHeaderPos > codeHeaderPos, "Identity columns follow Vùng -> Mã TTTM/Bãi xe -> Tên TTTM/Bãi xe")
+  assert.ok(codeHeaderPos > -1 && nameHeaderPos > codeHeaderPos, "Identity columns follow Mã TTTM/Bãi xe -> Tên TTTM/Bãi xe")
   for (const forbidden of [
     "revenue-summary-kpis",
     "revenue-mode-toggle",
+    ">Vùng<",
     "Theo Vùng",
     "Theo Mô hình",
     "Giảm trừ Vinpearl",
@@ -963,18 +962,18 @@ test("Revenue screen for revenue-close supports dual-scope flat Company/Region v
     assert.ok(!consolidatedHtml.includes(forbidden), `must not render removed KPI/group/legacy element: ${forbidden}`)
   }
 
-  // 2. Region filter with 1 matching lot MUST stay in consolidated view (never auto-drop to single-lot)
-  const regionHtml = renderToStaticMarkup(
+  // 2. Company filter with multiple lots stays in consolidated view
+  const companyHtml = renderToStaticMarkup(
     React.createElement(RevenueClose, {
       state,
       ledger,
       parking: settings,
       trips,
       access: parking.demoAccess,
-      filter: { estate: "", site: "", vehicle: "", start: "2026-11-18", end: "2026-11-18" },
+      filter: { estate: "B", site: "", vehicle: "", start: "2026-11-18", end: "2026-11-18" },
       cutoff: "2026-11-18",
       actor: "Admin Local",
-      params: new URLSearchParams({ region: "KEY-VMM-VCC" }),
+      params: new URLSearchParams({ estate: "B" }),
       update() {},
       navigate() {},
       exportFile() {},
@@ -983,12 +982,12 @@ test("Revenue screen for revenue-close supports dual-scope flat Company/Region v
       operations: load("operations-model").seedOperations(),
     }),
   )
-  assert.ok(regionHtml.includes("Vùng: Vùng VMM/VCC trọng điểm"), "shows Region filter chip")
-  assert.ok(regionHtml.includes("Xuất SAP TEMP DO"), "region view keeps Xuất SAP TEMP DO")
-  assert.ok(regionHtml.includes("Tải xuống Excel"), "region view keeps Tải xuống Excel")
-  assert.ok(regionHtml.includes("421021"), "includes Smart City (B:1) in KEY-VMM-VCC")
-  assert.ok(!regionHtml.includes("421020"), "excludes Ocean Park (B:0) outside KEY-VMM-VCC")
-  assert.ok(!regionHtml.includes("Quay lại tổng hợp Vùng / Công ty"), "stays in consolidated mode when site is unselected")
+  assert.ok(companyHtml.includes("Công ty: Vincom Retail"), "shows Công ty filter chip")
+  assert.ok(companyHtml.includes("Xuất SAP TEMP DO"), "company view keeps Xuất SAP TEMP DO")
+  assert.ok(companyHtml.includes("Tải xuống Excel"), "company view keeps Tải xuống Excel")
+  assert.ok(companyHtml.includes("421021"), "includes Smart City (B:1)")
+  assert.ok(companyHtml.includes("421020"), "includes Ocean Park (B:0)")
+  assert.ok(!companyHtml.includes("Quay lại tổng hợp Công ty / Bãi xe"), "stays in consolidated mode when site is unselected")
 
   // 3. Single-lot view (site=B:0) renders production CMS FE 17-column description & no SAP TEMP DO button
   const singleLotShellHtml = renderToStaticMarkup(
@@ -1062,7 +1061,7 @@ test("Revenue screen for revenue-close supports dual-scope flat Company/Region v
   assert.equal(exported.length, 2, "Tải xuống Excel triggers direct export")
   assert.equal(exported[1].name, "BaoCaoDoanhThuTongHop_18112026")
   assert.ok(exported[1].wb.BaoCaoDoanhThuTongHop)
-  assert.ok(exported[1].wb.TongHopTheoVung)
+  assert.equal(exported[1].wb.TongHopTheoVung, undefined)
 })
 
 test("Consolidated revenue rows match each site's single-lot TOTAL accounting line and Excel export uses 2-row grouped headers with live SUM formulas", () => {
@@ -1141,7 +1140,6 @@ test("Consolidated revenue rows match each site's single-lot TOTAL accounting li
     rows: result.rows,
     totals: result.totals,
     estates: ["A", "B", "C"],
-    regions: [],
     sites: [],
     window: win,
     actor: "Admin Local",
@@ -1151,43 +1149,43 @@ test("Consolidated revenue rows match each site's single-lot TOTAL accounting li
   const parsed = XLSX.read(bytes, { type: "array", cellFormula: true })
   const sheet = parsed.Sheets.BaoCaoDoanhThuTongHop
   assert.ok(sheet, "BaoCaoDoanhThuTongHop sheet exists")
-  assert.ok(parsed.Sheets.TongHopTheoVung, "TongHopTheoVung sheet exists")
+  assert.equal(parsed.Sheets.TongHopTheoVung, undefined, "TongHopTheoVung sheet must not exist")
   assert.ok(parsed.Sheets.ThongTin, "ThongTin sheet exists")
+  assert.equal(XLSX.utils.sheet_to_json(parsed.Sheets.ThongTin)[0]["Vùng"], undefined)
 
   const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "" })
   assert.equal(aoa.length, 2 + 9 + 1, "2 header rows + 9 site rows + 1 total row")
   assert.equal(sheet.A1.v, "STT")
-  assert.equal(sheet.C1.v, "Vùng")
-  assert.equal(sheet.D1.v, "Mã TTTM/Bãi xe")
-  assert.equal(sheet.E1.v, "Tên TTTM/Bãi xe")
-  assert.equal(sheet.H1.v, "Số lượt tính phí (A)")
-  assert.equal(sheet.I1.v, "Doanh thu & Khoản thu")
-  assert.equal(sheet.L1.v, "Hình thức thanh toán")
-  assert.equal(sheet.V1.v, "Tồn")
-  assert.equal(sheet.I2.v, "Doanh thu dịch vụ (B1)")
-  assert.equal(sheet.J2.v, "Phí cấp phát thẻ (B2)")
-  assert.equal(sheet.K2.v, "Đặt chỗ trước (B3)")
-  assert.equal(sheet.L2.v, "Tiền mặt (C)")
-  assert.equal(sheet.R2.v, "Miễn / giảm theo chính sách (I)")
-  assert.equal(sheet.X2.v, "Tiền thừa luỹ kế (L)")
-  assert.equal(sheet.V3.f, "SUM(L3:T3)")
-  assert.equal(sheet.V3.v, result.rows[0].totalPaid)
-  assert.equal(sheet.H12.f, "SUM(H3:H11)")
+  assert.equal(sheet.C1.v, "Mã TTTM/Bãi xe")
+  assert.equal(sheet.D1.v, "Tên TTTM/Bãi xe")
+  assert.equal(sheet.G1.v, "Số lượt tính phí (A)")
+  assert.equal(sheet.H1.v, "Doanh thu & Khoản thu")
+  assert.equal(sheet.K1.v, "Hình thức thanh toán")
+  assert.equal(sheet.U1.v, "Tồn")
+  assert.equal(sheet.H2.v, "Doanh thu dịch vụ (B1)")
+  assert.equal(sheet.I2.v, "Phí cấp phát thẻ (B2)")
+  assert.equal(sheet.J2.v, "Đặt chỗ trước (B3)")
+  assert.equal(sheet.K2.v, "Tiền mặt (C)")
+  assert.equal(sheet.Q2.v, "Miễn / giảm theo chính sách (I)")
+  assert.equal(sheet.W2.v, "Tiền thừa luỹ kế (L)")
+  assert.equal(sheet.U3.f, "SUM(K3:S3)")
+  assert.equal(sheet.U3.v, result.rows[0].totalPaid)
+  assert.equal(sheet.G12.f, "SUM(G3:G11)")
+  assert.equal(sheet.I12.f, "SUM(I3:I11)")
   assert.equal(sheet.J12.f, "SUM(J3:J11)")
-  assert.equal(sheet.K12.f, "SUM(K3:K11)")
-  assert.equal(sheet.V12.f, "SUM(V3:V11)")
-  assert.equal(sheet.X12.f, "SUM(X3:X11)")
+  assert.equal(sheet.U12.f, "SUM(U3:U11)")
+  assert.equal(sheet.W12.f, "SUM(W3:W11)")
 
   const cfb = XLSX.CFB.read(new Uint8Array(bytes), { type: "array" })
   const stylesXml = Buffer.from(XLSX.CFB.find(cfb, "/xl/styles.xml").content).toString("utf8")
   const sheet1Xml = Buffer.from(XLSX.CFB.find(cfb, "/xl/worksheets/sheet1.xml").content).toString("utf8")
   assert.ok(stylesXml.includes("#,##0;(#,##0);-"), "Accounting number format")
-  for (const merge of ["A1:A2", "H1:H2", "I1:K1", "L1:U1", "V1:X1", "A12:G12"]) {
+  for (const merge of ["A1:A2", "G1:G2", "H1:J1", "K1:T1", "U1:W1", "A12:F12"]) {
     assert.ok(sheet1Xml.includes(`<mergeCell ref="${merge}"/>`), `Missing merge ${merge}`)
   }
 })
 
-test("RevenueSummaryFilters renders Công ty/Vùng/Bãi xe chips, preserves period on Xóa tất cả, and supports single-company lock", () => {
+test("RevenueSummaryFilters renders Công ty/Bãi xe chips without Vùng, preserves period on Xóa tất cả, and supports single-company lock", () => {
   const RevenueSummaryFilters = load("RevenueSummaryFilters").default
   const updates = []
   const captured = []
@@ -1203,7 +1201,6 @@ test("RevenueSummaryFilters renders Công ty/Vùng/Bãi xe chips, preserves peri
     html = renderToStaticMarkup(
       React.createElement(RevenueSummaryFilters, {
         estate: "A",
-        region: "KEY-VMM-VCC",
         site: "A:0",
         from: "2026-11-17T07:00",
         to: "2026-11-18T07:00",
@@ -1217,24 +1214,23 @@ test("RevenueSummaryFilters renders Công ty/Vùng/Bãi xe chips, preserves peri
     jsx.jsxs = origJsxs
   }
   assert.ok(html.includes("Thời gian: 17/11/2026 07:00 – 18/11/2026 07:00"))
-  assert.ok(html.includes('aria-label="Bộ lọc (3)"'))
+  assert.ok(html.includes('aria-label="Bộ lọc (2)"'))
   assert.ok(html.includes("Công ty:"))
-  assert.ok(html.includes("Vùng:"))
+  assert.equal(html.includes("Vùng:"), false)
   assert.ok(html.includes("Bãi xe:"))
   const clearAllBtn = captured.find((btn) => btn.className === "vp-active-clear-all")
   assert.ok(clearAllBtn, "Xóa tất cả button exists")
   clearAllBtn.onClick()
-  assert.deepEqual(updates[0], { estate: null, region: null, site: null, page: null }, "Xóa tất cả clears scope only and keeps period")
+  assert.deepEqual(updates[0], { estate: null, site: null, page: null }, "Xóa tất cả clears scope only and keeps period")
 
-  const removeRegionBtn = captured.find((btn) => typeof btn["aria-label"] === "string" && btn["aria-label"].startsWith("Bỏ lọc Vùng:"))
-  assert.ok(removeRegionBtn)
-  removeRegionBtn.onClick()
-  assert.deepEqual(updates[1], { region: null, page: null }, "Removing Vùng keeps Công ty, Bãi xe and period")
+  const removeEstateBtn = captured.find((btn) => typeof btn["aria-label"] === "string" && btn["aria-label"].startsWith("Bỏ lọc Công ty:"))
+  assert.ok(removeEstateBtn)
+  removeEstateBtn.onClick()
+  assert.deepEqual(updates[1], { estate: null, page: null }, "Removing Công ty keeps Bãi xe and period")
 
   const lockedHtml = renderToStaticMarkup(
     React.createElement(RevenueSummaryFilters, {
       estate: "A",
-      region: "",
       site: "",
       from: "2026-11-17T07:00",
       to: "2026-11-18T07:00",

@@ -99,7 +99,7 @@ import {
 import type { VPActiveFilterChip } from "./FilterUI"
 import CardGeographyFields from "./CardGeographyFields"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
-import { cardRegionOptions, createCardGeography, regionName, unclassifiedRegion } from "./card-regions"
+import { createCardGeography } from "./card-geography"
 import { circulationCounts, createCardReportTree, unitExportFields, warningCounts, warningHeaders } from "./card-report-tree"
 import type { CardReportUnit } from "./card-report-tree"
 import CardTripHistory, { useCardTripEvents } from "./CardTripHistory"
@@ -212,8 +212,6 @@ const getInitial = () => {
   const f = { ...defaults }
   for (const key of Object.keys(f) as Array<keyof Filters>)
     if (p.has(key)) f[key] = key === "park" ? p.get(key)! : p.get(key)!.slice(0, 100)
-  f.regionCodes = cardRegionOptions.filter(({ value }) => splitFilter(f.regionCodes ?? "").includes(value))
-    .map(({ value }) => value).join("|")
   if (f.estate)
     f.estate = splitFilter(f.estate)
       .filter((id) => estates.some((e) => e.id === id))
@@ -302,7 +300,7 @@ function App() {
   const [ready, setReady] = useState(true)
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
-  const [expanded, setExpanded] = useState<string[]>(["KEY-VMM-VCC", "KEY-VMM-VCC-VCP"])
+  const [expanded, setExpanded] = useState<string[]>(["A"])
   const [sort, setSort] = useState(false)
   const [search, setSearch] = useState(() =>
     initial.screen === "cards"
@@ -318,7 +316,7 @@ function App() {
     const value = new URLSearchParams(startupParams).get("reportGroupBy")
     return value === "Loại phương tiện" || value === "Nhóm khách hàng" ? value : "Loại thẻ"
   })
-  const [split, setSplit] = useState(() => (startupParams.get("splitByRegion") ?? startupParams.get("splitByEstate")) === "1")
+  const [split, setSplit] = useState(() => startupParams.get("splitByEstate") === "1")
   const [lookupFilters, setLookupFilters] = useState(() =>
     operation === "lookup" ? readCardLookupParams(new URLSearchParams(startupParams), initial.f) : null,
   )
@@ -438,7 +436,7 @@ function App() {
     for (const [key, value] of Object.entries(applied))
       if (value && value !== defaults[(key as keyof Filters)]) p.set(key, value)
     if (groupBy !== "Loại thẻ") p.set("reportGroupBy", groupBy)
-    if (split) p.set("splitByRegion", "1")
+    if (split) p.set("splitByEstate", "1")
     if (operation === "lookup" && lookupFilters) {
       setCardLookupParams(p, lookupFilters)
       if (lookupFromReport) p.set("lookupFrom", "report")
@@ -504,11 +502,9 @@ function App() {
     [operation, lookupFilters, thresholds, sharedCards.cards, cardGeography],
   )
   const baseCards = useMemo(
-    () => {
-      const regions = splitFilter(applied.regionCodes ?? "")
-      return filterCards(reportCards, applied, query, screen === "stock",
-        (card) => cardGeography.matches(card.estate, card.park, regions))
-    },
+    () =>
+      filterCards(reportCards, applied, query, screen === "stock",
+        (card) => cardGeography.matches(card.estate)),
     [applied, query, reportCards, screen, cardGeography],
   )
   const listCards = useMemo(() => {
@@ -522,7 +518,7 @@ function App() {
     (e) =>
       matchFilter(applied.estate, e.id) &&
       cardGeography.parks.some((p) => p.estate === e.id &&
-        matchParkFilter(applied.park, e.id, p.park) && matchFilter(applied.regionCodes ?? "", p.region)),
+        matchParkFilter(applied.park, e.id, p.park)),
   )
   const circulating = baseCards.filter(
     (c) => c.status === "Đang hoạt động" || c.status === "Khóa",
@@ -814,7 +810,6 @@ function App() {
       const cardRows = (items: Card[]) => items.map(cardRow)
       const formatParkFilter = (value: string) =>
         value ? splitFilter(value).map(parkFilterLabel).join(", ") : "Tất cả"
-      const regions = splitFilter(applied.regionCodes ?? "")
       const exportUnits = [
         reportTree,
         ...reportTree.children.flatMap((unit) => [unit, ...unit.children]),
@@ -828,7 +823,6 @@ function App() {
             "Ngày chốt": new Date(applied.end),
             "Dữ liệu chốt đến": new Date(maxDate),
             "Công ty PnL": formatEstateFilter(applied.estate),
-            "Vùng": regions.length ? regions.map(regionName).join(", ") : "Tất cả",
             "Bãi xe": formatParkFilter(applied.park),
             "Loại thẻ": applied.type ? splitFilter(applied.type).join(", ") : "Tất cả",
             "Phương tiện": applied.vehicle ? splitFilter(applied.vehicle).join(", ") : "Tất cả",
@@ -846,7 +840,6 @@ function App() {
             "Đến ngày": new Date(applied.end),
             "Dữ liệu chốt đến": new Date(maxDate),
             "Công ty PnL": formatEstateFilter(applied.estate),
-            "Vùng": regions.length ? regions.map(regionName).join(", ") : "Tất cả",
             "Bãi xe": formatParkFilter(applied.park),
             "Loại thẻ": applied.type ? splitFilter(applied.type).join(", ") : "Tất cả",
             "Phương tiện": applied.vehicle ? splitFilter(applied.vehicle).join(", ") : "Tất cả",
@@ -890,7 +883,7 @@ function App() {
             "Tồn kho cuối kỳ": values[6],
             "Lưu hành cuối kỳ": values[7],
             "Tỷ lệ mất / hỏng (%)": Number.isFinite(lossRate(values)) ? lossRate(values) : "—",
-            "Định mức (%)": unit.park ? currentThreshold(unit.park.estate).loss : "—",
+            "Định mức (%)": unit.estateId ? currentThreshold(unit.estateId).loss : "—",
           }
         }))
         add("3-LuuHanh", exportUnits.flatMap((unit) => {
@@ -925,10 +918,9 @@ function App() {
         const parkNames = new Map(cardGeography.parks.map((park) => [park.value, park.name]))
         add("5-ChiTiet", exportUnits.flatMap((unit) => [
           { ...unitExportFields(unit), "Số thẻ": unit.closing.length },
-          ...(unit.park || unit.regionCode === unclassifiedRegion ? unit.closing.map((card) => ({
+          ...(unit.park ? unit.closing.map((card) => ({
             "Dòng": "Thẻ",
             "Công ty PnL": estateName(card.estate),
-            "Vùng": regionName(unit.regionCode),
             "Kho bãi": parkNames.get(lookupParkKey(card.estate, card.park)) ?? (card.park || "—"),
             ...cardRow(card),
           })) : []),
@@ -1013,14 +1005,12 @@ function App() {
               geography={cardGeography}
               value={{
                 estate: splitFilter(draft.estate),
-                regionCodes: splitFilter(draft.regionCodes ?? ""),
                 park: splitFilter(draft.park),
               }}
-              onChange={({ estate, regionCodes, park }) =>
+              onChange={({ estate, park }) =>
                 setDraft((old) => ({
                   ...old,
                   estate: estate.join("|"),
-                  regionCodes: regionCodes.join("|"),
                   park: park.join("|"),
                 }))
               }
@@ -1087,27 +1077,27 @@ function App() {
   )
 
   function lookupScope(unit: CardReportUnit) {
-    return { regionCode: unit.regionCode, parkKey: unit.park?.value }
+    return { estate: unit.estateId, parkKey: unit.park?.value }
   }
 
   function unitClass(unit: CardReportUnit) {
     return unit === reportTree ? "total-row" : unit.park ? "child-row" : "parent-row"
   }
 
-  function visibleUnits(regions = reportTree.children) {
-    return [reportTree, ...regions.flatMap((region) =>
-      expanded.includes(region.id) ? [region, ...region.children] : [region],
+  function visibleUnits(companies = reportTree.children) {
+    return [reportTree, ...companies.flatMap((company) =>
+      expanded.includes(company.id) ? [company, ...company.children] : [company],
     )]
   }
 
   function renderTreeControl() {
-    const branches = reportTree.children.filter((region) => region.children.length)
-    const allExpanded = branches.every((region) => expanded.includes(region.id))
+    const branches = reportTree.children.filter((company) => company.children.length)
+    const allExpanded = branches.every((company) => expanded.includes(company.id))
     return (
       <Button
         variant="ghost"
         disabled={!branches.length}
-        onClick={() => setExpanded(allExpanded ? [] : branches.map((region) => region.id))}
+        onClick={() => setExpanded(allExpanded ? [] : branches.map((company) => company.id))}
       >
         <ChevronsRight size={15} />
         {branches.length && allExpanded ? "Thu gọn tất cả" : "Mở rộng tất cả"}
@@ -1127,11 +1117,11 @@ function App() {
             onClick={() => toggleExpanded(unit.id)}
           >
             {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-            <MapPin size={15} /> {unit.label}
+            <Building2 size={15} /> {unit.label}
           </Button>
         ) : (
           <span className={unit.park ? "indent-label" : "category-label"}>
-            {unit === reportTree ? <ChartNoAxesCombined size={16} /> : unit.park ? <CarFront size={14} /> : <MapPin size={15} />}
+            {unit === reportTree ? <ChartNoAxesCombined size={16} /> : unit.park ? <CarFront size={14} /> : <Building2 size={15} />}
             {unit.label}
           </span>
         )}
@@ -1142,7 +1132,7 @@ function App() {
 
   const lossRate = (metrics: number[]) => 100 * metrics[5] / (metrics[0] + metrics[1])
   function renderStock() {
-    const regions = sort
+    const companies = sort
       ? [...reportTree.children].sort((a, b) => (lossRate(b.metrics) || 0) - (lossRate(a.metrics) || 0))
       : reportTree.children
     return (
@@ -1199,14 +1189,13 @@ function App() {
                 </tr>
               </thead>
               <tbody>
-                {visibleUnits(regions).map((unit) => {
+                {visibleUnits(companies).map((unit) => {
                   const rate = lossRate(unit.metrics)
-                  const limit = unit.park ? currentThreshold(unit.park.estate).loss : undefined
+                  const limit = unit.estateId ? currentThreshold(unit.estateId).loss : undefined
                   const over = limit !== undefined && rate > limit
                   return (
                     <tr key={unit.id} className={unitClass(unit) +
-                      (previewState === "mismatch" && unit.regionCode && !unit.park &&
-                        unit.closing.some((card) => card.estate === "B") ? " mismatch-row" : "")}>
+                      (previewState === "mismatch" && unit.estateId === "B" && !unit.park ? " mismatch-row" : "")}>
                       <td>{renderUnitLabel(unit)}</td>
                       {unit.metrics.map((number, index) => (
                         <td key={index}>
@@ -1233,9 +1222,9 @@ function App() {
           <div className="table-bottom">
             <span>
               <span className="table-dot" />
-              {reportTree.children.filter((unit) => unit.children.length).length} vùng
+              {reportTree.children.length} công ty PnL
               <span className="sub-divider" />
-              {reportTree.children.reduce((count, unit) => count + unit.children.length, 0)} TTTM/bãi xe đã phân vùng
+              {reportTree.children.reduce((count, unit) => count + unit.children.length, 0)} TTTM/bãi xe
             </span>
             <span>
               <Info size={13} />
@@ -1269,7 +1258,7 @@ function App() {
             <div>
               <Heading level={3}>Cách đọc báo cáo</Heading>
               <div>
-                Tồn kho được quản lý tại từng TTTM/bãi xe và cộng tổng theo vùng. Các chỉ tiêu cấp ra, thu về và mất / hỏng được tính theo{" "}
+                Tồn kho được quản lý tại từng TTTM/bãi xe và cộng tổng theo công ty PnL. Các chỉ tiêu cấp ra, thu về và mất / hỏng được tính theo{" "}
                 <strong>số lần phát sinh</strong>.
               </div>
             </div>
@@ -1347,7 +1336,7 @@ function App() {
                   onChange={(e) => setSplit(e.target.checked)}
                 />
                 <span className="switch-track" />
-                Tách theo Vùng → TTTM/Bãi xe
+                Tách theo Công ty PnL → TTTM/Bãi xe
               </Label>
               {split && renderTreeControl()}
             </div>
@@ -1381,7 +1370,7 @@ function App() {
           </div>
           <div className="table-bottom">
             <span>
-              {split ? "Cộng theo Vùng → TTTM/Bãi xe" : `${categories.length} phân loại`}
+              {split ? "Cộng theo Công ty PnL → TTTM/Bãi xe" : `${categories.length} phân loại`}
             </span>
             <span>
               <Info size={13} />
@@ -2585,9 +2574,6 @@ function App() {
                         values: splitFilter(applied.estate).map(estateName),
                       },
                     ]
-                  : []),
-                ...(applied.regionCodes
-                  ? [{ key: "regionCodes", label: "Vùng", values: splitFilter(applied.regionCodes).map(regionName) }]
                   : []),
                 ...(applied.park
                   ? [

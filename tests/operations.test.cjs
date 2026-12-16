@@ -21,8 +21,7 @@ const {
 } = require("/tmp/vparking-model-tests/card-import.js")
 const {
   createCardGeography,
-  unclassifiedRegion,
-} = require("/tmp/vparking-model-tests/card-regions.js")
+} = require("/tmp/vparking-model-tests/card-geography.js")
 const { lookupCards, defaultCardLookupFilters, sortCardLookupRows } = require("/tmp/vparking-model-tests/report-model.js")
 const { estates, maxDate, today } = require("/tmp/vparking-model-tests/data.js")
 const incident = (cardId, kind = "Hỏng") => ({
@@ -625,28 +624,27 @@ test("card lookup sorting orders by id, status, timestamps and numeric fields wi
   )
 })
 
-test("operation geography filter enforces Công ty → Vùng → TTTM/Bãi xe hierarchy and custom lot regions", () => {
-  const b0 = estates[1].parks[0] // Hầm B1 – VMM Ocean Park (KEY-VMM-VCC-VCP)
-  const b1 = estates[1].parks[1] // Hầm B2 – VMM Smart City (KEY-VMM-VCC)
-  const a0 = estates[0].parks[0] // Hầm B1 – S1 (UNCLASSIFIED)
+test("operation geography filter enforces Công ty → TTTM/Bãi xe hierarchy and authorized scope", () => {
+  const b0 = estates[1].parks[0]
+  const b1 = estates[1].parks[1]
+  const a0 = estates[0].parks[0]
 
-  assert.equal(matchesOperationGeography("B", b0, { estate: [], regionCodes: ["KEY-VMM-VCC-VCP"], park: [] }), true)
-  assert.equal(matchesOperationGeography("B", b1, { estate: [], regionCodes: ["KEY-VMM-VCC-VCP"], park: [] }), false)
-  assert.equal(matchesOperationGeography("A", a0, { estate: [], regionCodes: [unclassifiedRegion], park: [] }), true)
-  assert.equal(matchesOperationGeography("B", b0, { estate: ["B"], regionCodes: ["KEY-VMM-VCC"], park: [] }), false)
-  assert.equal(matchesOperationGeography("B", b0, { estate: ["B"], regionCodes: ["KEY-VMM-VCC-VCP"], park: [`B::${b0}`] }), true)
-  assert.equal(matchesOperationGeography("B", b0, { estate: ["B"], regionCodes: ["KEY-VMM-VCC-VCP"], park: [`B::${b1}`] }), false)
+  assert.equal(matchesOperationGeography("B", b0, { estate: ["B"], park: [] }), true)
+  assert.equal(matchesOperationGeography("B", b0, { estate: ["A"], park: [] }), false)
+  assert.equal(matchesOperationGeography("A", a0, { estate: ["A"], park: [] }), true)
+  assert.equal(matchesOperationGeography("B", b0, { estate: ["B"], park: [`B::${b0}`] }), true)
+  assert.equal(matchesOperationGeography("B", b0, { estate: ["B"], park: [`B::${b1}`] }), false)
 
   const customGeo = createCardGeography(
     [
-      { id: "B:0", name: b0, estateId: "B", regionCode: "V1" },
-      { id: "B:1", name: b1, estateId: "B", regionCode: "V2" },
+      { id: "B:0", name: b0, estateId: "B" },
+      { id: "B:1", name: b1, estateId: "B" },
     ],
     "B",
   )
-  assert.equal(matchesOperationGeography("B", b0, { estate: [], regionCodes: ["V1"], park: [] }, customGeo), true)
-  assert.equal(matchesOperationGeography("B", b0, { estate: [], regionCodes: ["KEY-VMM-VCC-VCP"], park: [] }, customGeo), false)
-  assert.equal(matchesOperationGeography("A", a0, { estate: [], regionCodes: [], park: [] }, customGeo), false)
+  assert.equal(matchesOperationGeography("B", b0, { estate: [], park: [] }, customGeo), true)
+  assert.equal(matchesOperationGeography("B", b0, { estate: ["B"], park: [`B::${b0}`] }, customGeo), true)
+  assert.equal(matchesOperationGeography("A", a0, { estate: [], park: [] }, customGeo), false)
 })
 
 test("operation date range filters lots, handoffs, and incidents accurately", () => {
@@ -698,7 +696,7 @@ test("inventory time filter switches cleanly between live cards and historical s
 
   const b0 = estates[1].parks[0]
   const invB0 = endOct.cards.filter((c) =>
-    matchesOperationGeography(c.estate, c.park, { estate: ["B"], regionCodes: ["KEY-VMM-VCC-VCP"], park: [`B::${b0}`] }),
+    matchesOperationGeography(c.estate, c.park, { estate: ["B"], park: [`B::${b0}`] }),
   )
   const lookupB0 = lookupCards({
     ...defaultCardLookupFilters,
@@ -706,7 +704,6 @@ test("inventory time filter switches cleanly between live cards and historical s
     start: "2026-10-01",
     end: maxDate,
     estate: ["B"],
-    regionCodes: ["KEY-VMM-VCC-VCP"],
     park: [`B::${b0}`],
   })
   assert.equal(invB0.length, lookupB0.cards.length)

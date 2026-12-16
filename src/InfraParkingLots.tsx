@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { ReactNode } from "react"
-import { regionName, regionOptions } from "./card-regions"
 import QRCode from "react-qr-code"
 import {
   ArrowDown,
@@ -12,6 +11,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  DoorOpen,
   Download,
   ExternalLink,
   FileSpreadsheet,
@@ -100,29 +100,40 @@ import {
   canEditInfra,
   deleteParkingFloor,
   deleteParkingFloorMap,
+  deleteParkingGate,
   deleteParkingLot,
+  deriveParkingGateStatus,
   estateNameOf,
   floorByFloorId,
   formatInfraDateTime,
+  gatesOfLot,
   infraActor,
   isInfraSystemAdmin,
   normalizeSearch,
   parkingFloorTypeLabels,
+  parkingGateStatusLabels,
   parkingLotStateLabels,
   resyncParkingLotEdge,
   saveParkingFloor,
+  saveParkingGate,
   saveParkingLot,
   scopedParkingLots,
   testEdgeConnection,
   unassignParkingLotEdge,
+  validateCreateGateDrafts,
   validateParkingFloorInput,
+  validateParkingGateInput,
   validateParkingLotInput,
 } from "./infra-model"
 import type {
+  CreateGateDraft,
+  CreateGateDraftErrors,
   InfraState,
   ParkingFloorInput,
   ParkingFloorRecord,
   ParkingFloorType,
+  ParkingGateInput,
+  ParkingGateRecord,
   ParkingLotInput,
   ParkingLotRecord,
   ParkingLotSapFieldKey,
@@ -168,13 +179,13 @@ const lotColumns: Record<string, string> = {
   code: "Mã bãi xe",
   name: "Tên bãi xe",
   estate: "Công ty PnL",
-  region: "Vùng",
   area: "Khu đô thị",
   block: "Phân khu/Toà",
   floor: "Tầng/Đường",
   location: "Vị trí (toạ độ trên map)",
   totalSlots: "Tổng chỗ đỗ ô tô",
   totalOtherSlots: "Tổng chỗ đỗ xe khác",
+  gates: "Số cổng",
   shifts: "Ca trực",
   threshold: "Ngưỡng tồn bất thường",
   state: "Trạng thái",
@@ -186,7 +197,6 @@ const defaultLotColumns = [
   "code",
   "name",
   "estate",
-  "region",
   "totalSlots",
   "totalOtherSlots",
   "shifts",
@@ -200,7 +210,6 @@ function emptyLotInput(defaultEstate = ""): ParkingLotInput {
   return {
     name: "",
     estateId: defaultEstate,
-    regionCode: "",
     state: "ACTIVE",
     areaId: "",
     blockCode: "",
@@ -227,7 +236,6 @@ function lotToInput(lot: ParkingLotRecord): ParkingLotInput {
     id: lot.id,
     name: lot.name,
     estateId: lot.estateId,
-    regionCode: lot.regionCode ?? "",
     state: lot.state,
     areaId: lot.areaId ?? "",
     blockCode: lot.blockCode ?? "",
@@ -293,6 +301,183 @@ export function ParkingLotSapSection({
       </div>
     </section>
   )
+}
+
+export function emptyCreateGateDraft(index: number): CreateGateDraft {
+  return {
+    id: `draft-gate-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 5)}`,
+    code: "",
+    name: "",
+    description: "",
+  }
+}
+
+export function ParkingLotGatesDraftSection({
+  drafts,
+  errors,
+  submitted,
+  readOnly,
+  onChange,
+}: {
+  drafts: CreateGateDraft[]
+  errors: CreateGateDraftErrors
+  submitted: boolean
+  readOnly: boolean
+  onChange: (next: CreateGateDraft[]) => void
+}) {
+  const addDraft = () => {
+    onChange([...drafts, emptyCreateGateDraft(drafts.length + 1)])
+  }
+  const updateDraft = (id: string, patch: Partial<CreateGateDraft>) => {
+    onChange(drafts.map((item) => (item.id === id ? { ...item, ...patch } : item)))
+  }
+  const removeDraft = (id: string) => {
+    onChange(drafts.filter((item) => item.id !== id))
+  }
+
+  return (
+    <section className="panel op-form-section">
+      <div className="op-section-aside">
+        <span className="op-section-icon">
+          <DoorOpen size={16} />
+        </span>
+        <Heading level={3}>Cổng bãi xe</Heading>
+        <p>
+          Khai báo các cổng ra/vào thuộc bãi xe để gán cho làn xe — không bắt
+          buộc.
+        </p>
+      </div>
+      <div className="infra-create-stack">
+        <div className="infra-shifts-head">
+          <div>
+            <strong>Danh sách cổng khai báo</strong>
+            <span className="muted">
+              Mã cổng để trống sẽ tự sinh theo mã bãi và cố định sau khi tạo.
+            </span>
+          </div>
+          {!readOnly && (
+            <Button type="button" onClick={addDraft}>
+              <Plus size={14} /> Thêm cổng
+            </Button>
+          )}
+        </div>
+
+        {drafts.length ? (
+          <div className="infra-table-box table-scroll">
+            <table className="data-table infra-inline-edit-table">
+              <thead>
+                <tr>
+                  <th>STT</th>
+                  <th>
+                    Tên cổng <span className="required">*</span>
+                  </th>
+                  <th>Mã cổng</th>
+                  <th>Mô tả</th>
+                  {!readOnly && <th className="infra-table-num">Thao tác</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {drafts.map((draft, idx) => {
+                  const rowErrors = submitted ? errors[draft.id] : undefined
+                  return (
+                    <tr key={draft.id}>
+                      <td>{idx + 1}</td>
+                      <td>
+                        <Input
+                          aria-label={`Tên cổng ${idx + 1}`}
+                          value={draft.name}
+                          disabled={readOnly}
+                          maxLength={INFRA_FIELD_LIMITS.name}
+                          placeholder="VD: Cổng 1A"
+                          onChange={(e) =>
+                            updateDraft(draft.id, { name: e.target.value })
+                          }
+                        />
+                        {rowErrors?.name && (
+                          <span className="field-message">{rowErrors.name}</span>
+                        )}
+                      </td>
+                      <td>
+                        <Input
+                          aria-label={`Mã cổng ${idx + 1}`}
+                          value={draft.code}
+                          disabled={readOnly}
+                          maxLength={INFRA_FIELD_LIMITS.code}
+                          placeholder="Tự sinh nếu để trống"
+                          onChange={(e) =>
+                            updateDraft(draft.id, { code: e.target.value })
+                          }
+                        />
+                        {rowErrors?.code && (
+                          <span className="field-message">{rowErrors.code}</span>
+                        )}
+                      </td>
+                      <td>
+                        <Input
+                          aria-label={`Mô tả cổng ${idx + 1}`}
+                          value={draft.description}
+                          disabled={readOnly}
+                          maxLength={INFRA_FIELD_LIMITS.description}
+                          placeholder="Ghi chú (tuỳ chọn)"
+                          onChange={(e) =>
+                            updateDraft(draft.id, {
+                              description: e.target.value,
+                            })
+                          }
+                        />
+                        {rowErrors?.description && (
+                          <span className="field-message">
+                            {rowErrors.description}
+                          </span>
+                        )}
+                      </td>
+                      {!readOnly && (
+                        <td className="infra-table-num">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            title="Xoá dòng cổng"
+                            aria-label={`Xoá cổng ${idx + 1}`}
+                            onClick={() => removeDraft(draft.id)}
+                          >
+                            <Trash2 size={14} />
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="parking-empty">
+            Chưa khai báo cổng nào. Bấm &quot;Thêm cổng&quot; để thêm ngay khi tạo
+            bãi (tuỳ chọn).
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function emptyGateInput(parkingLotId: string): ParkingGateInput {
+  return {
+    parkingLotId,
+    code: "",
+    name: "",
+    description: "",
+  }
+}
+
+function gateToInput(gate: ParkingGateRecord): ParkingGateInput {
+  return {
+    id: gate.id,
+    parkingLotId: gate.parkingLotId,
+    code: gate.code,
+    name: gate.name,
+    description: gate.description,
+  }
 }
 
 function emptyFloorInput(parkingLotId: string): ParkingFloorInput {
@@ -465,8 +650,7 @@ export default function InfraParkingLots({
   const [pageSize, setPageSize] = useState(20)
   const [showColumns, setShowColumns] = useState(false)
   const [shownColumns, setShownColumns] = useState<string[]>(() => {
-    const previous = readColumnSelection("vparking:infra-parking-lots:columns:v3")
-    const saved = readColumnSelection(columnsStorageKey) ?? (previous ? [...previous, "region"] : null)
+    const saved = readColumnSelection(columnsStorageKey)
     const valid = saved?.filter((k) => Object.keys(lotColumns).includes(k))
     return valid?.length
       ? [...new Set(["code", ...valid])]
@@ -487,6 +671,8 @@ export default function InfraParkingLots({
   const [declInitial, setDeclInitial] = useState<string>(() =>
     JSON.stringify(emptyCreateLotDeclarations()),
   )
+  const [gateDrafts, setGateDrafts] = useState<CreateGateDraft[]>([])
+  const [gateDraftsInitial, setGateDraftsInitial] = useState<string>("[]")
 
   const [floorForm, setFloorForm] = useState<ParkingFloorInput>(() =>
     emptyFloorInput(""),
@@ -503,6 +689,14 @@ export default function InfraParkingLots({
   const [deleteFloorTarget, setDeleteFloorTarget] =
     useState<ParkingFloorRecord | null>(null)
   const [deleteFloorMapConfirm, setDeleteFloorMapConfirm] = useState(false)
+  const [gateSearch, setGateSearch] = useState("")
+  const [gateModalOpen, setGateModalOpen] = useState(false)
+  const [gateForm, setGateForm] = useState<ParkingGateInput>(() =>
+    emptyGateInput(""),
+  )
+  const [gateSubmitted, setGateSubmitted] = useState(false)
+  const [deleteGateTarget, setDeleteGateTarget] =
+    useState<ParkingGateRecord | null>(null)
   const [discardTarget, setDiscardTarget] = useState<ViewMode | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [qrLot, setQrLot] = useState<ParkingLotRecord | null>(null)
@@ -530,6 +724,7 @@ export default function InfraParkingLots({
   const isLotDirty =
     (view.kind === "create" || view.kind === "edit") &&
     (JSON.stringify(lotForm) !== lotInitial ||
+      (view.kind === "create" && JSON.stringify(gateDrafts) !== gateDraftsInitial) ||
       (view.kind === "create" &&
         declarationsEnabled &&
         JSON.stringify(declDraft) !== declInitial))
@@ -757,6 +952,8 @@ export default function InfraParkingLots({
       setLotInitial(JSON.stringify(init))
       setDeclDraft(initDecl)
       setDeclInitial(JSON.stringify(initDecl))
+      setGateDrafts([])
+      setGateDraftsInitial("[]")
       setLotSubmitted(false)
     } else if (next.kind === "edit") {
       const found = state.parkingLots.find((l) => l.id === next.lotId)
@@ -766,6 +963,7 @@ export default function InfraParkingLots({
         setLotInitial(JSON.stringify(init))
         setLotSubmitted(false)
         setFloorSearch("")
+        setGateSearch("")
         setInitialLotSection(undefined)
       }
     } else if (next.kind === "list") {
@@ -806,6 +1004,14 @@ export default function InfraParkingLots({
     () => validateParkingLotInput(state, lotForm),
     [state, lotForm],
   )
+  const gateDraftErrors = useMemo(
+    () => validateCreateGateDrafts(state, gateDrafts),
+    [state, gateDrafts],
+  )
+  const gateErrors = useMemo(
+    () => validateParkingGateInput(state, gateForm),
+    [state, gateForm],
+  )
   const declErrors = useMemo(
     () => validateCreateLotDeclarations(declDraft),
     [declDraft],
@@ -819,6 +1025,9 @@ export default function InfraParkingLots({
     e.preventDefault()
     setLotSubmitted(true)
     if (Object.values(lotErrors).some(Boolean)) return
+    if (view.kind === "create" && Object.keys(gateDraftErrors).length > 0) {
+      return
+    }
     if (
       view.kind === "create" &&
       declarationsEnabled &&
@@ -840,7 +1049,12 @@ export default function InfraParkingLots({
               ),
             }
           : lotForm
-      const res = saveParkingLot(state, payload, actor)
+      const res = saveParkingLot(
+        state,
+        payload,
+        actor,
+        view.kind === "create" ? gateDrafts : undefined,
+      )
       onChange(res.state)
       if (res.created && declarationsEnabled && parkingModel) {
         const estateShort =
@@ -860,6 +1074,10 @@ export default function InfraParkingLots({
         setDeclDraft(freshDecl)
         setDeclInitial(JSON.stringify(freshDecl))
       }
+      if (res.created) {
+        setGateDrafts([])
+        setGateDraftsInitial("[]")
+      }
       const nextInput = lotToInput(res.record)
       setLotForm(nextInput)
       setLotInitial(JSON.stringify(nextInput))
@@ -874,6 +1092,41 @@ export default function InfraParkingLots({
       notify(
         `Không thể lưu bãi xe: ${err instanceof Error ? err.message : "Vui lòng kiểm tra lại."}`,
       )
+    }
+  }
+
+  function handleSaveGate() {
+    setGateSubmitted(true)
+    if (Object.values(gateErrors).some(Boolean)) return
+    try {
+      const res = saveParkingGate(state, gateForm, actor)
+      onChange(res.state)
+      setGateModalOpen(false)
+      setGateSubmitted(false)
+      notify(
+        res.created
+          ? `Đã thêm cổng ${res.record.name}.`
+          : `Đã cập nhật cổng ${res.record.name}.`,
+      )
+    } catch (err) {
+      notify(
+        `Không thể lưu cổng: ${err instanceof Error ? err.message : "Vui lòng kiểm tra lại."}`,
+      )
+    }
+  }
+
+  function handleConfirmDeleteGate() {
+    if (!deleteGateTarget) return
+    try {
+      const next = deleteParkingGate(state, deleteGateTarget.id, actor)
+      onChange(next)
+      notify(`Đã xoá cổng ${deleteGateTarget.name}.`)
+    } catch (err) {
+      notify(
+        `Không thể xoá cổng: ${err instanceof Error ? err.message : "Cổng đang có làn xe trực thuộc."}`,
+      )
+    } finally {
+      setDeleteGateTarget(null)
     }
   }
 
@@ -1426,6 +1679,12 @@ export default function InfraParkingLots({
           return !q || normalizeSearch(`${f.code} ${f.name}`).includes(q)
         })
       : []
+    const lotGates = currentLot
+      ? gatesOfLot(state, currentLot.id).filter((g) => {
+          const q = normalizeSearch(gateSearch)
+          return !q || normalizeSearch(`${g.code} ${g.name}`).includes(q)
+        })
+      : []
     const assignment = currentLot
       ? state.edgeAssignments.find((a) => a.parkingLotId === currentLot.id)
       : undefined
@@ -1530,7 +1789,7 @@ export default function InfraParkingLots({
               </span>
               <Heading level={3}>Thông tin chung</Heading>
               <p>
-                Tên, công ty PnL quản lý, vùng vận hành, trạng thái và vị trí hành chính (Khu
+                Tên, công ty PnL quản lý, trạng thái và vị trí hành chính (Khu
                 đô thị tuỳ chọn) của bãi xe.
               </p>
             </div>
@@ -1573,18 +1832,6 @@ export default function InfraParkingLots({
                   onChange={(e) =>
                     setLotForm({ ...lotForm, estateId: e.target.value })
                   }
-                />
-              </Field>
-              <Field label="Vùng" error={lotSubmitted ? lotErrors.regionCode : undefined}>
-                <Select
-                  aria-label="Vùng"
-                  value={lotForm.regionCode ?? ""}
-                  disabled={readOnly}
-                  options={[
-                    { value: "", label: "Chưa phân loại" },
-                    ...regionOptions,
-                  ]}
-                  onChange={(e) => setLotForm({ ...lotForm, regionCode: e.target.value })}
                 />
               </Field>
               <Field label="Trạng thái" required>
@@ -1903,6 +2150,16 @@ export default function InfraParkingLots({
             </div>
           </section>
 
+          {!isEdit && (
+            <ParkingLotGatesDraftSection
+              drafts={gateDrafts}
+              errors={gateDraftErrors}
+              submitted={lotSubmitted}
+              readOnly={readOnly}
+              onChange={setGateDrafts}
+            />
+          )}
+
           <ParkingLotSapSection
             lotForm={lotForm}
             lotErrors={lotErrors}
@@ -2177,6 +2434,169 @@ export default function InfraParkingLots({
                   </Button>
                 </div>
               </div>
+            </section>
+
+            {/* 3b. Cấu hình cổng bãi xe */}
+            <section className="infra-sub-section">
+              <div className="infra-sub-header">
+                <div className="infra-sub-title">
+                  <span className="infra-sub-icon">
+                    <DoorOpen size={15} />
+                  </span>
+                  <div>
+                    <Heading>Cấu hình cổng bãi xe</Heading>
+                    <p>
+                      Quản lý các cổng ra/vào thuộc bãi xe để gán cho làn xe và
+                      đồng bộ giám sát.
+                    </p>
+                  </div>
+                </div>
+                <div className="infra-sub-actions">
+                  <div className="search-box">
+                    <Search size={14} />
+                    <Input
+                      type="search"
+                      placeholder="Tìm kiếm mã cổng, tên cổng"
+                      value={gateSearch}
+                      onChange={(e) => setGateSearch(e.target.value)}
+                    />
+                    {gateSearch && (
+                      <Button
+                        variant="ghost"
+                        aria-label="Xóa từ khóa tìm cổng"
+                        onClick={() => setGateSearch("")}
+                      >
+                        <X size={13} />
+                      </Button>
+                    )}
+                  </div>
+                  {canEdit && (
+                    <Button
+                      onClick={() => {
+                        setGateForm(emptyGateInput(currentLot.id))
+                        setGateSubmitted(false)
+                        setGateModalOpen(true)
+                      }}
+                    >
+                      <Plus size={14} /> Thêm cổng
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {lotGates.length ? (
+                <div className="infra-table-box table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>STT</th>
+                        <th>Mã cổng</th>
+                        <th>Tên cổng</th>
+                        <th className="infra-table-num">Số làn đã gán</th>
+                        <th>Trạng thái</th>
+                        <th>Mô tả</th>
+                        <th>Cập nhật cuối</th>
+                        <th className="infra-table-num">Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lotGates.map((gate, idx) => {
+                        const laneCount = state.lanes.filter(
+                          (lane) => lane.gateId === gate.id,
+                        ).length
+                        const gateStatus = deriveParkingGateStatus(
+                          state.lanes,
+                          gate.id,
+                        )
+                        return (
+                          <tr key={gate.id}>
+                            <td>{idx + 1}</td>
+                            <td>
+                              <span className="op-code">{gate.code}</span>
+                            </td>
+                            <td>
+                              {canEdit ? (
+                                <Button
+                                  variant="link"
+                                  className="infra-link-btn"
+                                  onClick={() => {
+                                    setGateForm(gateToInput(gate))
+                                    setGateSubmitted(false)
+                                    setGateModalOpen(true)
+                                  }}
+                                >
+                                  {gate.name}
+                                </Button>
+                              ) : (
+                                <strong>{gate.name}</strong>
+                              )}
+                            </td>
+                            <td className="infra-table-num">{fmt(laneCount)}</td>
+                            <td>
+                              <Badge
+                                tone={
+                                  gateStatus === "ACTIVE"
+                                    ? "green"
+                                    : gateStatus === "LIMITED"
+                                      ? "amber"
+                                      : "neutral"
+                                }
+                              >
+                                {parkingGateStatusLabels[gateStatus]}
+                              </Badge>
+                            </td>
+                            <td className="sm-cell-wrap">
+                              {gate.description || "—"}
+                            </td>
+                            <td>{formatInfraDateTime(gate.updatedAt)}</td>
+                            <td>
+                              <div className="op-row-actions">
+                                {canEdit && (
+                                  <Button
+                                    variant="ghost"
+                                    title="Sửa cổng"
+                                    aria-label={`Sửa cổng ${gate.name}`}
+                                    onClick={() => {
+                                      setGateForm(gateToInput(gate))
+                                      setGateSubmitted(false)
+                                      setGateModalOpen(true)
+                                    }}
+                                  >
+                                    <Pencil size={14} />
+                                  </Button>
+                                )}
+                                {canDelete && (
+                                  <Button
+                                    variant="ghost"
+                                    title="Xoá cổng"
+                                    aria-label={`Xoá cổng ${gate.name}`}
+                                    onClick={() => setDeleteGateTarget(gate)}
+                                  >
+                                    <Trash2 size={14} />
+                                  </Button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="parking-empty">
+                  <span>
+                    {gateSearch
+                      ? "Không tìm thấy cổng phù hợp"
+                      : "Bãi chưa có cổng nào"}
+                  </span>
+                  {gateSearch && (
+                    <Button onClick={() => setGateSearch("")}>
+                      Xóa từ khóa
+                    </Button>
+                  )}
+                </div>
+              )}
             </section>
 
             {/* 4. Cấu hình tầng/hầm xe */}
@@ -2892,6 +3312,99 @@ export default function InfraParkingLots({
           </Overlay>
         )}
 
+        {/* Gate Create / Edit Modal */}
+        {gateModalOpen && currentLot && (
+          <Overlay
+            title={gateForm.id ? "Sửa cổng" : "Thêm cổng"}
+            subtitle={`${currentLot.name} (${currentLot.code})`}
+            onClose={() => setGateModalOpen(false)}
+            footer={
+              <>
+                <Button onClick={() => setGateModalOpen(false)}>Hủy</Button>
+                <Button variant="primary" onClick={handleSaveGate}>
+                  {gateForm.id ? "Lưu" : "Thêm cổng"}
+                </Button>
+              </>
+            }
+          >
+            <div className="infra-modal-fields">
+              <Field
+                label="Tên cổng"
+                required
+                error={gateSubmitted ? gateErrors.name : undefined}
+              >
+                <Input
+                  value={gateForm.name}
+                  maxLength={INFRA_FIELD_LIMITS.name}
+                  placeholder="VD: Cổng 1A"
+                  onChange={(e) =>
+                    setGateForm({ ...gateForm, name: e.target.value })
+                  }
+                />
+              </Field>
+              <Field
+                label="Mã cổng"
+                error={gateSubmitted ? gateErrors.code : undefined}
+                hint={
+                  gateForm.id
+                    ? "Mã cổng cố định sau khi tạo để giữ đồng bộ định danh."
+                    : "Để trống để hệ thống tự sinh theo mã bãi."
+                }
+              >
+                <Input
+                  value={gateForm.code ?? ""}
+                  disabled={Boolean(gateForm.id)}
+                  maxLength={INFRA_FIELD_LIMITS.code}
+                  placeholder="VD: CG-VH01-03"
+                  onChange={(e) =>
+                    setGateForm({ ...gateForm, code: e.target.value })
+                  }
+                />
+              </Field>
+              <Field
+                label="Mô tả"
+                error={gateSubmitted ? gateErrors.description : undefined}
+                hint="Trạng thái cổng được tính tự động từ trạng thái các làn xe thuộc cổng."
+              >
+                <Textarea
+                  value={gateForm.description}
+                  maxLength={INFRA_FIELD_LIMITS.description}
+                  placeholder="Ghi chú thêm về cổng (nếu có)"
+                  onChange={(e) =>
+                    setGateForm({ ...gateForm, description: e.target.value })
+                  }
+                />
+                <span className="character-count">
+                  {gateForm.description.length}/
+                  {INFRA_FIELD_LIMITS.description} ký tự
+                </span>
+              </Field>
+            </div>
+          </Overlay>
+        )}
+
+        {/* Delete Gate Confirm */}
+        {deleteGateTarget && (
+          <Overlay
+            title={`Xoá cổng ${deleteGateTarget.name}?`}
+            onClose={() => setDeleteGateTarget(null)}
+            footer={
+              <>
+                <Button onClick={() => setDeleteGateTarget(null)}>Hủy</Button>
+                <Button variant="primary" onClick={handleConfirmDeleteGate}>
+                  Xoá cổng
+                </Button>
+              </>
+            }
+          >
+            <p className="muted">
+              Cổng <strong>{deleteGateTarget.code}</strong> sẽ bị xoá khỏi bãi
+              xe. Chỉ xoá được cổng khi không còn làn xe nào đang gắn với cổng
+              này.
+            </p>
+          </Overlay>
+        )}
+
         {/* Unsaved Changes Confirm */}
         {discardTarget && (
           <Overlay
@@ -2941,8 +3454,6 @@ export default function InfraParkingLots({
         )
       case "estate":
         return estateNameOf(lot.estateId)
-      case "region":
-        return regionName(lot.regionCode)
       case "area":
         return areaByAreaId(state, lot.areaId)?.areaName ?? lot.areaId ?? "—"
       case "block":
@@ -2986,6 +3497,8 @@ export default function InfraParkingLots({
             lot.totalOtherSlots,
           ).other,
         )
+      case "gates":
+        return fmt(gatesOfLot(state, lot.id).length)
       case "shifts": {
         if (!parkingModel?.settings) return "—"
         const active = lotShiftSummary(parkingModel.settings, lot.id)
@@ -3224,7 +3737,9 @@ export default function InfraParkingLots({
                 {shownColumns.map((key) => {
                   const sortField = sortableHeaders[key]
                   const isNumeric =
-                    key === "totalSlots" || key === "totalOtherSlots"
+                    key === "totalSlots" ||
+                    key === "totalOtherSlots" ||
+                    key === "gates"
                   return (
                     <th
                       key={key}
@@ -3254,7 +3769,9 @@ export default function InfraParkingLots({
                     <td
                       key={key}
                       className={
-                        key === "totalSlots" || key === "totalOtherSlots"
+                        key === "totalSlots" ||
+                        key === "totalOtherSlots" ||
+                        key === "gates"
                           ? "parking-number"
                           : undefined
                       }

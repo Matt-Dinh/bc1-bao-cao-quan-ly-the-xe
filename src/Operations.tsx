@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react"
 import CardGeographyFields from "./CardGeographyFields"
 import CardLookupFilterPanel from "./CardLookupFilterPanel"
 import ReportPeriodFields from "./ReportPeriodFields"
-import { defaultCardGeography, regionName } from "./card-regions"
-import type { CardGeography } from "./card-regions"
+import { defaultCardGeography } from "./card-geography"
+import type { CardGeography } from "./card-geography"
 import {
   VPActiveFilters,
   VPChipSingleSelect,
@@ -256,7 +256,6 @@ export default function Operations({
   const [search, setSearch] = useState("")
   const [query, setQuery] = useState("")
   const [estateFilter, setEstateFilter] = useState<string[]>([])
-  const [regionFilter, setRegionFilter] = useState<string[]>([])
   const [parkFilter, setParkFilter] = useState<string[]>([])
   const [statusFilter, setStatusFilter] = useState("")
   const [typeFilter, setTypeFilter] = useState("")
@@ -273,7 +272,6 @@ export default function Operations({
   const [opFilterOpen, setOpFilterOpen] = useState(false)
   const [opFilterDraft, setOpFilterDraft] = useState({
     estate: [] as string[],
-    regionCodes: [] as string[],
     park: [] as string[],
     status: "",
     type: "",
@@ -366,7 +364,6 @@ export default function Operations({
         setSearch("")
         setQuery("")
         setEstateFilter([])
-        setRegionFilter([])
         setParkFilter([])
         setTypeFilter("")
         setVehicleFilter("")
@@ -384,7 +381,6 @@ export default function Operations({
       setDetailId(focusCardId)
       setDetailTab("Thông tin thẻ")
       setEstateFilter([])
-      setRegionFilter([])
       setParkFilter([])
       setTypeFilter("")
       setVehicleFilter("")
@@ -397,7 +393,6 @@ export default function Operations({
   const park = parks.find((p) => p.key === editor?.parkKey)
   const opGeo: CardOperationGeoFilter = {
     estate: estateFilter,
-    regionCodes: regionFilter,
     park: parkFilter,
   }
   const inventoryData =
@@ -995,7 +990,6 @@ export default function Operations({
         key: park.value,
         value: park.value,
         estate: park.estate,
-        region: park.region,
         park: park.park,
         name: park.name,
         label: park.label,
@@ -1142,7 +1136,6 @@ export default function Operations({
     setSearch("")
     setQuery("")
     setEstateFilter([])
-    setRegionFilter([])
     setParkFilter([])
     setStatusFilter("")
     setTypeFilter("")
@@ -1184,7 +1177,6 @@ export default function Operations({
   const syncOpFilterDraft = () => {
     setOpFilterDraft({
       estate: estateFilter,
-      regionCodes: regionFilter,
       park: parkFilter,
       status: statusFilter,
       type: typeFilter,
@@ -1243,15 +1235,6 @@ export default function Operations({
           },
         ]
       : []),
-    ...(regionFilter.length
-      ? [
-          {
-            key: "regionCodes",
-            label: "Vùng",
-            values: regionFilter.map(regionName),
-          },
-        ]
-      : []),
     ...(parkFilter.length
       ? [
           {
@@ -1305,7 +1288,6 @@ export default function Operations({
             onReset={() => {
               setOpFilterDraft({
                 estate: [],
-                regionCodes: [],
                 park: [],
                 status: "",
                 type: "",
@@ -1317,7 +1299,6 @@ export default function Operations({
             }}
             onApply={() => {
               setEstateFilter(opFilterDraft.estate)
-              setRegionFilter(opFilterDraft.regionCodes)
               setParkFilter(opFilterDraft.park)
               setStatusFilter(opFilterDraft.status)
               setTypeFilter(opFilterDraft.type)
@@ -1394,7 +1375,6 @@ export default function Operations({
               geography={activeGeography}
               value={{
                 estate: opFilterDraft.estate,
-                regionCodes: opFilterDraft.regionCodes,
                 park: opFilterDraft.park,
               }}
               onChange={(selection) => {
@@ -1406,7 +1386,6 @@ export default function Operations({
                 setOpFilterDraft((prev) => ({
                   ...prev,
                   estate: selection.estate,
-                  regionCodes: selection.regionCodes,
                   park: selection.park,
                 }))
               }}
@@ -1471,8 +1450,6 @@ export default function Operations({
           } else if (key === "estate") {
             setEstateFilter([])
             setParkFilter([])
-          } else if (key === "regionCodes") {
-            setRegionFilter([])
           } else if (key === "park") {
             setParkFilter([])
           } else if (key === "status") setStatusFilter("")
@@ -1601,7 +1578,6 @@ export default function Operations({
                         "Ngày tạo": c.createdAt ? new Date(c.createdAt).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}) : "",
                         "Người cập nhật": c.updatedBy || "",
                         "Cập nhật cuối": c.updatedAt ? new Date(c.updatedAt).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}) : "",
-                        "Vùng": regionName(activeGeography.regionOf(c.estate, event?.park ?? c.park)),
                         "Kho bãi": event?.park ?? c.park,
                         ...(screen === "inventory" ? {
                           "Mốc tính": inventoryData.isSnapshot ? `Chốt hết ngày ${date(inventoryData.asOf)}` : "Hiện tại",
@@ -1634,7 +1610,6 @@ export default function Operations({
                           return {
                             "Số biên bản": i.id,
                             "Mã thẻ": i.cardId,
-                            "Vùng": card ? regionName(activeGeography.regionOf(card.estate, card.park)) : "—",
                             "Kho bãi": card?.park || "—",
                             Loại: i.kind,
                             "Số tiền": i.fee,
@@ -1651,12 +1626,10 @@ export default function Operations({
                             "Biển số": s.plate,
                           }))
                         : (showingHandoffs ? handoffRecords : lotRecords).map((r) => {
-                            const regionLabel = regionName(activeGeography.regionOf(r.estate, r.park))
                             if ("supplier" in r) {
                               const summary = lotSummary(state, r)
                               return {
                                 "Mã lô": r.id,
-                                "Vùng": regionLabel,
                                 "Kho bãi": r.park,
                                 "Loại thẻ": summary.type,
                                 "Nhà cung cấp": r.supplier,
@@ -1669,7 +1642,6 @@ export default function Operations({
                             }
                             return {
                               "Mã phiếu giao": r.id,
-                              "Vùng": regionLabel,
                               "Bãi nhận": r.park,
                               "Từ lô": r.lotId || "—",
                               "Người nhận": r.recipient,
@@ -1878,8 +1850,7 @@ export default function Operations({
                                   estates.find(
                                     (estate) => estate.id === row.estate,
                                   )?.short
-                                }{" "}
-                                · {regionName(row.region)}
+                                }
                               </span>
                             </td>
                             <td>
@@ -1907,7 +1878,6 @@ export default function Operations({
                                     start: inventoryPeriod.start,
                                     end: inventoryPeriod.end,
                                     estate: [row.estate],
-                                    regionCodes: [row.region],
                                     park: [row.value],
                                     keyword: search.trim(),
                                     type: lookupSelection(typeFilter),

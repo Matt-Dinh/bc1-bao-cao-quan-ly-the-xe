@@ -1,5 +1,7 @@
 # Mapping Vùng → TTTM/Bãi xe của Vincom Retail
 
+> **Trạng thái (16/12/2026):** Đã ngừng áp dụng — Bãi xe không tách theo Vùng; quản lý nhiều bãi sẽ được phân quyền trực tiếp theo tài khoản cho từng bãi xe.
+
 Nguồn là Phụ lục 1, trang 2–4 của Thông báo quyết định số 08122026/TB/QĐBN ngày 08/12/2026. Tên cơ sở lấy từ cột BQL. Phụ lục cung cấp tên cơ sở, chưa có mã Vùng và ID bãi xe để nhập vào CMS.
 
 ## Tổng hợp

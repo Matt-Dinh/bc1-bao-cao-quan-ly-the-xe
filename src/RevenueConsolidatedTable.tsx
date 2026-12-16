@@ -99,7 +99,7 @@ export function RevenueConsolidatedTable({
     return <div className="parking-empty">Không có doanh thu trong khoảng thời gian đã chọn</div>
   }
 
-  const regionCount = new Set(rows.map((row) => row.regionCode)).size
+  const estateCount = new Set(rows.map((row) => row.estateId)).size
 
   return (
     <>
@@ -110,13 +110,10 @@ export function RevenueConsolidatedTable({
               <th rowSpan={2} className="revenue-accounting-index is-sticky-col is-sticky-1" scope="col">
                 STT
               </th>
-              <th rowSpan={2} className="revenue-consolidated-region is-sticky-col is-sticky-2" scope="col">
-                Vùng
-              </th>
-              <th rowSpan={2} className="revenue-consolidated-mall is-sticky-col is-sticky-3" scope="col">
+              <th rowSpan={2} className="revenue-consolidated-mall is-sticky-col is-sticky-2" scope="col">
                 Mã TTTM/Bãi xe
               </th>
-              <th rowSpan={2} className="revenue-consolidated-site is-sticky-col is-sticky-4" scope="col">
+              <th rowSpan={2} className="revenue-consolidated-site is-sticky-col is-sticky-3" scope="col">
                 Tên TTTM/Bãi xe
               </th>
               <th rowSpan={2} className="revenue-consolidated-date" scope="col">
@@ -210,11 +207,8 @@ export function RevenueConsolidatedTable({
             {rows.map((row, idx) => (
               <tr key={row.siteId}>
                 <td className="revenue-accounting-index is-sticky-col is-sticky-1">{idx + 1}</td>
-                <td className="revenue-consolidated-region is-sticky-col is-sticky-2" title={row.regionName}>
-                  {row.regionName}
-                </td>
-                <td className="revenue-consolidated-mall is-sticky-col is-sticky-3">{row.mallCode}</td>
-                <td className="revenue-consolidated-site is-sticky-col is-sticky-4">
+                <td className="revenue-consolidated-mall is-sticky-col is-sticky-2">{row.mallCode}</td>
+                <td className="revenue-consolidated-site is-sticky-col is-sticky-3">
                   <button
                     type="button"
                     className="revenue-site-drill-btn"
@@ -233,9 +227,8 @@ export function RevenueConsolidatedTable({
             ))}
             <tr className="revenue-accounting-total">
               <td className="revenue-accounting-index is-sticky-col is-sticky-1" />
-              <td className="revenue-consolidated-region is-sticky-col is-sticky-2" />
-              <td className="revenue-consolidated-mall is-sticky-col is-sticky-3" />
-              <td className="revenue-consolidated-site is-sticky-col is-sticky-4">
+              <td className="revenue-consolidated-mall is-sticky-col is-sticky-2" />
+              <td className="revenue-consolidated-site is-sticky-col is-sticky-3">
                 <span className="font-semibold">Tổng cộng</span>
               </td>
               <td className="revenue-consolidated-date" />
@@ -247,7 +240,7 @@ export function RevenueConsolidatedTable({
       </div>
       <div className="revenue-consolidated-footer">
         <span>
-          {fmt(regionCount)} vùng · {fmt(rows.length)} TTTM/bãi xe
+          {fmt(estateCount)} công ty · {fmt(rows.length)} TTTM/bãi xe
         </span>
         <span>Bấm tên TTTM/bãi xe để xem chi tiết theo từng gói dịch vụ</span>
       </div>

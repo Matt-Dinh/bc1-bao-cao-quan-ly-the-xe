@@ -1,7 +1,6 @@
 import { allowedSites, dayAt, dayMinutes, dayStart, dayType, daysIn, overCapacityTripAlert, parkedDuringExceededHour, siteById, statusAt, touches, tripAlerts, tripLookupMode, tripLookupWindow, tripMatchesVehicleSelection } from "./parking-model"
 import type { ParkingAccess, ParkingFilters, ParkingSettings, ParkingTripScope, Trip } from "./parking-model"
 import { tripGuest, tripVehicle } from "./behavior-model"
-import { siteRegionCode } from "./card-regions"
 
 import { tripLookupValues } from "./parking-filter-values"
 export { tripLookupScopeKeys, tripLookupOptionKeys, tripLookupValues, tripLookupValue } from "./parking-filter-values"
@@ -18,7 +17,6 @@ export function prepareTripDayFilter(params: URLSearchParams, filters: ParkingFi
 export function tripLookupScope(params: URLSearchParams): ParkingTripScope {
   return {
     estates: tripLookupValues(params, "estate"),
-    regions: tripLookupValues(params, "region"),
     sites: tripLookupValues(params, "site"),
     vehicles: tripLookupValues(params, "vehicle"),
   }
@@ -27,11 +25,8 @@ export function tripMatchesScope(
   trip: Trip,
   scope: ParkingTripScope,
   behavior = false,
-  parkingLots?: readonly { id: string; regionCode?: string }[],
 ) {
-  const regions = scope.regions ?? []
   return (!scope.estates.length || scope.estates.includes(siteById(trip.site)?.estate ?? "")) &&
-    (!regions.length || regions.includes(siteRegionCode(trip.site, parkingLots))) &&
     (!scope.sites.length || scope.sites.includes(trip.site)) &&
     tripMatchesVehicleSelection(trip, scope.vehicles, behavior ? tripVehicle(trip) : undefined)
 }

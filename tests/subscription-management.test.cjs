@@ -1242,27 +1242,19 @@ test("subscription audit metadata, change history diffs, same-state guard and de
   assert.doesNotThrow(() => saveSubscriber(deleted, input))
 })
 
-test("serviceMatchesScope filters services across Công ty → Vùng → TTTM/Bãi xe hierarchy", () => {
+test("serviceMatchesScope filters services across Công ty → TTTM/Bãi xe hierarchy", () => {
   const { state, service } = setup()
   const multi = saveManagedService(state, {
     ...service,
     id: "",
-    name: "Gói liên vùng",
+    name: "Gói liên bãi",
     parkIds: ["B:0", "B:1"],
   })
   const svc = directoryOf(multi).services[0]
 
-  assert.equal(serviceMatchesScope(svc, [], [], ["KEY-VMM-VCC-VCP"]), true)
-  assert.equal(serviceMatchesScope(svc, ["B"], [], ["KEY-VMM-VCC"]), true)
-  assert.equal(serviceMatchesScope(svc, ["B"], ["B:0"], ["KEY-VMM-VCC"]), false)
-  assert.equal(serviceMatchesScope(svc, ["B"], ["B:0"], ["KEY-VMM-VCC-VCP"]), true)
-  assert.equal(serviceMatchesScope(svc, [], [], ["V1"]), false)
-
-  const customLots = [
-    { id: "B:0", regionCode: "V1" },
-    { id: "B:1", regionCode: "V2" },
-  ]
-  assert.equal(serviceMatchesScope(svc, ["B"], [], ["V1"], customLots), true)
-  assert.equal(serviceMatchesScope(svc, ["B"], ["B:1"], ["V1"], customLots), false)
-  assert.equal(serviceMatchesScope(svc, ["B"], [], ["KEY-VMM-VCC-VCP"], customLots), false)
+  assert.equal(serviceMatchesScope(svc, ["B"], []), true)
+  assert.equal(serviceMatchesScope(svc, ["A"], []), false)
+  assert.equal(serviceMatchesScope(svc, ["B"], ["B:0"]), true)
+  assert.equal(serviceMatchesScope(svc, ["B"], ["B:2"]), false)
+  assert.equal(serviceMatchesScope(svc, [], ["B:1"]), true)
 })

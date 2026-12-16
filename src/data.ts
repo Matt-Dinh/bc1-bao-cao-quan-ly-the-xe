@@ -102,7 +102,6 @@ export const alertNames: Record<number, string> = {
 export const cardAlertIds = Object.keys(alertNames).map(Number)
 export type Filters = {
   estate: string
-  regionCodes?: string
   park: string
   type: string
   vehicle: string
@@ -114,7 +113,6 @@ export type Filters = {
 }
 export const defaults: Filters = {
   estate: "",
-  regionCodes: "",
   park: "",
   type: "",
   vehicle: "",
