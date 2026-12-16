@@ -74,7 +74,7 @@ interface Props {
   revenue?: RevenueTripActions
   operations?: OperationState
   tripUpdates?: Trip[]
-  parkingLots?: readonly { id: string; name?: string; regionCode?: string }[]
+  parkingLots?: readonly { id: string; name?: string }[]
 }
 export default function Parking({
   screen,
@@ -102,11 +102,10 @@ export default function Parking({
   }, [baseTrips, revenue?.state.tripUpdates, tripUpdates])
   const defaults = defaultParkingFilters(cutoff)
   const lookupScope = useMemo(() => screen === "parking-report" ? tripLookupScope(params) : undefined,
-    [screen, JSON.stringify(params.getAll("estate")), JSON.stringify(params.getAll("region")), JSON.stringify(params.getAll("site")), JSON.stringify(params.getAll("vehicle"))])
+    [screen, JSON.stringify(params.getAll("estate")), JSON.stringify(params.getAll("site")), JSON.stringify(params.getAll("vehicle"))])
   const filters = useMemo<ParkingFilters>(
     () => ({
       estate: lookupScope ? lookupScope.estates.length === 1 ? lookupScope.estates[0] : "" : params.get("estate") || "",
-      region: lookupScope ? (lookupScope.regions?.length === 1 ? lookupScope.regions[0] : "") : params.get("region") || "",
       site: lookupScope ? lookupScope.sites.length === 1 ? lookupScope.sites[0] : "" : params.get("site") || "",
       vehicle:
         parkingVehicles.find((vehicle) => params.get("vehicle") === vehicle) ??
@@ -116,7 +115,6 @@ export default function Parking({
     }),
     [
       params.get("estate"),
-      params.get("region"),
       params.get("site"),
       params.get("vehicle"),
       params.get("start"),
@@ -129,7 +127,7 @@ export default function Parking({
   )
   const reportSelection = useMemo(
     () => screen === "parking-report" && lookupScope
-      ? { estates: lookupScope.estates, regions: lookupScope.regions ?? [], sites: lookupScope.sites, vehicles: [filters.vehicle] }
+      ? { estates: lookupScope.estates, sites: lookupScope.sites, vehicles: [filters.vehicle] }
       : lookupScope,
     [screen, lookupScope, filters.vehicle],
   )
@@ -171,17 +169,17 @@ export default function Parking({
     error?: boolean
   } | null>(null)
   const parkingLotsKey = useMemo(
-    () => parkingLots?.map((lot) => `${lot.id}:${lot.name ?? ""}:${lot.regionCode ?? ""}`).join("|") ?? "",
+    () => parkingLots?.map((lot) => `${lot.id}:${lot.name ?? ""}`).join("|") ?? "",
     [parkingLots],
   )
-  const key = `${screen}/${access.role}/${access.estate}/${filters.estate}/${filters.region ?? ""}/${filters.site}/${filters.start}/${filters.end}/${filters.vehicle}/${JSON.stringify(lookupScope)}/${parkingLotsKey}/${attempt}`
+  const key = `${screen}/${access.role}/${access.estate}/${filters.estate}/${filters.site}/${filters.start}/${filters.end}/${filters.vehicle}/${JSON.stringify(lookupScope)}/${parkingLotsKey}/${attempt}`
   useEffect(() => {
     if (!trips || error || denied || configuration) return
     const timer = window.setTimeout(() => {
       try {
         setCalculation({
           key,
-          data: buildParkingReport(trips, settings, filters, access, reportSelection, parkingLots),
+          data: buildParkingReport(trips, settings, filters, access, reportSelection),
         })
       } catch {
         setCalculation((current) => ({
@@ -240,7 +238,6 @@ export default function Parking({
   const resetFilters = () =>
     changeFilters({
       estate: null,
-      region: null,
       site: null,
       vehicle: null,
       start: null,
@@ -280,7 +277,7 @@ export default function Parking({
   const changes = model.changes.filter(
     (row) =>
       scope.some((site) => site.id === row.trip.site) &&
-      (lookupScope ? tripMatchesScope(row.trip, lookupScope, false, parkingLots) : row.trip.vehicle === filters.vehicle &&
+      (lookupScope ? tripMatchesScope(row.trip, lookupScope, false) : row.trip.vehicle === filters.vehicle &&
       (!filters.estate || siteById(row.trip.site)?.estate === filters.estate) &&
       (!filters.site || row.trip.site === filters.site)) &&
       row.day >= filters.start &&
@@ -336,7 +333,6 @@ export default function Parking({
           actor,
           vnNow(),
           reportSelection,
-          parkingLots,
         ),
       count,
     )
@@ -368,7 +364,7 @@ export default function Parking({
       (trip) =>
         trip.exited !== null &&
         trip.exited < trip.entered &&
-        (lookupScope ? tripMatchesScope(trip, lookupScope, false, parkingLots) : trip.vehicle === filters.vehicle) &&
+        (lookupScope ? tripMatchesScope(trip, lookupScope, false) : trip.vehicle === filters.vehicle) &&
         scope.some((site) => site.id === trip.site) &&
         inWindow(
           trip.exited,

@@ -1,5 +1,4 @@
 import { estates, normalize } from "./data"
-import { siteRegionCode } from "./card-regions"
 import { tripLookupValues } from "./parking-filter-values"
 
 export const parkingVehicles = [
@@ -239,7 +238,6 @@ export const isLocked = (day: string, now = vnNow()) =>
 
 export interface ParkingFilters {
   estate: string
-  region?: string
   site: string
   vehicle: Vehicle
   start: string
@@ -247,7 +245,6 @@ export interface ParkingFilters {
 }
 export interface ParkingTripScope {
   estates: readonly string[]
-  regions?: readonly string[]
   sites: readonly string[]
   vehicles: readonly string[]
 }
@@ -832,20 +829,14 @@ export function buildParkingReport(
   filters: ParkingFilters,
   access: ParkingAccess,
   selection?: ParkingTripScope,
-  parkingLots?: readonly { id: string; regionCode?: string }[],
 ) {
   const first = filters.start < goLive ? goLive : filters.start
   const days = daysIn(first, filters.end)
   const start = dayStart(first),
     end = dayStart(filters.end) + dayMinutes
-  const filterRegions = filters.region
-    ? tripLookupValues(new URLSearchParams({ region: filters.region }), "region")
-    : []
-  const selectedRegions = selection?.regions ?? filterRegions
   const sites = allowedSites(access).filter(
     (site) =>
       (selection ? !selection.estates.length || selection.estates.includes(site.estate) : !filters.estate || filters.estate === site.estate) &&
-      (!selectedRegions.length || selectedRegions.includes(siteRegionCode(site.id, parkingLots))) &&
       (selection ? !selection.sites.length || selection.sites.includes(site.id) : !filters.site || filters.site === site.id),
   )
   const vehicles = selection ? tripBaseVehicles(selection.vehicles) : [filters.vehicle]

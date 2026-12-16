@@ -1,5 +1,4 @@
 import { estates } from "./data"
-import { demoRegionCodes, regionName, regionOptions } from "./card-regions"
 import type { ParkingAccess } from "./parking-model"
 import { parkingRoles } from "./parking-model"
 
@@ -32,6 +31,14 @@ export const parkingFloorTypeLabels: Record<ParkingFloorType, string> = {
   CAR: "Ô tô",
   MOTORBIKE: "Xe máy",
   BICYCLE: "Xe đạp",
+}
+
+export const PARKING_GATE_STATUSES = ["ACTIVE", "LIMITED", "INACTIVE"] as const
+export type ParkingGateStatus = (typeof PARKING_GATE_STATUSES)[number]
+export const parkingGateStatusLabels: Record<ParkingGateStatus, string> = {
+  ACTIVE: "Đang hoạt động",
+  LIMITED: "Hạn chế",
+  INACTIVE: "Ngừng hoạt động",
 }
 
 export const LANE_DIRECTIONS = ["IN", "OUT", "IN_OUT"] as const
@@ -208,7 +215,6 @@ export interface ParkingLotRecord {
   code: string
   name: string
   estateId: string
-  regionCode?: string
   state: ParkingLotState
   areaId?: string
   blockCode?: string
@@ -247,6 +253,37 @@ export interface ParkingFloorRecord {
   createdAt: string
   updatedAt: string
 }
+
+export interface ParkingGateRecord {
+  id: string
+  parkingLotId: string
+  code: string
+  name: string
+  description: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ParkingGateInput {
+  id?: string
+  parkingLotId: string
+  code?: string
+  name: string
+  description: string
+}
+
+export type ParkingGateValidationErrors = Partial<
+  Record<"code" | "name" | "description", string>
+>
+
+export interface CreateGateDraft {
+  id: string
+  code: string
+  name: string
+  description: string
+}
+
+export type CreateGateDraftErrors = Record<string, ParkingGateValidationErrors>
 
 export interface EdgeNodeRecord {
   id: string
@@ -292,6 +329,7 @@ export interface LaneRecord {
   code: string
   name: string
   parkingLotId: string
+  gateId?: string
   direction: LaneDirection
   vehicleType?: LaneVehicleType
   openMode: LaneOpenMode
@@ -327,6 +365,7 @@ export interface InfraState {
   units: LocationUnit[]
   parkingLots: ParkingLotRecord[]
   parkingFloors: ParkingFloorRecord[]
+  parkingGates: ParkingGateRecord[]
   lanes: LaneRecord[]
   edges: EdgeNodeRecord[]
   edgeAssignments: ParkingLotEdgeAssignment[]
@@ -903,7 +942,6 @@ export function seedInfraState(): InfraState {
         code: cfg.code,
         name: park,
         estateId: estate.id,
-        regionCode: demoRegionCodes[id],
         state: cfg.state ?? "ACTIVE",
         areaId: cfg.areaId,
         blockCode: cfg.blockCode,
@@ -1001,12 +1039,70 @@ export function seedInfraState(): InfraState {
     },
   ]
 
+  const parkingGates: ParkingGateRecord[] = [
+    {
+      id: "gate-1",
+      parkingLotId: "A:0",
+      code: "CG-VH01-01",
+      name: "Cổng 1A",
+      description: "Cổng chính đón ô tô khu S1.",
+      createdAt: "2026-08-15T08:30:00+07:00",
+      updatedAt: "2026-10-20T16:00:00+07:00",
+    },
+    {
+      id: "gate-2",
+      parkingLotId: "A:0",
+      code: "CG-VH01-02",
+      name: "Cổng 2A",
+      description: "Cổng xe máy và làn đảo chiều khu S1.",
+      createdAt: "2026-08-15T08:40:00+07:00",
+      updatedAt: "2026-10-20T16:05:00+07:00",
+    },
+    {
+      id: "gate-3",
+      parkingLotId: "A:1",
+      code: "CG-VH02-01",
+      name: "Cổng chính S2",
+      description: "Cổng vào/ra chính cụm S2.",
+      createdAt: "2026-08-18T09:30:00+07:00",
+      updatedAt: "2026-10-21T10:30:00+07:00",
+    },
+    {
+      id: "gate-4",
+      parkingLotId: "B:0",
+      code: "CG-VCR01-01",
+      name: "Cổng chính TTTM",
+      description: "Cổng hầm VMM Ocean Park.",
+      createdAt: "2026-08-20T08:30:00+07:00",
+      updatedAt: "2026-10-24T09:00:00+07:00",
+    },
+    {
+      id: "gate-5",
+      parkingLotId: "C:0",
+      code: "CG-VEC01-01",
+      name: "Cổng 1 – Triển lãm",
+      description: "Cổng chính đón khách sự kiện triển lãm.",
+      createdAt: "2026-09-01T07:45:00+07:00",
+      updatedAt: "2026-10-18T14:30:00+07:00",
+    },
+    {
+      id: "gate-6",
+      parkingLotId: "C:0",
+      code: "CG-VEC01-02",
+      name: "Cổng 2 – Dự phòng",
+      description: "Cổng dự phòng mở khi lưu lượng sự kiện tăng cao.",
+      createdAt: "2026-09-01T07:50:00+07:00",
+      updatedAt: "2026-10-18T14:35:00+07:00",
+    },
+  ]
+
   const lanes: LaneRecord[] = [
     {
       id: "lane-1",
       code: "LN-VH01-01",
       name: "Làn vào ô tô 1",
       parkingLotId: "A:0",
+      gateId: "gate-1",
       direction: "IN",
       vehicleType: "CAR",
       openMode: "AUTO",
@@ -1022,6 +1118,7 @@ export function seedInfraState(): InfraState {
       code: "LN-VH01-02",
       name: "Làn ra ô tô 1",
       parkingLotId: "A:0",
+      gateId: "gate-1",
       direction: "OUT",
       vehicleType: "CAR",
       openMode: "AUTO",
@@ -1037,6 +1134,7 @@ export function seedInfraState(): InfraState {
       code: "LN-VH01-03",
       name: "Làn vào/ra xe máy 1",
       parkingLotId: "A:0",
+      gateId: "gate-2",
       direction: "IN_OUT",
       vehicleType: "MOTORBIKE",
       openMode: "MANUAL",
@@ -1052,6 +1150,7 @@ export function seedInfraState(): InfraState {
       code: "LN-VH02-01",
       name: "Làn vào ô tô S2",
       parkingLotId: "A:1",
+      gateId: "gate-3",
       direction: "IN",
       vehicleType: "ELECTRIC_CAR",
       openMode: "AUTO",
@@ -1067,6 +1166,7 @@ export function seedInfraState(): InfraState {
       code: "LN-VH02-02",
       name: "Làn ra hỗn hợp S2",
       parkingLotId: "A:1",
+      gateId: "gate-3",
       direction: "OUT",
       vehicleType: "MIXED",
       openMode: "MANUAL",
@@ -1097,6 +1197,7 @@ export function seedInfraState(): InfraState {
       code: "LN-VCR01-01",
       name: "Làn vào TTTM 1",
       parkingLotId: "B:0",
+      gateId: "gate-4",
       direction: "IN",
       vehicleType: "CAR",
       openMode: "AUTO",
@@ -1112,6 +1213,7 @@ export function seedInfraState(): InfraState {
       code: "LN-VCR01-02",
       name: "Làn ra TTTM 1",
       parkingLotId: "B:0",
+      gateId: "gate-4",
       direction: "OUT",
       vehicleType: "CAR",
       openMode: "AUTO",
@@ -1157,6 +1259,7 @@ export function seedInfraState(): InfraState {
       code: "LN-VEC01-01",
       name: "Làn vào Nhà triển lãm 1",
       parkingLotId: "C:0",
+      gateId: "gate-5",
       direction: "IN",
       vehicleType: "CAR",
       openMode: "AUTO",
@@ -1172,6 +1275,7 @@ export function seedInfraState(): InfraState {
       code: "LN-VEC01-02",
       name: "Làn ra Nhà triển lãm 1",
       parkingLotId: "C:0",
+      gateId: "gate-5",
       direction: "OUT",
       vehicleType: "CAR",
       openMode: "MANUAL",
@@ -1400,6 +1504,7 @@ export function seedInfraState(): InfraState {
     units,
     parkingLots,
     parkingFloors,
+    parkingGates,
     lanes,
     edges,
     edgeAssignments,
@@ -1429,6 +1534,30 @@ export function floorByFloorId(state: InfraState, floorId?: string) {
   return floorId ? state.floors.find((f) => f.floorId === floorId) : undefined
 }
 
+export function gateById(state: InfraState, gateId?: string) {
+  return gateId ? state.parkingGates.find((g) => g.id === gateId) : undefined
+}
+
+export function gatesOfLot(state: InfraState, parkingLotId?: string) {
+  if (!parkingLotId) return []
+  return state.parkingGates.filter((g) => g.parkingLotId === parkingLotId)
+}
+
+export function deriveParkingGateStatus(
+  lanes: readonly LaneRecord[],
+  gateId: string,
+): ParkingGateStatus {
+  const gateLanes = lanes.filter((lane) => lane.gateId === gateId)
+  if (!gateLanes.length) return "INACTIVE"
+  const activeCount = gateLanes.filter((lane) => lane.status === "ACTIVE").length
+  if (activeCount === 0) return "INACTIVE"
+  return activeCount === gateLanes.length ? "ACTIVE" : "LIMITED"
+}
+
+export function parkingGateLabel(gate: ParkingGateRecord) {
+  return `${gate.name} (${gate.code})`
+}
+
 export function parkingLotLabel(lot: ParkingLotRecord) {
   return `${lot.name} · ${estateShortOf(lot.estateId)}`
 }
@@ -1439,7 +1568,6 @@ export interface ParkingLotInput {
   id?: string
   name: string
   estateId: string
-  regionCode?: string
   state: ParkingLotState
   areaId: string
   blockCode: string
@@ -1464,7 +1592,6 @@ export type ParkingLotValidationErrors = Partial<
   Record<
     | "name"
     | "estateId"
-    | "regionCode"
     | "totalSlots"
     | "totalOtherSlots"
     | "latitude"
@@ -1501,9 +1628,6 @@ export function validateParkingLotInput(
   input: ParkingLotInput,
 ): ParkingLotValidationErrors {
   const errors: ParkingLotValidationErrors = {}
-  if (input.regionCode && !regionOptions.some((region) => region.value === input.regionCode)) {
-    errors.regionCode = "Vui lòng chọn vùng trong danh mục."
-  }
   const name = input.name.trim()
   if (!name) errors.name = "Vui lòng nhập tên bãi xe"
   else if (name.length > INFRA_FIELD_LIMITS.name) {
@@ -1575,6 +1699,7 @@ export function saveParkingLot(
   state: InfraState,
   input: ParkingLotInput,
   actor: string,
+  initialGates?: CreateGateDraft[],
 ): { state: InfraState; record: ParkingLotRecord; created: boolean } {
   const errors = validateParkingLotInput(state, input)
   const firstError = Object.values(errors).find(Boolean)
@@ -1612,7 +1737,6 @@ export function saveParkingLot(
     const updated: ParkingLotRecord = {
       ...existing,
       name: input.name.trim(),
-      regionCode: input.regionCode === undefined ? existing.regionCode : input.regionCode || undefined,
       state: input.state,
       areaId,
       blockCode,
@@ -1633,7 +1757,6 @@ export function saveParkingLot(
       if (before !== after) changes.push({ field, before, after })
     }
     diff("Tên bãi xe", existing.name, updated.name)
-    diff("Vùng", regionName(existing.regionCode), regionName(updated.regionCode))
     diff(
       "Trạng thái",
       parkingLotStateLabels[existing.state],
@@ -1729,6 +1852,14 @@ export function saveParkingLot(
     `BX-${estateCode}`,
     state.parkingLots.map((lot) => lot.code),
   )
+  const draftGates = initialGates ?? []
+  if (draftGates.length) {
+    const draftErrors = validateCreateGateDrafts(state, draftGates)
+    const firstGateError = draftGates
+      .map((d) => Object.values(draftErrors[d.id] ?? {}).find(Boolean))
+      .find(Boolean)
+    if (firstGateError) throw new Error(firstGateError)
+  }
   let suffix = state.parkingLots.filter((lot) => lot.estateId === input.estateId).length
   while (state.parkingLots.some((lot) => lot.id === `${input.estateId}:${suffix}`)) {
     suffix += 1
@@ -1738,7 +1869,6 @@ export function saveParkingLot(
     code,
     name: input.name.trim(),
     estateId: input.estateId,
-    regionCode: input.regionCode || undefined,
     state: input.state,
     areaId,
     blockCode,
@@ -1756,12 +1886,37 @@ export function saveParkingLot(
     createdBy: actor,
     updatedBy: actor,
   }
+  const lotCodeShort = createdRecord.code.replace(/^BX-/, "").replace(/-/g, "")
+  const usedGateCodes = state.parkingGates.map((g) => g.code)
+  const createdGates: ParkingGateRecord[] = draftGates.map((draft, index) => {
+    const manualCode = draft.code.trim()
+    const gateCode = manualCode || nextSequentialCode(`CG-${lotCodeShort}`, usedGateCodes)
+    usedGateCodes.push(gateCode)
+    return {
+      id: `gate-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 5)}`,
+      parkingLotId: createdRecord.id,
+      code: gateCode,
+      name: draft.name.trim(),
+      description: draft.description.trim(),
+      createdAt: now,
+      updatedAt: now,
+    }
+  })
   const createdSapChanges: InfraAuditDiff[] = PARKING_LOT_SAP_FIELDS.flatMap(
     (field) =>
       createdRecord[field.key]
         ? [{ field: field.label, before: "—", after: createdRecord[field.key]! }]
         : [],
   )
+  const gateAuditChanges: InfraAuditDiff[] = createdGates.length
+    ? [
+        {
+          field: "Cổng bãi xe",
+          before: "—",
+          after: createdGates.map((g) => parkingGateLabel(g)).join(", "),
+        },
+      ]
+    : []
   const audit: InfraAuditEntry = {
     id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     entityType: "parking-lot",
@@ -1774,10 +1929,8 @@ export function saveParkingLot(
       { field: "Mã bãi xe", before: "—", after: createdRecord.code },
       { field: "Tên bãi xe", before: "—", after: createdRecord.name },
       { field: "Công ty PnL", before: "—", after: estateNameOf(createdRecord.estateId) },
-      ...(createdRecord.regionCode
-        ? [{ field: "Vùng", before: "—", after: regionName(createdRecord.regionCode) }]
-        : []),
       ...createdSapChanges,
+      ...gateAuditChanges,
     ],
   }
   return {
@@ -1786,6 +1939,7 @@ export function saveParkingLot(
     state: {
       ...state,
       parkingLots: [createdRecord, ...state.parkingLots],
+      parkingGates: [...state.parkingGates, ...createdGates],
       audits: [audit, ...state.audits],
     },
   }
@@ -1798,10 +1952,11 @@ export function deleteParkingLot(
 ): InfraState {
   const hasLane = state.lanes.some((lane) => lane.parkingLotId === lotId)
   const hasFloor = state.parkingFloors.some((floor) => floor.parkingLotId === lotId)
+  const hasGate = state.parkingGates.some((gate) => gate.parkingLotId === lotId)
   const hasEdge = state.edgeAssignments.some((a) => a.parkingLotId === lotId)
-  if (hasLane || hasFloor || hasEdge || serviceCountForLot > 0) {
+  if (hasLane || hasFloor || hasGate || hasEdge || serviceCountForLot > 0) {
     throw new Error(
-      "Bãi xe còn cấu hình (làn, tầng, gói dịch vụ, máy chủ bãi…) nên không xoá được — chuyển sang Không hoạt động nếu không dùng nữa",
+      "Bãi xe còn cấu hình (cổng, làn, tầng, gói dịch vụ, máy chủ bãi…) nên không xoá được — chuyển sang Không hoạt động nếu không dùng nữa",
     )
   }
   return {
@@ -1998,6 +2153,232 @@ export function deleteParkingFloorMap(
   }
 }
 
+// ── Parking Gate Validation & Mutations ──
+
+const GATE_CODE_PATTERN = /^[A-Za-z0-9_-]+$/
+
+export function validateParkingGateInput(
+  state: InfraState,
+  input: ParkingGateInput,
+): ParkingGateValidationErrors {
+  const errors: ParkingGateValidationErrors = {}
+  const name = input.name.trim()
+  if (!name) errors.name = "Vui lòng nhập tên cổng"
+  else if (name.length > INFRA_FIELD_LIMITS.name) {
+    errors.name = `Tối đa ${INFRA_FIELD_LIMITS.name} ký tự`
+  } else if (
+    state.parkingGates.some(
+      (g) =>
+        g.id !== input.id &&
+        g.parkingLotId === input.parkingLotId &&
+        g.name.trim().toLowerCase() === name.toLowerCase(),
+    )
+  ) {
+    errors.name = `Bãi xe đã có cổng tên ${name}`
+  }
+
+  if (!input.id) {
+    const code = (input.code ?? "").trim()
+    if (code) {
+      if (code.length > INFRA_FIELD_LIMITS.code) {
+        errors.code = `Tối đa ${INFRA_FIELD_LIMITS.code} ký tự`
+      } else if (!GATE_CODE_PATTERN.test(code)) {
+        errors.code = "Mã cổng chỉ gồm chữ, số, dấu gạch ngang hoặc gạch dưới"
+      } else if (
+        state.parkingGates.some((g) => g.code.toLowerCase() === code.toLowerCase())
+      ) {
+        errors.code = `Mã cổng ${code} đã tồn tại`
+      }
+    }
+  }
+
+  if (input.description.trim().length > INFRA_FIELD_LIMITS.description) {
+    errors.description = `Tối đa ${INFRA_FIELD_LIMITS.description} ký tự`
+  }
+  return errors
+}
+
+export function validateCreateGateDrafts(
+  state: InfraState,
+  drafts: CreateGateDraft[],
+): CreateGateDraftErrors {
+  const out: CreateGateDraftErrors = {}
+  const seenNames = new Set<string>()
+  const seenCodes = new Set<string>(
+    state.parkingGates.map((g) => g.code.trim().toLowerCase()),
+  )
+  for (const draft of drafts) {
+    const errors: ParkingGateValidationErrors = {}
+    const name = draft.name.trim()
+    if (!name) {
+      errors.name = "Vui lòng nhập tên cổng"
+    } else if (name.length > INFRA_FIELD_LIMITS.name) {
+      errors.name = `Tối đa ${INFRA_FIELD_LIMITS.name} ký tự`
+    } else if (seenNames.has(name.toLowerCase())) {
+      errors.name = `Trùng tên cổng ${name}`
+    } else {
+      seenNames.add(name.toLowerCase())
+    }
+
+    const code = draft.code.trim()
+    if (code) {
+      if (code.length > INFRA_FIELD_LIMITS.code) {
+        errors.code = `Tối đa ${INFRA_FIELD_LIMITS.code} ký tự`
+      } else if (!GATE_CODE_PATTERN.test(code)) {
+        errors.code = "Mã cổng chỉ gồm chữ, số, dấu gạch ngang hoặc gạch dưới"
+      } else if (seenCodes.has(code.toLowerCase())) {
+        errors.code = `Mã cổng ${code} đã tồn tại`
+      } else {
+        seenCodes.add(code.toLowerCase())
+      }
+    }
+
+    if (draft.description.trim().length > INFRA_FIELD_LIMITS.description) {
+      errors.description = `Tối đa ${INFRA_FIELD_LIMITS.description} ký tự`
+    }
+    if (Object.keys(errors).length) {
+      out[draft.id] = errors
+    }
+  }
+  return out
+}
+
+export function saveParkingGate(
+  state: InfraState,
+  input: ParkingGateInput,
+  actor: string,
+): { state: InfraState; record: ParkingGateRecord; created: boolean } {
+  const errors = validateParkingGateInput(state, input)
+  const firstError = Object.values(errors).find(Boolean)
+  if (firstError) throw new Error(firstError)
+
+  const now = infraNowIso()
+  const existing = input.id
+    ? state.parkingGates.find((g) => g.id === input.id)
+    : undefined
+
+  if (existing) {
+    // Gate code & parkingLotId are immutable after creation (BR-PKG-01).
+    const updated: ParkingGateRecord = {
+      ...existing,
+      name: input.name.trim(),
+      description: input.description.trim(),
+      updatedAt: now,
+    }
+    const changes: InfraAuditDiff[] = []
+    if (existing.name !== updated.name) {
+      changes.push({ field: "Tên cổng", before: existing.name, after: updated.name })
+    }
+    if (existing.description !== updated.description) {
+      changes.push({
+        field: "Mô tả cổng",
+        before: existing.description || "—",
+        after: updated.description || "—",
+      })
+    }
+    const audit: InfraAuditEntry = {
+      id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      entityType: "parking-lot",
+      entityId: updated.parkingLotId,
+      at: now,
+      actor,
+      action: "Cập nhật cổng",
+      subtitle: updated.name,
+      changes,
+    }
+    return {
+      created: false,
+      record: updated,
+      state: {
+        ...state,
+        parkingGates: state.parkingGates.map((g) =>
+          g.id === updated.id ? updated : g,
+        ),
+        audits: changes.length ? [audit, ...state.audits] : state.audits,
+      },
+    }
+  }
+
+  const lot = state.parkingLots.find((l) => l.id === input.parkingLotId)
+  const lotCodeShort = (lot?.code ?? "BX").replace(/^BX-/, "").replace(/-/g, "")
+  const manualCode = (input.code ?? "").trim()
+  const code =
+    manualCode ||
+    nextSequentialCode(
+      `CG-${lotCodeShort}`,
+      state.parkingGates.map((g) => g.code),
+    )
+  const createdRecord: ParkingGateRecord = {
+    id: `gate-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    parkingLotId: input.parkingLotId,
+    code,
+    name: input.name.trim(),
+    description: input.description.trim(),
+    createdAt: now,
+    updatedAt: now,
+  }
+  const audit: InfraAuditEntry = {
+    id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    entityType: "parking-lot",
+    entityId: createdRecord.parkingLotId,
+    at: now,
+    actor,
+    action: "Thêm cổng",
+    subtitle: createdRecord.name,
+    changes: [
+      { field: "Mã cổng", before: "—", after: createdRecord.code },
+      { field: "Tên cổng", before: "—", after: createdRecord.name },
+    ],
+  }
+  return {
+    created: true,
+    record: createdRecord,
+    state: {
+      ...state,
+      parkingGates: [...state.parkingGates, createdRecord],
+      audits: [audit, ...state.audits],
+    },
+  }
+}
+
+export function deleteParkingGate(
+  state: InfraState,
+  gateId: string,
+  actor?: string,
+): InfraState {
+  const gate = state.parkingGates.find((g) => g.id === gateId)
+  if (!gate) return state
+  const linkedLanes = state.lanes.filter((lane) => lane.gateId === gateId).length
+  if (linkedLanes > 0) {
+    throw new Error(
+      `Cổng đang có ${linkedLanes} làn xe trực thuộc nên không xoá được — vui lòng gỡ cổng khỏi các làn trước khi xoá`,
+    )
+  }
+  const now = infraNowIso()
+  const audits = actor
+    ? [
+        {
+          id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          entityType: "parking-lot" as const,
+          entityId: gate.parkingLotId,
+          at: now,
+          actor,
+          action: "Xoá cổng",
+          subtitle: gate.name,
+          changes: [
+            { field: "Cổng", before: parkingGateLabel(gate), after: "Đã xoá" },
+          ],
+        },
+        ...state.audits,
+      ]
+    : state.audits
+  return {
+    ...state,
+    parkingGates: state.parkingGates.filter((g) => g.id !== gateId),
+    audits,
+  }
+}
+
 // ── Edge Assignment Mutations ──
 
 export function assignParkingLotEdge(
@@ -2158,6 +2539,7 @@ export function testEdgeConnection(state: InfraState, edgeId: string): InfraStat
 export interface LaneInput {
   id?: string
   parkingLotId: string
+  gateId?: string
   name: string
   direction: LaneDirection | ""
   vehicleType: LaneVehicleType | ""
@@ -2170,7 +2552,7 @@ export interface LaneInput {
 
 export type LaneValidationErrors = Partial<
   Record<
-    "parkingLotId" | "name" | "direction" | "openMode" | "ip" | "description",
+    "parkingLotId" | "gateId" | "name" | "direction" | "openMode" | "ip" | "description",
     string
   >
 >
@@ -2182,6 +2564,13 @@ export function validateLaneInput(
   const errors: LaneValidationErrors = {}
   if (!input.parkingLotId) {
     errors.parkingLotId = "Vui lòng chọn bãi xe"
+  }
+  const gateId = (input.gateId ?? "").trim()
+  if (gateId) {
+    const gate = state.parkingGates.find((g) => g.id === gateId)
+    if (!gate || gate.parkingLotId !== input.parkingLotId) {
+      errors.gateId = "Cổng không thuộc bãi xe đã chọn"
+    }
   }
   const name = input.name.trim()
   if (!name) errors.name = "Vui lòng nhập tên làn xe"
@@ -2219,6 +2608,7 @@ export function saveLane(
   if (firstError) throw new Error(firstError)
 
   const now = infraNowIso()
+  const normalizedGateId = (input.gateId ?? "").trim() || undefined
   const existing = input.id
     ? state.lanes.find((lane) => lane.id === input.id)
     : undefined
@@ -2227,6 +2617,7 @@ export function saveLane(
     // Parking lot is immutable on lane edit (matches Central BE rule).
     const updated: LaneRecord = {
       ...existing,
+      gateId: normalizedGateId,
       name: input.name.trim(),
       direction: input.direction as LaneDirection,
       vehicleType: input.vehicleType ? (input.vehicleType as LaneVehicleType) : undefined,
@@ -2241,6 +2632,13 @@ export function saveLane(
     const diff = (field: string, before: string, after: string) => {
       if (before !== after) changes.push({ field, before, after })
     }
+    const prevGate = gateById(state, existing.gateId)
+    const nextGate = gateById(state, updated.gateId)
+    diff(
+      "Cổng",
+      prevGate ? parkingGateLabel(prevGate) : "—",
+      nextGate ? parkingGateLabel(nextGate) : "—",
+    )
     diff("Tên làn xe", existing.name, updated.name)
     diff(
       "Chiều kiểm soát",
@@ -2302,6 +2700,7 @@ export function saveLane(
     code,
     name: input.name.trim(),
     parkingLotId: input.parkingLotId,
+    gateId: normalizedGateId,
     direction: input.direction as LaneDirection,
     vehicleType: input.vehicleType ? (input.vehicleType as LaneVehicleType) : undefined,
     openMode: input.openMode as LaneOpenMode,
@@ -2312,6 +2711,7 @@ export function saveLane(
     createdAt: now,
     updatedAt: now,
   }
+  const chosenGate = gateById(state, normalizedGateId)
   const audit: InfraAuditEntry = {
     id: `aud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     entityType: "lane",
@@ -2324,6 +2724,9 @@ export function saveLane(
       { field: "Mã làn xe", before: "—", after: createdRecord.code },
       { field: "Tên làn xe", before: "—", after: createdRecord.name },
       { field: "Bãi xe", before: "—", after: lot ? parkingLotLabel(lot) : input.parkingLotId },
+      ...(chosenGate
+        ? [{ field: "Cổng", before: "—", after: parkingGateLabel(chosenGate) }]
+        : []),
     ],
   }
   return {

@@ -516,7 +516,7 @@ test("filtering, validation, chips, and sorting behave identically to CMS Vehicl
     filters: vh.emptyVehicleHistoryFilters("A:0"),
     actor: "Admin Demo",
   })
-  assert.ok(wb["Thông tin"][0]["Vùng"])
+  assert.equal(wb["Thông tin"][0]["Vùng"], undefined)
   assert.equal(wb.LichSuVaoRa.length, exitedLotA.length)
   assert.ok("Mã lượt" in wb.LichSuVaoRa[0])
   assert.ok("Chưa VAT (₫)" in wb.LichSuVaoRa[0])
@@ -548,7 +548,7 @@ test("SSR renders VehicleHistory list, detail, not-found, and App sidebar under 
   assert.ok(listHtml.includes("30K-881.23"))
   assert.ok(listHtml.includes("1–20 trên"))
 
-  // Open filter sheet drawer via FilterUI mock to inspect Vùng & new accounting filters
+  // Open filter sheet drawer via FilterUI mock to inspect accounting filters and absence of Vùng
   const filterUi = load("FilterUI")
   const origSheet = filterUi.VPFilterSheet
   filterUi.VPFilterSheet = ({ children }) => React.createElement("div", { "data-open-sheet": "1" }, children)
@@ -566,8 +566,8 @@ test("SSR renders VehicleHistory list, detail, not-found, and App sidebar under 
   } finally {
     filterUi.VPFilterSheet = origSheet
   }
+  assert.equal(sheetHtml.includes('aria-label="Vùng"'), false, "filter sheet must not render Vùng")
   for (const needle of [
-    'aria-label="Vùng"',
     "Ngày DT hôm nay",
     "Ngày DT hôm qua (T-1)",
     'aria-label="Loại khách"',
@@ -624,7 +624,7 @@ test("SSR renders VehicleHistory list, detail, not-found, and App sidebar under 
   assert.ok(detailHtml.includes("Mã lượt"))
   assert.ok(detailHtml.includes("Loại khách"))
   assert.ok(detailHtml.includes("Công ty PnL"))
-  assert.ok(detailHtml.includes("Vùng"))
+  assert.equal(detailHtml.includes("<dt>Vùng</dt>"), false)
   assert.ok(detailHtml.includes("Sửa biển số"))
   assert.ok(detailHtml.includes("Chiều vào"))
   assert.ok(detailHtml.includes("Chiều ra"))

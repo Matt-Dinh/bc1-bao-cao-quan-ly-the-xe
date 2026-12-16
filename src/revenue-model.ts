@@ -6,7 +6,6 @@ import { applyVoucherApplications, initialVoucherWorkspace, normalizeVoucherWork
 import type { VoucherUnit, VoucherWorkspace } from "./revenue-vouchers"
 import { withRevenueDemo } from "./revenue-demo"
 import { revenueMatches, revenueIntersects } from "./revenue-filter-values"
-import { siteRegionCode } from "./card-regions"
 
 export const revenueMenus = [
   { id: "revenue-report", title: "Báo cáo doanh thu", group: "Báo cáo" },
@@ -130,7 +129,7 @@ export function revenueCutoff(settings?: ParkingSettings, estate = "", now = vnN
   const active = estates.filter((item) => revenueMatches(item.id, estate))
   return active.map((item) => shiftDay(revenueDay(now - 30, item.id, settings), -1)).sort()[0] ?? shiftDay(dayAt(now), -1)
 }
-export type RevenueFilter = { estate: string; region?: string; site: string; vehicle: string; start: string; end: string }
+export type RevenueFilter = { estate: string; site: string; vehicle: string; start: string; end: string }
 export function revenuePeriodError(filters: RevenueFilter, cutoff: string) {
   if (!isDay(filters.start) || !isDay(filters.end)) return "Vui lòng chọn đầy đủ ngày doanh thu."
   if (filters.start > filters.end) return "Ngày bắt đầu phải trước hoặc bằng ngày kết thúc."
@@ -240,7 +239,6 @@ export const scopeRows = (
   filter: RevenueFilter,
   access: ParkingAccess,
   byVehicle = true,
-  parkingLots?: readonly { id: string; regionCode?: string }[],
 ) => {
   const sites = new Set(allowedSites(access).map((site) => site.id))
   return rows.filter(
@@ -248,7 +246,6 @@ export const scopeRows = (
       sites.has(row.site) &&
       revenueMatches(row.site, filter.site) &&
       revenueMatches(row.estate, filter.estate) &&
-      (!filter.region || revenueMatches(siteRegionCode(row.site, parkingLots), filter.region)) &&
       (!byVehicle || revenueMatches(row.vehicle, filter.vehicle)) &&
       row.revenueDay >= filter.start &&
       row.revenueDay <= filter.end,
@@ -449,17 +446,9 @@ export function subscriptionRevenue(
   month: string,
   filter: RevenueFilter,
   access: ParkingAccess,
-  parkingLots?: readonly { id: string; regionCode?: string }[],
 ) {
   if (!/^2026-(09|10|11|12)$/.test(month)) return []
   const sites = allowedSites(access)
-  const matchingSiteIds = filter.region
-    ? new Set(
-        sites
-          .filter((site) => revenueMatches(siteRegionCode(site.id, parkingLots), filter.region))
-          .map((site) => site.id),
-      )
-    : null
   return estates.flatMap((estate, estateIndex) => {
     if (!revenueMatches(estate.id, filter.estate) || !sites.some((site) => site.estate === estate.id)) return []
     return Array.from({ length: 46 + estateIndex * 7 }, (_, i) => {
@@ -469,7 +458,6 @@ export function subscriptionRevenue(
         customer: `Thuê bao ${estate.short} ${i + 1}` }
     }).filter(
       (row) =>
-        (!matchingSiteIds || row.sites.some((siteId) => matchingSiteIds.has(siteId))) &&
         revenueIntersects(row.sites, filter.site) &&
         revenueMatches(row.vehicle, filter.vehicle),
     )

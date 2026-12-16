@@ -126,11 +126,11 @@ test("chart labels, area/line daily trend, payment mix, unit ranking, vehicle/se
   assert.ok(!html.includes("Vé giấy (SOS App)") && !html.includes("Cấp thẻ thuê bao") && !html.includes("SOS App (khi mất điện)") && !html.includes("Chưa có dữ liệu · dự kiến 03/2027"), "excludes VG, CT, and APP sources from dashboard")
   assert.ok(html.includes("Voucher") && html.includes("Vé âm"), "dashboard renders Voucher and Vé âm labels")
   assert.ok(html.includes("revenue-area-svg") && html.includes("revenue-mix-panel"), "daily chart renders Area/Line SVG + Payment Mix panel")
-  assert.ok(html.includes("So sánh kỳ trước") && html.includes("revenue-compare-line"), "daily chart includes prior-period comparison toggle and dashed line")
+  assert.ok(!html.includes("So sánh kỳ trước") && !html.includes("revenue-compare-line"), "daily chart omits prior-period comparison toggle and dashed line")
   assert.ok(html.includes("Tiền thu theo ngày và hình thức thanh toán"), "Chart 01 uses Hình thức thanh toán terminology")
   assert.ok(html.includes("Cơ cấu theo hình thức thanh toán"), "payment mix header uses Hình thức thanh toán terminology")
   assert.ok(html.includes("Không tiền mặt (Chuyển khoản, Payoo, Vpoint)"), "payment mix footer summarizes cashless share with aligned method labels")
-  assert.ok(html.includes("revenue-unit-panel") && html.includes("Theo công ty") && html.includes("Theo nguồn thu"), "Chart 02 renders company unit ranking + source toggle without redundant bridge strip")
+  assert.ok(html.includes("Doanh thu theo đơn vị") && !html.includes("Doanh thu theo đơn vị &amp; nguồn thu") && html.includes("revenue-unit-panel") && !html.includes("Theo nguồn thu"), "Chart 02 renders unit ranking only without redundant source mode")
   assert.ok(html.includes("Thanh toán trực tiếp") && !html.includes("· đã thu "), "Chart 02 uses Thanh toán trực tiếp without parking đã thu % split")
   assert.ok(html.includes("lượt tính phí") && html.includes("Tiền thừa phát sinh"), "uses lượt tính phí and Tiền thừa phát sinh terminology")
   assert.ok(!html.includes("Theo công ty PnL") && !html.includes("Thu thừa") && !html.includes("6 nguồn nghiệp vụ"), "removes legacy PnL / Thu thừa / hardcoded 6 nguồn labels")
@@ -177,7 +177,7 @@ test("every popup continues to render and dispatch ordinary URL filters for nume
         }
       }
       if (popup === 1) {
-        assert.ok(html.includes("Theo nguồn thu") && html.includes("Theo công ty"), "merged M1 popup offers both tabs")
+        assert.ok(!html.includes("Theo nguồn thu"), "popup 1 omits redundant Theo nguồn thu tab")
         assert.ok(html.includes("Số lượt tính phí"), "popup 1 renders Số lượt tính phí")
         assert.ok(!html.includes("Đã thu (₫)") && !html.includes("Thất thu (₫)") && !html.includes("Còn phải thu (₫)"), "popup 1 omits Đã thu, Thất thu, and Còn phải thu")
         for (const col of ["Voucher (₫)", "Vé âm (trừ phí) (₫)", "Vé âm (mệnh giá) (₫)"]) {
@@ -347,7 +347,7 @@ test("paper imports filter by import time and vehicle; card receipts filter by s
   assert.ok(!receipts.includes("RECEIPT-MOTOR"))
 })
 
-test("RevenueFilters on revenue-report renders Vùng filter, active chip, clear/remove actions, and cascades Bãi xe", () => {
+test("RevenueFilters on revenue-report renders Công ty and Bãi xe without Vùng, supports chip clear/remove, and cascades Bãi xe", () => {
   buttons = []
   const updates = []
   const multi = load("RevenueMultiFilter")
@@ -357,12 +357,12 @@ test("RevenueFilters on revenue-report renders Vùng filter, active chip, clear/
     renderedMulti.push(props)
     return React.createElement(originalMulti, props)
   }
-  let emptyRegionHtml = ""
+  let emptyHtml = ""
   let html = ""
   try {
-    emptyRegionHtml = renderToStaticMarkup(React.createElement(Filters, {
+    emptyHtml = renderToStaticMarkup(React.createElement(Filters, {
       screen: "revenue-report",
-      filter: { ...filter, region: "" },
+      filter: { ...filter },
       cutoff: filter.end,
       access: parking.demoAccess,
       params: paramsFor({ ...filter }),
@@ -375,10 +375,10 @@ test("RevenueFilters on revenue-report renders Vùng filter, active chip, clear/
     buttons = []
     html = renderToStaticMarkup(React.createElement(Filters, {
       screen: "revenue-report",
-      filter: { ...filter, region: "KEY-VMM-VCC", site: "B:1" },
+      filter: { ...filter, estate: "B", site: "B:1" },
       cutoff: filter.end,
       access: parking.demoAccess,
-      params: paramsFor({ ...filter, region: "KEY-VMM-VCC", site: "B:1" }),
+      params: paramsFor({ ...filter, estate: "B", site: "B:1" }),
       state,
       ledger,
       update(patch) { updates.push(patch) },
@@ -387,24 +387,23 @@ test("RevenueFilters on revenue-report renders Vùng filter, active chip, clear/
   } finally {
     multi.default = originalMulti
   }
-  assert.ok(emptyRegionHtml.includes("Tất cả"), "renders Tất cả placeholder when unselected")
-  assert.ok(html.includes("Vùng VMM/VCC trọng điểm"), "renders region options and chip value")
-  assert.ok(html.includes("Vùng:"), "renders Vùng active filter chip")
+  assert.ok(emptyHtml.includes("Tất cả"), "renders Tất cả placeholder when unselected")
+  assert.equal(renderedMulti.some((item) => item.label === "Vùng"), false, "Vùng filter must not render")
+  assert.ok(html.includes("Công ty:"), "renders Công ty active filter chip")
+  assert.ok(html.includes("Bãi xe:"), "renders Bãi xe active filter chip")
   const estateField = renderedMulti.find((item) => item.label === "Công ty")
-  const regionField = renderedMulti.find((item) => item.label === "Vùng")
   const siteField = renderedMulti.find((item) => item.label === "Bãi xe")
   assert.ok(estateField, "Công ty RevenueMultiFilter rendered")
-  assert.ok(regionField, "Vùng RevenueMultiFilter rendered")
   assert.ok(siteField, "Bãi xe RevenueMultiFilter rendered")
-  assert.deepEqual(siteField.options.map((o) => o.value), ["B:1"], "Bãi xe options narrow to sites in selected Vùng")
+  assert.deepEqual(siteField.options.map((o) => o.value), ["B:0", "B:1", "B:2"], "Bãi xe options narrow to sites in selected Công ty")
 
   // Locked single-company scope hides removable Công ty chip and shows locked badge
   const lockedHtml = renderToStaticMarkup(React.createElement(Filters, {
     screen: "revenue-report",
-    filter: { ...filter, estate: "A", region: "V1", site: "" },
+    filter: { ...filter, estate: "A", site: "" },
     cutoff: filter.end,
     access: { role: "manager", estate: "A" },
-    params: paramsFor({ ...filter, estate: "A", region: "V1" }),
+    params: paramsFor({ ...filter, estate: "A" }),
     state,
     ledger,
     update() {},
@@ -413,75 +412,48 @@ test("RevenueFilters on revenue-report renders Vùng filter, active chip, clear/
   assert.ok(!lockedHtml.includes("Công ty:"), "Locked company does not render removable Công ty chip")
   assert.ok(lockedHtml.includes("revenue-summary-locked-badge") && lockedHtml.includes("Vinhomes"), "Locked company renders read-only badge")
 
-  const removeRegionBtn = buttons.find((btn) => String(btn["aria-label"] || "").startsWith("Bỏ lọc Vùng:"))
-  assert.ok(removeRegionBtn, "Vùng chip remove button exists")
-  removeRegionBtn.onClick()
-  assert.equal(updates[0].region, null)
+  const removeEstateBtn = buttons.find((btn) => String(btn["aria-label"] || "").startsWith("Bỏ lọc Công ty:"))
+  assert.ok(removeEstateBtn, "Công ty chip remove button exists")
+  removeEstateBtn.onClick()
+  assert.equal(updates[0].estate, null)
+  assert.equal(updates[0].site, null)
   assert.equal(updates[0].shift, null)
 
   const clearAllBtn = buttons.find((btn) => btn.className?.includes("vp-active-clear-all"))
   assert.ok(clearAllBtn)
   clearAllBtn.onClick()
-  assert.equal(updates[1].region, null, "Xóa tất cả clears region")
+  assert.equal(updates[1].estate, null, "Xóa tất cả clears estate")
   assert.equal(updates[1].site, null)
-
-  // Selecting a Vùng with parkingLots narrows Bãi xe options accordingly
-  renderedMulti.length = 0
-  multi.default = (props) => {
-    renderedMulti.push(props)
-    return React.createElement(originalMulti, props)
-  }
-  try {
-    renderToStaticMarkup(React.createElement(Filters, {
-      screen: "revenue-report",
-      filter: { ...filter, region: "V1", site: "" },
-      cutoff: filter.end,
-      access: parking.demoAccess,
-      params: paramsFor({ ...filter, region: "V1" }),
-      state,
-      ledger,
-      parkingLots: [
-        { id: "A:0", regionCode: "V1" },
-        { id: "B:1", regionCode: "KEY-VMM-VCC" },
-      ],
-      update() {},
-      defaultOpen: true,
-    }))
-    const customSiteField = renderedMulti.find((item) => item.label === "Bãi xe")
-    assert.deepEqual(customSiteField.options.map((o) => o.value), ["A:0"])
-  } finally {
-    multi.default = originalMulti
-  }
 })
 
-test("RevenueDashboard filters KPIs, subscriptions, exports, popups, and debt drill-downs by region and parkingLots", () => {
+test("RevenueDashboard filters KPIs, subscriptions, exports, and popups by company/site without Vùng", () => {
   popup = null
   const { withRevenueDemo } = load("revenue-demo")
   const demoState = withRevenueDemo(model.initialRevenueState(), parking.dayStart("2026-11-19") + 600, settings)
   const demoLedger = model.buildLedger(seedTrips("2026-11-19"), settings, demoState)
-  const regionFilter = { ...filter, vehicle: "", region: "KEY-VMM-VCC" }
+  const siteFilter = { ...filter, vehicle: "", site: "B:1" }
   const exported = []
   const { html, calls } = render({
     ledger: demoLedger,
     state: demoState,
-    filter: regionFilter,
+    filter: siteFilter,
     exportAction: (action) => action,
     exportFile(name, make) { exported.push({ name, sheets: make() }) },
   })
-  const rawSelected = model.scopeRows(demoLedger, regionFilter, parking.demoAccess)
+  const rawSelected = model.scopeRows(demoLedger, siteFilter, parking.demoAccess)
   assert.ok(rawSelected.some((row) => row.source === "VG") && rawSelected.some((row) => row.source === "CT"), "demo dataset contains VG and CT rows before dashboard exclusion")
   const expectedSelected = rawSelected.filter((row) => !["VG", "CT", "APP"].includes(row.source))
-  assert.ok(expectedSelected.length > 0 && expectedSelected.every((row) => row.site === "B:1"), "KEY-VMM-VCC selects only B:1")
+  assert.ok(expectedSelected.length > 0 && expectedSelected.every((row) => row.site === "B:1"), "site filter selects only B:1")
   const expectedTotals = model.totals(expectedSelected)
   const expectedMt = model.totals(expectedSelected.filter((row) => row.source === "MT")).revenue
   const expectedDc = model.totals(expectedSelected.filter((row) => row.source === "DC")).revenue
-  assert.ok(expectedMt > 0 && expectedDc > 0, "KEY-VMM-VCC demo dataset includes MT and DC revenue")
+  assert.ok(expectedMt > 0 && expectedDc > 0, "B:1 demo dataset includes MT and DC revenue")
   const expectedVoucher = tables.voucherBreakdown(expectedSelected)
-  const expectedSubs = tables.subscriptionRow("", model.subscriptionRevenue("2026-11", regionFilter, parking.demoAccess))["Doanh thu (₫)"]
+  const expectedSubs = tables.subscriptionRow("", model.subscriptionRevenue("2026-11", siteFilter, parking.demoAccess))["Doanh thu (₫)"]
   const kpiExpected = [expectedTotals.revenue, expectedMt, expectedDc, expectedVoucher.voucher, expectedVoucher.negativeVoucher, model.totals(expectedSelected, true).reduction, expectedSubs]
-  assert.ok(!html.includes("Đã thu (₫)"), "region dashboard omits Đã thu KPI")
+  assert.ok(!html.includes("Đã thu (₫)"), "dashboard omits Đã thu KPI")
   for (const amount of kpiExpected) {
-    assert.ok(html.includes(fmt(amount)), `region KPI includes ${fmt(amount)}`)
+    assert.ok(html.includes(fmt(amount)), `KPI includes ${fmt(amount)}`)
   }
   const kpis = buttons.filter((button) => button.className?.includes("summary-card"))
   assert.equal(kpis.length, 1, "only Doanh thu thuê bao KPI is clickable")
@@ -490,11 +462,11 @@ test("RevenueDashboard filters KPIs, subscriptions, exports, popups, and debt dr
   kpis[0].onClick()
   assert.equal(calls.length, beforeSub)
 
-  // Export includes Vùng metadata and 4-Voucher (Voucher & Vé âm by company/site) without 5-ThatThu
+  // Export omits Vùng metadata and includes 4-Voucher without 5-ThatThu
   const exportBtn = buttons.find((btn) => renderToStaticMarkup(React.createElement("span", null, btn.children)).includes("Xuất báo cáo"))
   assert.ok(exportBtn)
   exportBtn.onClick()
-  assert.equal(exported[0].sheets["Thông tin"][0]["Vùng"], "Vùng VMM/VCC trọng điểm")
+  assert.equal(exported[0].sheets["Thông tin"][0]["Vùng"], undefined)
   assert.ok(exported[0].sheets["1-TongHop"].every((row) => !/Vé giấy|Cấp thẻ thuê bao|SOS App \(khi mất điện\)/.test(String(row["Đơn vị / nguồn thu"] || ""))), "export 1-TongHop omits VG, CT, and APP")
   assert.ok(Array.isArray(exported[0].sheets["4-Voucher"]), "export includes 4-Voucher sheet")
   const voucherTotalRow = exported[0].sheets["4-Voucher"][0]
@@ -508,7 +480,6 @@ test("RevenueDashboard filters KPIs, subscriptions, exports, popups, and debt dr
   assert.ok(svcTotalRow["Phí bình quân / lượt (₫)"] > 0, "service export calculates ARPU")
   assert.equal(exported[0].sheets["5-ThatThu"], undefined, "export omits 5-ThatThu sheet")
 
-  // Popup 1, Popup 2, and Popup 4 include Vùng in subtitle with zero parking-trips or revenue-debt links
   const ui = load("ui"), originalOverlay = ui.Overlay
   let overlaySubtitle = ""
   ui.Overlay = ({ subtitle, children }) => {
@@ -517,34 +488,25 @@ test("RevenueDashboard filters KPIs, subscriptions, exports, popups, and debt dr
   }
   try {
     popup = 1
-    const popup1Render = render({ ledger: demoLedger, state: demoState, filter: regionFilter })
-    assert.ok(overlaySubtitle.includes("Vùng VMM/VCC trọng điểm"), "popup subtitle displays selected Vùng")
+    const popup1Render = render({ ledger: demoLedger, state: demoState, filter: siteFilter })
+    assert.equal(overlaySubtitle.includes("Vùng"), false)
     for (const link of buttons.filter((btn) => btn.className === "parking-link")) link.onClick()
     assert.ok(popup1Render.calls.every((call) => call.screen !== "parking-trips"), "popup 1 has zero parking-trips links")
 
     popup = 2
-    const popup2Render = render({ ledger: demoLedger, state: demoState, filter: regionFilter })
-    assert.ok(overlaySubtitle.includes("Vùng VMM/VCC trọng điểm"), "popup 2 subtitle displays selected Vùng")
+    const popup2Render = render({ ledger: demoLedger, state: demoState, filter: siteFilter })
     assert.ok(popup2Render.html.includes("Phí bình quân / lượt (₫)"))
     for (const link of buttons.filter((btn) => btn.className === "parking-link")) link.onClick()
     assert.equal(popup2Render.calls.length, 0, "popup 2 has zero navigation calls")
 
     popup = 4
-    const popup4Render = render({ ledger: demoLedger, state: demoState, filter: regionFilter })
-    assert.ok(overlaySubtitle.includes("Vùng VMM/VCC trọng điểm"))
+    const popup4Render = render({ ledger: demoLedger, state: demoState, filter: siteFilter })
     for (const link of buttons.filter((btn) => btn.className === "parking-link")) link.onClick()
     assert.equal(popup4Render.calls.length, 0, "subscription popup 4 has zero navigation calls")
   } finally {
     ui.Overlay = originalOverlay
     popup = null
   }
-
-  // Custom parkingLots region reassignment overrides demo defaults
-  const customLots = [{ id: "A:0", regionCode: "V1" }, { id: "B:1", regionCode: "" }]
-  const customSelected = model.scopeRows(demoLedger, { ...filter, vehicle: "", region: "V1" }, parking.demoAccess, true, customLots)
-  assert.ok(customSelected.length > 0 && customSelected.every((row) => row.site === "A:0"))
-  const emptyRegionResult = lookup.selectRevenueLookup(demoLedger, demoState, { ...filter, vehicle: "", region: "V1" }, parking.demoAccess, filter.end, paramsFor({ region: "V1" }))
-  assert.equal(emptyRegionResult.list.length, 0, "default demo lots have no V1 site")
 })
 
 test("previousPeriodRange, periodDelta, and serviceBreakdownRow compute consistent calendar/rolling comparisons and ARPU", () => {

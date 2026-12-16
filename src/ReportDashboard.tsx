@@ -13,7 +13,6 @@ import {
 } from "lucide-react"
 import { Button, Heading, Overlay, Select } from "./ui"
 import { date, estates, fmt, percent, splitFilter } from "./data"
-import { regionName } from "./card-regions"
 import type { Filters } from "./data"
 import { circulationGroupings, openingSnapshotLabel, stockMetricLabels } from "./report-model"
 import type { CirculationGrouping, managementReport, ReportLookupSelection } from "./report-model"
@@ -128,7 +127,6 @@ export default function ReportDashboard({
     filters.estate
       ? splitFilter(filters.estate).map((id) => estates.find((estate) => estate.id === id)?.short ?? id).join(", ")
       : "Tất cả công ty PnL",
-    filters.regionCodes ? splitFilter(filters.regionCodes).map(regionName).join(", ") : "Tất cả vùng",
     filters.park ? splitFilter(filters.park).map((key) => key.replace(/^[^:]+::/, "")).join(", ") : "Tất cả TTTM/bãi xe",
     filters.type,
     filters.vehicle,

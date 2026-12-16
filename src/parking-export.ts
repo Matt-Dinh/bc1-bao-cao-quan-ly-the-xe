@@ -31,8 +31,6 @@ import type {
   Trip,
   Vehicle,
 } from "./parking-model"
-import { regionName } from "./card-regions"
-import { tripLookupValues } from "./parking-filter-values"
 import { excelDate } from "./parking-ui"
 import type { ExportRow, Workbook } from "./parking-ui"
 import { estates } from "./data"
@@ -232,14 +230,8 @@ export function summaryWorkbook(
   actor: string,
   exportedAt: number,
   selection?: ParkingTripScope,
-  parkingLots?: readonly { id: string; regionCode?: string }[],
 ) {
   const selectedEstates = selection?.estates.length ? selection.estates : filters.estate ? [filters.estate] : []
-  const selectedRegions = selection?.regions?.length
-    ? selection.regions
-    : filters.region
-      ? tripLookupValues(new URLSearchParams({ region: filters.region }), "region")
-      : []
   const selectedSites = selection?.sites.length ? selection.sites : filters.site ? [filters.site] : []
   const workbook: Record<string, ExportRow[]> = {
     "Thông tin": [
@@ -247,9 +239,6 @@ export function summaryWorkbook(
         "Công ty": selectedEstates.length
           ? selectedEstates.map((id) => estates.find((estate) => estate.id === id)?.name ?? id).join(", ")
           : "Tất cả trong phạm vi quyền",
-        "Vùng": selectedRegions.length
-          ? selectedRegions.map((code) => regionName(code)).join(", ")
-          : "Tất cả",
         "TTTM/Bãi xe": selectedSites.length
           ? selectedSites.map((id) => siteById(id)?.label ?? id).join(", ")
           : "Tất cả",
@@ -274,7 +263,7 @@ export function summaryWorkbook(
   for (const vehicle of parkingVehicles) {
     const scope = { ...filters, vehicle }
     const vehicleSelection = selection ? { ...selection, vehicles: [vehicle] } : undefined
-    const report = buildParkingReport(trips, settings, scope, access, vehicleSelection, parkingLots)
+    const report = buildParkingReport(trips, settings, scope, access, vehicleSelection)
     if (!report.bySite.length) continue
     workbook["1-KhaiThac"].push(
       utilizationExport("Tổng cộng", report.total, vehicle, true),

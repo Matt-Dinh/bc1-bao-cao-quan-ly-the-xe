@@ -50,12 +50,15 @@ import {
   deleteLane,
   estateNameOf,
   formatInfraDateTime,
+  gateById,
+  gatesOfLot,
   infraActor,
   laneDirectionLabels,
   laneOpenModeLabels,
   laneStatusLabels,
   laneVehicleTypeLabels,
   normalizeSearch,
+  parkingGateLabel,
   parkingLotLabel,
   saveLane,
   scopedLanes,
@@ -83,6 +86,7 @@ interface LaneFilters {
   keyword: string
   estateId: string
   parkingLotId: string
+  gateId: string
   direction: string
   vehicleType: string
   openMode: string
@@ -93,6 +97,7 @@ const emptyFilters: LaneFilters = {
   keyword: "",
   estateId: "",
   parkingLotId: "",
+  gateId: "",
   direction: "",
   vehicleType: "",
   openMode: "",
@@ -103,6 +108,7 @@ const laneColumns: Record<string, string> = {
   code: "Mã làn xe",
   name: "Tên làn xe",
   parkingLot: "Bãi xe",
+  gate: "Cổng",
   estate: "Công ty PnL",
   direction: "Chiều",
   vehicleType: "Loại xe",
@@ -119,6 +125,7 @@ const defaultLaneColumns = [
   "code",
   "name",
   "parkingLot",
+  "gate",
   "direction",
   "vehicleType",
   "openMode",
@@ -128,11 +135,12 @@ const defaultLaneColumns = [
   "updatedAt",
 ]
 
-const columnsStorageKey = "vparking:infra-lanes:columns:v1"
+const columnsStorageKey = "vparking:infra-lanes:columns:v2"
 
 function emptyLaneInput(): LaneInput {
   return {
     parkingLotId: "",
+    gateId: "",
     name: "",
     direction: "",
     vehicleType: "",
@@ -148,6 +156,7 @@ function laneToInput(lane: LaneRecord): LaneInput {
   return {
     id: lane.id,
     parkingLotId: lane.parkingLotId,
+    gateId: lane.gateId ?? "",
     name: lane.name,
     direction: lane.direction,
     vehicleType: lane.vehicleType ?? "",
@@ -235,6 +244,13 @@ export default function InfraLanes({
         : lots,
     [lots, draftFilters.estateId],
   )
+  const draftFilterGates = useMemo(
+    () =>
+      draftFilters.parkingLotId
+        ? gatesOfLot(state, draftFilters.parkingLotId)
+        : [],
+    [state, draftFilters.parkingLotId],
+  )
 
   const allScopedLanes = useMemo(
     () => scopedLanes(state, access),
@@ -252,6 +268,7 @@ export default function InfraLanes({
       if (filters.parkingLotId && lane.parkingLotId !== filters.parkingLotId) {
         return false
       }
+      if (filters.gateId && lane.gateId !== filters.gateId) return false
       if (filters.direction && lane.direction !== filters.direction) return false
       if (filters.vehicleType && lane.vehicleType !== filters.vehicleType) {
         return false
@@ -301,6 +318,13 @@ export default function InfraLanes({
         label: `Bãi xe: ${lot ? parkingLotLabel(lot) : filters.parkingLotId}`,
       })
     }
+    if (filters.gateId) {
+      const gate = gateById(state, filters.gateId)
+      chips.push({
+        key: "gateId",
+        label: `Cổng: ${gate ? parkingGateLabel(gate) : filters.gateId}`,
+      })
+    }
     if (filters.direction) {
       chips.push({
         key: "direction",
@@ -346,7 +370,12 @@ export default function InfraLanes({
 
   function removeFilterChip(key: keyof LaneFilters) {
     const next = { ...filters, [key]: "" }
-    if (key === "estateId") next.parkingLotId = ""
+    if (key === "estateId") {
+      next.parkingLotId = ""
+      next.gateId = ""
+    } else if (key === "parkingLotId") {
+      next.gateId = ""
+    }
     setFilters(next)
     setDraftFilters(next)
     setPage(1)
@@ -460,6 +489,7 @@ export default function InfraLanes({
     const laneLotChoices = isEdit
       ? lots
       : activeLots
+    const gateChoices = gatesOfLot(state, laneForm.parkingLotId)
     const laneAudits = currentLane
       ? state.audits.filter(
           (a) => a.entityType === "lane" && a.entityId === currentLane.id,
@@ -538,8 +568,8 @@ export default function InfraLanes({
               </span>
               <Heading level={3}>Thông tin làn</Heading>
               <p>
-                Bãi xe, tên, chiều kiểm soát, loại xe, chế độ mở barrier và
-                trạng thái của làn.
+                Bãi xe, cổng, tên, chiều kiểm soát, loại xe, chế độ mở barrier
+                và trạng thái của làn.
               </p>
             </div>
             <div className="op-field-grid">
@@ -564,7 +594,44 @@ export default function InfraLanes({
                     })),
                   ]}
                   onChange={(e) =>
-                    setLaneForm({ ...laneForm, parkingLotId: e.target.value })
+                    setLaneForm({
+                      ...laneForm,
+                      parkingLotId: e.target.value,
+                      gateId: "",
+                    })
+                  }
+                />
+              </Field>
+              <Field
+                label="Cổng"
+                error={laneSubmitted ? laneErrors.gateId : undefined}
+                hint={
+                  !laneForm.parkingLotId
+                    ? "Chọn bãi xe để hiển thị danh sách cổng tương ứng."
+                    : gateChoices.length
+                      ? "Chỉ hiển thị các cổng thuộc bãi xe đã chọn."
+                      : "Bãi xe này chưa khai báo cổng — có thể bổ sung tại màn Chỉnh sửa bãi xe."
+                }
+              >
+                <Select
+                  value={laneForm.gateId ?? ""}
+                  disabled={readOnly || !laneForm.parkingLotId}
+                  options={[
+                    {
+                      value: "",
+                      label: !laneForm.parkingLotId
+                        ? "Chọn bãi xe trước"
+                        : gateChoices.length
+                          ? "Chọn cổng (không bắt buộc)"
+                          : "Bãi xe chưa có cổng",
+                    },
+                    ...gateChoices.map((gate) => ({
+                      value: gate.id,
+                      label: parkingGateLabel(gate),
+                    })),
+                  ]}
+                  onChange={(e) =>
+                    setLaneForm({ ...laneForm, gateId: e.target.value })
                   }
                 />
               </Field>
@@ -847,6 +914,8 @@ export default function InfraLanes({
         )
       case "parkingLot":
         return lot?.name ?? "—"
+      case "gate":
+        return gateById(state, lane.gateId)?.name ?? "—"
       case "estate":
         return lot ? estateNameOf(lot.estateId) : "—"
       case "direction":
@@ -974,6 +1043,7 @@ export default function InfraLanes({
                         ...draftFilters,
                         estateId: e.target.value,
                         parkingLotId: "",
+                        gateId: "",
                       })
                     }
                   />
@@ -992,6 +1062,31 @@ export default function InfraLanes({
                       setDraftFilters({
                         ...draftFilters,
                         parkingLotId: e.target.value,
+                        gateId: "",
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Cổng">
+                  <Select
+                    value={draftFilters.gateId}
+                    disabled={!draftFilters.parkingLotId}
+                    options={[
+                      {
+                        value: "",
+                        label: draftFilters.parkingLotId
+                          ? "Tất cả"
+                          : "Chọn bãi xe trước",
+                      },
+                      ...draftFilterGates.map((gate) => ({
+                        value: gate.id,
+                        label: parkingGateLabel(gate),
+                      })),
+                    ]}
+                    onChange={(e) =>
+                      setDraftFilters({
+                        ...draftFilters,
+                        gateId: e.target.value,
                       })
                     }
                   />

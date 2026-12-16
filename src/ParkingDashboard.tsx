@@ -15,9 +15,7 @@ import {
 } from "lucide-react"
 import { Button, Field, Heading, Input, Overlay, Select } from "./ui"
 import { date, estates, fmt } from "./data"
-import { regionName } from "./card-regions"
 import { tripLookupScope } from "./parking-lookup"
-import { tripLookupValues } from "./parking-filter-values"
 import {
   aggregateDays,
   canDeclare,
@@ -416,18 +414,10 @@ export default function ParkingDashboard({
   const period = periodText(filters)
   const activeScope = tripLookupScope(params)
   const selectedEstates = activeScope.estates.length ? activeScope.estates : filters.estate ? [filters.estate] : []
-  const selectedRegions = activeScope.regions?.length
-    ? activeScope.regions
-    : filters.region
-      ? tripLookupValues(new URLSearchParams({ region: filters.region }), "region")
-      : []
   const selectedSites = activeScope.sites.length ? activeScope.sites : filters.site ? [filters.site] : []
   const scopeParts = [
     selectedEstates.length
       ? selectedEstates.map((id) => estates.find((e) => e.id === id)?.name ?? id).join(", ")
-      : "",
-    selectedRegions.length
-      ? selectedRegions.map((code) => regionName(code)).join(", ")
       : "",
     selectedSites.length
       ? selectedSites.map((id) => siteById(id)?.label ?? id).join(", ")

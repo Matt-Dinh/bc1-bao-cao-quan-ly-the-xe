@@ -31,7 +31,6 @@ import {
   VPSearchInput,
   VPToolbar,
 } from "./FilterUI"
-import { cardRegionOptions, regionName, siteRegionCode } from "./card-regions"
 import { date, estates, fmt } from "./data"
 import type { InfraState, ParkingLotRecord } from "./infra-model"
 import { normalizeSearch } from "./infra-model"
@@ -128,14 +127,10 @@ function buildLotShortName(lot: ParkingLotRecord): string {
   return `${lot.name} - ${lot.code}`
 }
 
-function buildLotFullLabel(
-  lot: ParkingLotRecord,
-  lots: readonly ParkingLotRecord[],
-): string {
+function buildLotFullLabel(lot: ParkingLotRecord): string {
   const estateName =
     estates.find((estate) => estate.id === lot.estateId)?.name ?? lot.estateId
-  const regionLabel = regionName(siteRegionCode(lot.id, lots))
-  return `${lot.name} - ${lot.code} · ${regionLabel} · ${estateName}`
+  return `${lot.name} - ${lot.code} · ${estateName}`
 }
 
 function renderCellValue(
@@ -346,7 +341,6 @@ export default function VehicleHistory({
   const [draft, setDraft] = useState<VehicleHistoryFilterDraft>(() => ({
     ...effectiveFilters,
     companyId: activeLot?.estateId ?? permittedEstates[0]?.id ?? "",
-    regionCode: "",
   }))
   const [serviceMenuOpen, setServiceMenuOpen] = useState(false)
   const [serviceSearch, setServiceSearch] = useState("")
@@ -384,7 +378,6 @@ export default function VehicleHistory({
     setDraft({
       ...effectiveFilters,
       companyId: currentLot?.estateId ?? permittedEstates[0]?.id ?? "",
-      regionCode: "",
       parkingLotId: currentLot?.id ?? "",
     })
     setServiceSearch("")
@@ -405,28 +398,12 @@ export default function VehicleHistory({
     draftErrors.companyId || draftErrors.parkingLotId || draftErrors.toDate,
   )
 
-  const draftRegions = useMemo(() => {
-    const companyLots = draft.companyId
-      ? permittedLots.filter((lot) => lot.estateId === draft.companyId)
-      : permittedLots
-    const codes = new Set(
-      companyLots.map((lot) => siteRegionCode(lot.id, infraState.parkingLots)),
-    )
-    return cardRegionOptions.filter((opt) => codes.has(opt.value))
-  }, [permittedLots, draft.companyId, infraState.parkingLots])
-
   const draftLots = useMemo(
     () =>
       draft.companyId
-        ? permittedLots.filter(
-            (lot) =>
-              lot.estateId === draft.companyId &&
-              (!draft.regionCode ||
-                siteRegionCode(lot.id, infraState.parkingLots) ===
-                  draft.regionCode),
-          )
+        ? permittedLots.filter((lot) => lot.estateId === draft.companyId)
         : [],
-    [permittedLots, draft.companyId, draft.regionCode, infraState.parkingLots],
+    [permittedLots, draft.companyId],
   )
 
   const draftInLanes = useMemo(
@@ -474,7 +451,6 @@ export default function VehicleHistory({
       ...emptyVehicleHistoryFilters(lockedLot),
       keyword: effectiveFilters.keyword,
       companyId: lockedCompany,
-      regionCode: "",
     })
     setServiceSearch("")
     setServiceMenuOpen(false)
@@ -484,7 +460,6 @@ export default function VehicleHistory({
     if (hasDraftErrors) return
     const {
       companyId: _companyId,
-      regionCode: _regionCode,
       ...nextFilters
     } = draft
     update({
@@ -607,9 +582,6 @@ export default function VehicleHistory({
     const detailEstateName = detailLot
       ? estates.find((e) => e.id === detailLot.estateId)?.name ??
         detailLot.estateId
-      : "—"
-    const detailRegionName = detailLot
-      ? regionName(siteRegionCode(detailLot.id, infraState.parkingLots))
       : "—"
 
     const openEditPlateModal = () => {
@@ -845,11 +817,6 @@ export default function VehicleHistory({
                       value: detailEstateName,
                     },
                     {
-                      key: "region",
-                      label: "Vùng",
-                      value: detailRegionName,
-                    },
-                    {
                       key: "parkingLot",
                       label: "Bãi xe",
                       value: record.parkingLotName || "—",
@@ -1072,7 +1039,7 @@ export default function VehicleHistory({
   // ── List View ──
   const lotShortName = activeLot ? buildLotShortName(activeLot) : undefined
   const lotFullLabel = activeLot
-    ? buildLotFullLabel(activeLot, infraState.parkingLots)
+    ? buildLotFullLabel(activeLot)
     : undefined
   const lanePlaceholder = draft.parkingLotId ? "Tất cả" : "Chọn bãi xe trước"
   const isDraftParkedOnly = draft.parkedOnly === "true"
@@ -1168,7 +1135,6 @@ export default function VehicleHistory({
                     setDraft((old) => ({
                       ...old,
                       companyId: e.target.value,
-                      regionCode: "",
                       parkingLotId: "",
                       laneInId: "",
                       laneOutId: "",
@@ -1180,39 +1146,6 @@ export default function VehicleHistory({
                     ...permittedEstates.map((estate) => ({
                       value: estate.id,
                       label: estate.name,
-                    })),
-                  ]}
-                />
-              </Field>
-
-              <Field label="Vùng">
-                <Select
-                  aria-label="Vùng"
-                  disabled={!draft.companyId || draftRegions.length <= 1}
-                  value={draft.regionCode}
-                  onChange={(e) => {
-                    const nextRegion = e.target.value
-                    const currentMatch = permittedLots.find(
-                      (lot) =>
-                        lot.id === draft.parkingLotId &&
-                        (!nextRegion ||
-                          siteRegionCode(lot.id, infraState.parkingLots) ===
-                            nextRegion),
-                    )
-                    setDraft((old) => ({
-                      ...old,
-                      regionCode: nextRegion,
-                      parkingLotId: currentMatch ? currentMatch.id : "",
-                      laneInId: currentMatch ? old.laneInId : "",
-                      laneOutId: currentMatch ? old.laneOutId : "",
-                      serviceId: currentMatch ? old.serviceId : "",
-                    }))
-                  }}
-                  options={[
-                    { value: "", label: "Tất cả vùng" },
-                    ...draftRegions.map((opt) => ({
-                      value: opt.value,
-                      label: opt.label,
                     })),
                   ]}
                 />

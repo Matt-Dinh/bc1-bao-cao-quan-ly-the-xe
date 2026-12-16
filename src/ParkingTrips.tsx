@@ -1440,7 +1440,6 @@ export function ParkingTripList({
   revenueLedger,
   revenueState,
   revenueCutoff,
-  parkingLots,
   openNonTrip,
 }: TripProps & {
   revenueActions?: ReactNode
@@ -1452,7 +1451,6 @@ export function ParkingTripList({
   revenueLedger?: LedgerRow[]
   revenueState?: RevenueState
   revenueCutoff?: string
-  parkingLots?: readonly { id: string; regionCode?: string }[]
   openNonTrip?: (patch: Record<string, string | null>) => void
 }) {
   const [showColumns, setShowColumns] = useState(false)
@@ -1511,7 +1509,6 @@ export function ParkingTripList({
     const scope = tripLookupScope(params)
     const revScope = {
       estate: scope.estates.join("|"),
-      region: params.get("region") ?? "",
       site: scope.sites.join("|"),
       vehicle: scope.vehicles.length ? tripBaseVehicles(scope.vehicles).join("|") : "",
       start: filters.start,
@@ -1519,13 +1516,12 @@ export function ParkingTripList({
     }
     const revParams = new URLSearchParams(params)
     revParams.delete("estate")
-    revParams.delete("region")
     revParams.delete("site")
     revParams.delete("vehicle")
     revParams.delete("group")
     revParams.delete("month")
-    return selectRevenueLookup(revenueLedger, revenueState, revScope, access, revenueCutoff ?? filters.end, revParams, parkingLots)
-  }, [revenueActive, revenueState, revenueLedger, params, filters.start, filters.end, access, revenueCutoff, parkingLots])
+    return selectRevenueLookup(revenueLedger, revenueState, revScope, access, revenueCutoff ?? filters.end, revParams)
+  }, [revenueActive, revenueState, revenueLedger, params, filters.start, filters.end, access, revenueCutoff])
 
   const filteredSites = (trip: Trip) => tripMatchesScope(trip, tripLookupScope(params))
   const scopedTrips = behaviorTrips ?? (drill

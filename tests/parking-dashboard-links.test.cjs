@@ -242,8 +242,8 @@ test("dashboard KPIs, charts, and detail popups do not link to Tra cứu lượt
   t.diagnostic(`${checkedViews} dashboard views verified without Tra cứu lượt xe links`)
 })
 
-test("ParkingFiltersBar on parking-report renders Công ty -> Vùng -> TTTM/Bãi xe hierarchy, cascades options, and preserves region", () => {
-  const filters = { estate: "", region: "", site: "", vehicle: "Ô tô", start: "2026-11-12", end: "2026-11-18" }
+test("ParkingFiltersBar on parking-report renders Công ty -> TTTM/Bãi xe hierarchy without Vùng and cascades options", () => {
+  const filters = { estate: "", site: "", vehicle: "Ô tô", start: "2026-11-12", end: "2026-11-18" }
   const multi = load("CardLookupMultiFilter")
   const originalMulti = multi.default
   const renderedMulti = []
@@ -268,12 +268,12 @@ test("ParkingFiltersBar on parking-report renders Công ty -> Vùng -> TTTM/Bãi
     renderedMulti.length = 0
     buttons = []
     selectedHtml = renderToStaticMarkup(React.createElement(ParkingFiltersBar, {
-      filters: { ...filters, region: "KEY-VMM-VCC", site: "B:1" },
+      filters: { ...filters, estate: "B", site: "B:1" },
       cutoff: filters.end,
       access: parking.demoAccess,
       error: "",
       report: true,
-      reportParams: new URLSearchParams({ region: "KEY-VMM-VCC", site: "B:1" }),
+      reportParams: new URLSearchParams({ estate: "B", site: "B:1" }),
       change(patch) { changes.push(patch) },
       defaultOpen: true,
     }))
@@ -281,31 +281,28 @@ test("ParkingFiltersBar on parking-report renders Công ty -> Vùng -> TTTM/Bãi
     multi.default = originalMulti
   }
 
-  assert.ok(emptyHtml.includes("Tất cả vùng"))
+  assert.equal(emptyHtml.includes('aria-label="Vùng"'), false, "Vùng filter must not render")
+  assert.ok(emptyHtml.includes("Tất cả công ty"))
   assert.ok(emptyHtml.includes("Tất cả TTTM/bãi xe"))
   const companyIdx = emptyHtml.indexOf('aria-label="Công ty"')
-  const regionIdx = emptyHtml.indexOf('aria-label="Vùng"')
   const siteIdx = emptyHtml.indexOf('aria-label="TTTM/Bãi xe"')
-  assert.ok(companyIdx >= 0 && regionIdx > companyIdx && siteIdx > regionIdx, "order is Công ty -> Vùng -> TTTM/Bãi xe")
+  assert.ok(companyIdx >= 0 && siteIdx > companyIdx, "order is Công ty -> TTTM/Bãi xe")
 
-  assert.ok(selectedHtml.includes("Vùng: Vùng VMM/VCC trọng điểm"))
+  assert.ok(selectedHtml.includes("Công ty:"))
   assert.ok(selectedHtml.includes("Bộ lọc (2)"))
-  const regionField = renderedMulti.find((item) => item.label === "Vùng")
   const siteField = renderedMulti.find((item) => item.label === "TTTM/Bãi xe")
-  assert.ok(regionField)
   assert.ok(siteField)
-  assert.deepEqual(siteField.options.map((o) => o.value), ["B:1"])
+  assert.deepEqual(siteField.options.map((o) => o.value), ["B:0", "B:1", "B:2"])
 
-  const removeRegionBtn = buttons.find((btn) => String(btn["aria-label"] || "").startsWith("Bỏ lọc Vùng:"))
-  assert.ok(removeRegionBtn)
-  removeRegionBtn.onClick()
-  assert.deepEqual(changes[0], { region: null })
+  const removeEstateBtn = buttons.find((btn) => String(btn["aria-label"] || "").startsWith("Bỏ lọc Công ty:"))
+  assert.ok(removeEstateBtn)
+  removeEstateBtn.onClick()
+  assert.deepEqual(changes[0], { estate: null, site: null })
 
   const clearAllBtn = buttons.find((btn) => String(btn.className || "").includes("vp-active-clear-all"))
   assert.ok(clearAllBtn)
   clearAllBtn.onClick()
   assert.equal(changes[1].estate, null)
-  assert.equal(changes[1].region, null)
   assert.equal(changes[1].site, null)
 
   const presetBtn = buttons.find((btn) =>
@@ -314,7 +311,7 @@ test("ParkingFiltersBar on parking-report renders Công ty -> Vùng -> TTTM/Bãi
   )
   assert.ok(presetBtn)
   presetBtn.onClick()
-  assert.equal(changes[2].region, "KEY-VMM-VCC")
+  assert.equal(changes[2].estate, "B")
   assert.equal(changes[2].site, "B:1")
 
   renderedMulti.length = 0
@@ -324,59 +321,52 @@ test("ParkingFiltersBar on parking-report renders Công ty -> Vùng -> TTTM/Bãi
   }
   try {
     renderToStaticMarkup(React.createElement(ParkingFiltersBar, {
-      filters: { ...filters, region: "V1" },
+      filters: { ...filters, estate: "A" },
       cutoff: filters.end,
       access: parking.demoAccess,
       error: "",
       report: true,
-      reportParams: new URLSearchParams({ region: "V1" }),
+      reportParams: new URLSearchParams({ estate: "A" }),
       parkingLots: [
-        { id: "A:0", name: "Bãi A0 Tùy chỉnh", regionCode: "V1" },
-        { id: "B:1", regionCode: "KEY-VMM-VCC" },
+        { id: "A:0", name: "Bãi A0 Tùy chỉnh" },
+        { id: "B:1", name: "Bãi B1" },
       ],
       change() {},
       defaultOpen: true,
     }))
     const customSiteField = renderedMulti.find((item) => item.label === "TTTM/Bãi xe")
-    assert.deepEqual(customSiteField.options.map((o) => o.value), ["A:0"])
+    assert.deepEqual(customSiteField.options.map((o) => o.value), ["A:0", "A:1", "A:2"])
     assert.ok(customSiteField.options[0].label.includes("Bãi A0 Tùy chỉnh"))
   } finally {
     multi.default = originalMulti
   }
 })
 
-test("buildParkingReport, ParkingDashboard scope, and summaryWorkbook filter by region and parkingLots", () => {
+test("buildParkingReport, ParkingDashboard scope, and summaryWorkbook filter by estate/site without Vùng", () => {
   const settings = readSettings(), trips = seedTrips("2026-11-19")
-  const baseFilters = { estate: "", region: "", site: "", vehicle: "Ô tô", start: "2026-11-12", end: "2026-11-18" }
+  const baseFilters = { estate: "", site: "", vehicle: "Ô tô", start: "2026-11-12", end: "2026-11-18" }
   const { summaryWorkbook } = load("parking-export")
 
   const bikeFilters = { ...baseFilters, vehicle: "Xe đạp" }
-  const keyReport = parking.buildParkingReport(
+  const scopedReport = parking.buildParkingReport(
     trips, settings, bikeFilters, parking.demoAccess,
-    { estates: [], regions: ["KEY-VMM-VCC"], sites: [], vehicles: ["Xe đạp"] },
+    { estates: ["B"], sites: ["B:1"], vehicles: ["Xe đạp"] },
   )
-  assert.deepEqual(keyReport.bySite.map((s) => s.id), ["B:1"])
+  assert.deepEqual(scopedReport.bySite.map((s) => s.id), ["B:1"])
 
-  const emptyRegionReport = parking.buildParkingReport(
+  const companyReport = parking.buildParkingReport(
     trips, settings, baseFilters, parking.demoAccess,
-    { estates: [], regions: ["V1"], sites: [], vehicles: ["Ô tô"] },
+    { estates: ["A"], sites: [], vehicles: ["Ô tô"] },
   )
-  assert.deepEqual(emptyRegionReport.bySite, [])
-
-  const customLots = [{ id: "A:0", regionCode: "V1" }, { id: "B:1", regionCode: "" }]
-  const customReport = parking.buildParkingReport(
-    trips, settings, baseFilters, parking.demoAccess,
-    { estates: [], regions: ["V1"], sites: [], vehicles: ["Ô tô"] },
-    customLots,
-  )
-  assert.deepEqual(customReport.bySite.map((s) => s.id), ["A:0"])
+  assert.deepEqual(companyReport.bySite.map((s) => s.id), ["A:0", "A:1"])
+  assert.deepEqual(companyReport.byEstate.map((e) => e.id), ["A"])
 
   popup = null
   const dashboardHtml = renderToStaticMarkup(React.createElement(Dashboard, {
-    data: keyReport,
+    data: scopedReport,
     settings,
-    filters: { ...bikeFilters, region: "KEY-VMM-VCC" },
-    params: new URLSearchParams({ region: "KEY-VMM-VCC" }),
+    filters: { ...bikeFilters, estate: "B", site: "B:1" },
+    params: new URLSearchParams({ estate: "B", site: "B:1" }),
     access: parking.demoAccess,
     cutoff: "2026-11-18",
     update() {},
@@ -384,14 +374,15 @@ test("buildParkingReport, ParkingDashboard scope, and summaryWorkbook filter by 
     resetFilters() {},
     exportFile() {},
   }))
-  assert.ok(dashboardHtml.includes("Vùng VMM/VCC trọng điểm"))
+  assert.ok(dashboardHtml.includes("Vincom Retail"))
+  assert.equal(dashboardHtml.includes("Vùng VMM/VCC trọng điểm"), false)
 
   const book = summaryWorkbook(
     trips, settings, [], bikeFilters, parking.demoAccess, "2026-11-18", "Admin",
     parking.dayStart("2026-11-18"),
-    { estates: [], regions: ["KEY-VMM-VCC"], sites: [], vehicles: ["Xe đạp"] },
+    { estates: ["B"], sites: ["B:1"], vehicles: ["Xe đạp"] },
   )
-  assert.equal(book["Thông tin"][0]["Vùng"], "Vùng VMM/VCC trọng điểm")
+  assert.equal(book["Thông tin"][0]["Vùng"], undefined)
   assert.ok(book["5-CanhBao"].length > 0)
   assert.ok(book["5-CanhBao"].every((row) => String(row["Bãi xe"]).includes("Smart City")))
   assert.equal(new Set(book["5-CanhBao"].map((row) => row["Bãi xe"])).size, 1)
