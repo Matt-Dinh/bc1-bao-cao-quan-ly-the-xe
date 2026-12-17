@@ -3,13 +3,13 @@ import type { ReactNode } from "react"
 import { History, Info, Pencil, Plus } from "lucide-react"
 import { Badge, Button, Field, Form, Heading, Input, Overlay, Select, Textarea } from "./ui"
 import { date, estates, fmt, normalize } from "./data"
-import { allowedSites, displayTime, siteById, vnNow, vnToday } from "./parking-model"
+import { allowedSites, displayTime, parkingSites, siteById, vnNow, vnToday } from "./parking-model"
 import { ExportButton, NoMatches, TextLink } from "./parking-ui"
 import { auditRevenue, dateCell, estateName, revenueWrite } from "./revenue-model"
 import { PagedData } from "./RevenueOperations"
 import type { RevenueOperationProps } from "./RevenueOperations"
 import {
-  findSubscriptionFeeConflict,
+  findSubscriptionFeeConflicts,
   normalizeSubscriptionFees,
   subscriptionFeeGroups,
   subscriptionFeeStatuses,
@@ -49,6 +49,7 @@ const statusOrder: Record<string, number> = {
 const auditFieldLabels: Record<string, string> = {
   code: "Mã biểu phí",
   name: "Tên biểu phí",
+  sites: "Bãi áp dụng",
   siteId: "Bãi xe",
   group: "Nhóm thuê bao",
   vehicleCode: "Loại phương tiện",
@@ -83,6 +84,7 @@ export function RevenueSubscriptionFees({
   const [showHistory, setShowHistory] = useState(false)
   const [discard, setDiscard] = useState(false)
   const [error, setError] = useState("")
+  const [siteSearch, setSiteSearch] = useState("")
   const [scopeNotice, setScopeNotice] = useState("")
   const [filterOpen, setFilterOpen] = useState(false)
 
@@ -109,6 +111,9 @@ export function RevenueSubscriptionFees({
       return "Chưa khai báo"
     }
     if (key === "active") return value ? "Hoạt động" : "Ngưng hoạt động"
+    if (key === "sites" && Array.isArray(value)) {
+      return value.length ? value.map((id) => siteLabelOf(String(id))).join(", ") : "Chưa chọn bãi"
+    }
     if (key === "siteId") return siteLabelOf(String(value))
     if (key === "vehicleCode") return subscriptionFeeVehicleLabel(String(value))
     if (key === "monthlyFee") {
@@ -198,28 +203,45 @@ export function RevenueSubscriptionFees({
     applyFilters(empty)
   }
 
+  const ruleScopeOf = (siteIds: readonly string[]) => {
+    const ruleEstates = [...new Set(siteIds.map((id) => siteById(id)?.estate).filter(Boolean))]
+    return ruleEstates.length === 1 ? (ruleEstates[0] as string) : access.estate
+  }
+
+  const formatRuleSites = (siteIds: readonly string[]) => {
+    if (!siteIds.length) return "Chưa chọn bãi"
+    if (siteIds.length === parkingSites.length && parkingSites.length > 2) {
+      return `Tất cả bãi (${siteIds.length})`
+    }
+    if (siteIds.length <= 2) return siteIds.map(siteLabelOf).join(", ")
+    return `${siteIds.slice(0, 2).map(siteLabelOf).join(", ")} (+${siteIds.length - 2} bãi)`
+  }
+
   const close = () => {
     setDraft(null)
     onDirty(false)
     setDiscard(false)
     setError("")
+    setSiteSearch("")
   }
 
   const startRule = (value?: SubscriptionFeeRule) => {
     setError("")
-    const defaultSite =
-      applied.sites.find((id) => siteIdSet.has(id)) ??
-      sites.find((site) => !applied.estates.length || applied.estates.includes(site.estate))?.id ??
-      sites[0]?.id ??
-      ""
+    setSiteSearch("")
+    const defaultSites = applied.sites.length
+      ? sites.filter((site) => applied.sites.includes(site.id)).map((site) => site.id)
+      : applied.estates.length
+        ? sites.filter((site) => applied.estates.includes(site.estate)).map((site) => site.id)
+        : []
+    const original = value ? { ...value, sites: [...value.sites] } : undefined
     setDraft({
-      value: value
-        ? { ...value }
+      value: original
+        ? { ...original, sites: [...original.sites] }
         : {
             id: `subfee-${crypto.randomUUID()}`,
             code: "",
             name: "",
-            siteId: defaultSite,
+            sites: defaultSites,
             group: (applied.groups[0] as SubscriptionFeeGroup) || "Cư dân",
             vehicleCode: (applied.vehicles[0] as SubscriptionFeeVehicleCode) || "CAR",
             monthlyFee: 0,
@@ -231,7 +253,7 @@ export function RevenueSubscriptionFees({
             updatedAt: vnNow(),
             updatedBy: actor,
           },
-      original: value ? { ...value } : undefined,
+      original,
     })
   }
 
@@ -247,8 +269,9 @@ export function RevenueSubscriptionFees({
     else close()
   }
 
-  const ruleScoped = (row: SubscriptionFeeRule) => siteIdSet.has(row.siteId)
-  const ruleEditable = (row: SubscriptionFeeRule) => editable && siteIdSet.has(row.siteId)
+  const ruleScoped = (row: SubscriptionFeeRule) => row.sites.some((id) => siteIdSet.has(id))
+  const ruleEditable = (row: SubscriptionFeeRule) =>
+    editable && row.sites.length > 0 && row.sites.every((id) => siteIdSet.has(id))
 
   const toggleRule = (row: SubscriptionFeeRule) => {
     if (!ruleEditable(row)) return
@@ -267,10 +290,13 @@ export function RevenueSubscriptionFees({
           updatedBy: actor,
         }
         if (nextActive) {
-          const conflict = findSubscriptionFeeConflict(value, list, current.id)
-          if (conflict) {
+          const conflicts = findSubscriptionFeeConflicts(value, list, current.id)
+          if (conflicts.length) {
+            const details = conflicts
+              .map((item) => `${item.rule.code} (${item.siteIds.map(siteLabelOf).join(", ")})`)
+              .join("; ")
             throw new Error(
-              `Không thể bật lại: biểu phí ${conflict.code} đang áp dụng trùng thời gian cho cùng bãi xe, nhóm thuê bao "${value.group}" và phương tiện "${subscriptionFeeVehicleLabel(value.vehicleCode)}".`,
+              `Không thể bật lại: trùng thời gian hiệu lực với ${details} cho nhóm thuê bao "${value.group}" và phương tiện "${subscriptionFeeVehicleLabel(value.vehicleCode)}".`,
             )
           }
         }
@@ -281,7 +307,7 @@ export function RevenueSubscriptionFees({
           },
           actor,
           nextActive ? `Bật biểu phí thuê bao · ${current.code}` : `Ngưng biểu phí thuê bao · ${current.code}`,
-          siteById(current.siteId)?.estate ?? access.estate,
+          ruleScopeOf(current.sites),
           JSON.stringify({ before: current, after: value }),
         )
       })
@@ -293,15 +319,19 @@ export function RevenueSubscriptionFees({
   const saveRule = () => {
     if (!draft || !editable || (draft.original && !dirty)) return
     const original = draft.original
+    const rawSites = [...new Set(draft.value.sites.map((id) => id.trim()).filter(Boolean))]
+    const orderedKnown = sites.map((site) => site.id).filter((id) => rawSites.includes(id))
+    const unknownSites = rawSites.filter((id) => !siteIdSet.has(id))
     const value: SubscriptionFeeRule = {
       ...draft.value,
       code: draft.value.code.trim().toUpperCase(),
       name: draft.value.name.trim(),
+      sites: [...orderedKnown, ...unknownSites],
       note: draft.value.note.trim(),
       updatedAt: vnNow(),
       updatedBy: actor,
     }
-    const localError = validateSubscriptionFeeRule(value, rules, siteIdSet, original?.id)
+    const localError = validateSubscriptionFeeRule(value, rules, siteIdSet, original?.id, siteLabelOf)
     if (localError) {
       setError(localError)
       return
@@ -315,7 +345,7 @@ export function RevenueSubscriptionFees({
             throw new Error("Biểu phí đã được cập nhật.")
           }
         }
-        const err = validateSubscriptionFeeRule(value, list, siteIdSet, original?.id)
+        const err = validateSubscriptionFeeRule(value, list, siteIdSet, original?.id, siteLabelOf)
         if (err) throw new Error(err)
         return auditRevenue(
           {
@@ -324,7 +354,7 @@ export function RevenueSubscriptionFees({
           },
           actor,
           original ? "Sửa biểu phí thuê bao" : "Thêm biểu phí thuê bao",
-          siteById(value.siteId)?.estate ?? access.estate,
+          ruleScopeOf(value.sites),
           JSON.stringify({ before: original, after: value }),
         )
       })
@@ -343,16 +373,17 @@ export function RevenueSubscriptionFees({
           if (
             q &&
             !normalize(
-              `${row.code} ${row.name} ${row.group} ${subscriptionFeeVehicleLabel(row.vehicleCode)} ${siteLabelOf(row.siteId)}`,
+              `${row.code} ${row.name} ${row.group} ${subscriptionFeeVehicleLabel(row.vehicleCode)} ${row.sites.map(siteLabelOf).join(" ")}`,
             ).includes(q)
           ) {
             return false
           }
           if (applied.estates.length) {
-            const est = siteById(row.siteId)?.estate ?? ""
-            if (!applied.estates.includes(est)) return false
+            if (!row.sites.some((id) => applied.estates.includes(siteById(id)?.estate ?? ""))) {
+              return false
+            }
           }
-          if (applied.sites.length && !applied.sites.includes(row.siteId)) return false
+          if (applied.sites.length && !row.sites.some((id) => applied.sites.includes(id))) return false
           if (applied.groups.length && !applied.groups.includes(row.group)) return false
           if (applied.vehicles.length && !applied.vehicles.includes(row.vehicleCode)) return false
           if (applied.statuses.length && !applied.statuses.includes(subscriptionFeeStatus(row, today))) {
@@ -364,9 +395,10 @@ export function RevenueSubscriptionFees({
           (a, b) =>
             (statusOrder[subscriptionFeeStatus(a, today)] ?? 9) -
               (statusOrder[subscriptionFeeStatus(b, today)] ?? 9) ||
-            a.siteId.localeCompare(b.siteId) ||
+            (a.sites[0] ?? "").localeCompare(b.sites[0] ?? "") ||
             a.group.localeCompare(b.group, "vi") ||
-            a.vehicleCode.localeCompare(b.vehicleCode),
+            a.vehicleCode.localeCompare(b.vehicleCode) ||
+            a.code.localeCompare(b.code),
         ),
     [rules, applied, today, siteIdSet, parkingLots],
   )
@@ -375,7 +407,7 @@ export function RevenueSubscriptionFees({
     const split = subscriptionFeeTaxSplit(row.monthlyFee, row.vatRate)
     return {
       "Mã biểu phí": row.code,
-      "Bãi xe": siteLabelOf(row.siteId),
+      "Bãi áp dụng": formatRuleSites(row.sites),
       "Nhóm thuê bao": row.group,
       "Loại phương tiện": subscriptionFeeVehicleLabel(row.vehicleCode),
       "Đơn giá / tháng (₫)": row.monthlyFee === 0 ? "Miễn phí" : fmt(row.monthlyFee),
@@ -390,12 +422,19 @@ export function RevenueSubscriptionFees({
 
   const ruleExportData = (row: SubscriptionFeeRule) => {
     const split = subscriptionFeeTaxSplit(row.monthlyFee, row.vatRate)
-    const estate = siteById(row.siteId)?.estate ?? ""
+    const ruleEstates = [
+      ...new Set(
+        row.sites
+          .map((id) => siteById(id)?.estate)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ]
     return {
       "Mã biểu phí": row.code,
       "Tên biểu phí": row.name,
-      "Công ty PnL": estateName(estate),
-      "Bãi xe": siteLabelOf(row.siteId),
+      "Công ty PnL": ruleEstates.map(estateName).join(", "),
+      "Bãi áp dụng": row.sites.map(siteLabelOf).join(", "),
+      "Số bãi áp dụng": row.sites.length,
       "Nhóm thuê bao": row.group,
       "Loại phương tiện": subscriptionFeeVehicleLabel(row.vehicleCode),
       "Đơn giá / tháng (₫)": row.monthlyFee,
@@ -446,10 +485,22 @@ export function RevenueSubscriptionFees({
     </>
   )
 
-  const liveConflict =
-    draft && draft.value.active && draft.value.siteId && isDayValue(draft.value.from) && (!draft.value.until || (isDayValue(draft.value.until) && draft.value.until >= draft.value.from))
-      ? findSubscriptionFeeConflict(draft.value, rules, draft.original?.id)
-      : null
+  const visibleModalSites = sites.filter((site) =>
+    normalize(siteLabelOf(site.id)).includes(normalize(siteSearch)),
+  )
+  const allVisibleSelected =
+    visibleModalSites.length > 0 &&
+    visibleModalSites.every((site) => draft?.value.sites.includes(site.id))
+
+  const liveConflicts =
+    draft &&
+    draft.value.active &&
+    draft.value.sites.length > 0 &&
+    isDayValue(draft.value.from) &&
+    (!draft.value.until || (isDayValue(draft.value.until) && draft.value.until >= draft.value.from))
+      ? findSubscriptionFeeConflicts(draft.value, rules, draft.original?.id)
+      : []
+  const conflictingSiteIds = new Set(liveConflicts.flatMap((item) => item.siteIds))
 
   const draftSplit = draft
     ? subscriptionFeeTaxSplit(Number(draft.value.monthlyFee) || 0, Number(draft.value.vatRate) || 0)
@@ -465,7 +516,7 @@ export function RevenueSubscriptionFees({
       <div className="settings-info">
         <Info size={16} />
         <span>
-          Biểu phí thuê bao là căn cứ tính phí thuê bao hàng tháng trên phần mềm TGX Parking trước khi đồng bộ lên SAP. Trong cùng thời gian hiệu lực, mỗi tổ hợp <strong>Bãi xe · Nhóm thuê bao · Loại phương tiện</strong> chỉ có tối đa một biểu phí đang hoạt động.
+          Biểu phí thuê bao là căn cứ tính phí thuê bao hàng tháng trên phần mềm TGX Parking trước khi đồng bộ lên SAP. Một biểu phí có thể áp dụng cho <strong>một hoặc nhiều bãi xe</strong>; trong cùng thời gian hiệu lực, mỗi tổ hợp <strong>Bãi xe · Nhóm thuê bao · Loại phương tiện</strong> chỉ có tối đa một biểu phí đang hoạt động.
         </span>
       </div>
 
@@ -678,6 +729,13 @@ export function RevenueSubscriptionFees({
                 </div>
               )
             }
+            if (key === "Bãi áp dụng" && row.sites.length > 2) {
+              return (
+                <span title={row.sites.map(siteLabelOf).join(", ")}>
+                  {formatRuleSites(row.sites)}
+                </span>
+              )
+            }
             if (key === "Mã biểu phí" && ruleEditable(row)) {
               return <TextLink onClick={() => startRule(row)}>{row.code}</TextLink>
             }
@@ -710,7 +768,7 @@ export function RevenueSubscriptionFees({
               ? `Sửa biểu phí thuê bao · ${draft.original.code}`
               : "Thêm biểu phí thuê bao"
           }
-          subtitle="Thiết lập đơn giá thuê bao tháng theo bãi xe, nhóm thuê bao và loại phương tiện."
+          subtitle="Thiết lập đơn giá thuê bao tháng cho một hoặc nhiều bãi xe theo nhóm thuê bao và loại phương tiện."
           onClose={closeEditor}
           footer={
             <>
@@ -741,7 +799,7 @@ export function RevenueSubscriptionFees({
                 <Input
                   autoFocus
                   maxLength={50}
-                  placeholder="VD: BPTB-A0-CD-OTO"
+                  placeholder="VD: BPTB-VH-CD-OTO"
                   value={draft.value.code}
                   onChange={(e) => updateDraft({ code: e.target.value })}
                 />
@@ -752,16 +810,6 @@ export function RevenueSubscriptionFees({
                   placeholder="VD: Cư dân · Ô tô (xăng/dầu)"
                   value={draft.value.name}
                   onChange={(e) => updateDraft({ name: e.target.value })}
-                />
-              </Field>
-              <Field label="Bãi xe" required>
-                <Select
-                  value={draft.value.siteId}
-                  options={sites.map((site) => ({
-                    value: site.id,
-                    label: siteLabelOf(site.id),
-                  }))}
-                  onChange={(e) => updateDraft({ siteId: e.target.value })}
                 />
               </Field>
               <Field label="Nhóm thuê bao" required>
@@ -803,6 +851,77 @@ export function RevenueSubscriptionFees({
                   <Badge tone={draft.value.active ? "green" : "neutral"}>
                     {draft.value.active ? "Đang hoạt động" : "Ngưng hoạt động"}
                   </Badge>
+                </div>
+              </div>
+              <div className="op-full">
+                <Field
+                  label={`Bãi xe áp dụng (${draft.value.sites.length}/${sites.length})`}
+                  required
+                  hint="Chọn một hoặc nhiều bãi xe áp dụng chung biểu phí này."
+                >
+                  <Input
+                    type="search"
+                    placeholder="Tìm bãi xe…"
+                    value={siteSearch}
+                    onChange={(e) => setSiteSearch(e.target.value)}
+                  />
+                </Field>
+                <div className="parking-inline mt-2">
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      const visibleIds = visibleModalSites.map((site) => site.id)
+                      updateDraft({
+                        sites: allVisibleSelected
+                          ? draft.value.sites.filter((id) => !visibleIds.includes(id))
+                          : [...new Set([...draft.value.sites, ...visibleIds])],
+                      })
+                    }}
+                  >
+                    {allVisibleSelected
+                      ? siteSearch
+                        ? "Bỏ chọn kết quả tìm"
+                        : "Bỏ chọn tất cả"
+                      : siteSearch
+                        ? `Chọn tất cả kết quả (${visibleModalSites.length})`
+                        : `Chọn tất cả (${visibleModalSites.length})`}
+                  </Button>
+                  {draft.value.sites.length > 0 && !allVisibleSelected && (
+                    <Button variant="ghost" onClick={() => updateDraft({ sites: [] })}>
+                      Bỏ chọn hết
+                    </Button>
+                  )}
+                </div>
+                <div
+                  className="parking-inline mt-2"
+                  role="group"
+                  aria-label="Bãi xe áp dụng"
+                >
+                  {visibleModalSites.length ? (
+                    visibleModalSites.map((site) => {
+                      const checked = draft.value.sites.includes(site.id)
+                      const isConflicting = checked && conflictingSiteIds.has(site.id)
+                      return (
+                        <label key={site.id} className="revenue-toggle">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              updateDraft({
+                                sites: e.target.checked
+                                  ? [...new Set([...draft.value.sites, site.id])]
+                                  : draft.value.sites.filter((id) => id !== site.id),
+                              })
+                            }
+                          />
+                          <span>{siteLabelOf(site.id)}</span>
+                          {isConflicting && <Badge tone="red">Trùng hiệu lực</Badge>}
+                        </label>
+                      )
+                    })
+                  ) : (
+                    <span className="muted">Không tìm thấy bãi xe phù hợp.</span>
+                  )}
                 </div>
               </div>
             </div>
@@ -867,12 +986,14 @@ export function RevenueSubscriptionFees({
               </div>
             </div>
 
-            {liveConflict && (
+            {liveConflicts.length > 0 && (
               <div className="parking-banner error mt-4" role="alert">
-                Trùng thời gian hiệu lực với biểu phí đang hoạt động {liveConflict.code} ({liveConflict.name}) cho cùng bãi xe, nhóm thuê bao và loại phương tiện.
+                {liveConflicts.length === 1
+                  ? `Trùng thời gian hiệu lực với biểu phí ${liveConflicts[0].rule.code} (${liveConflicts[0].rule.name}) tại bãi ${liveConflicts[0].siteIds.map(siteLabelOf).join(", ")} cho nhóm thuê bao "${draft.value.group}" và phương tiện "${subscriptionFeeVehicleLabel(draft.value.vehicleCode)}".`
+                  : `Đang trùng thời gian hiệu lực với ${liveConflicts.length} biểu phí cho nhóm thuê bao "${draft.value.group}" và phương tiện "${subscriptionFeeVehicleLabel(draft.value.vehicleCode)}": ${liveConflicts.map((item) => `${item.rule.code} (${item.siteIds.map(siteLabelOf).join(", ")})`).join("; ")}.`}
               </div>
             )}
-            {error && !liveConflict && (
+            {error && liveConflicts.length === 0 && (
               <div className="parking-banner error mt-4" role="alert">
                 {error}
               </div>

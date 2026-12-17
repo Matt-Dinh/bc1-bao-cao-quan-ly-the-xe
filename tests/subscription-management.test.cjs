@@ -48,6 +48,9 @@ const {
   deleteSubscriber,
   subscriberHistory,
   subscriptionPlateMode,
+  setSubscriptionMonthPayment,
+  subscriptionMonthPaymentState,
+  subscriptionCoversMonth,
 } = require("/tmp/vparking-model-tests/subscription-model.js")
 test("cross-screen links preserve complete service and entity identifiers containing colons", () => {
   assert.deepEqual(parseManagementRelation("service:DV-A:0-0"), { kind: "service", id: "DV-A:0-0" })
@@ -1257,4 +1260,63 @@ test("serviceMatchesScope filters services across Công ty → TTTM/Bãi xe hier
   assert.equal(serviceMatchesScope(svc, ["B"], ["B:0"]), true)
   assert.equal(serviceMatchesScope(svc, ["B"], ["B:2"]), false)
   assert.equal(serviceMatchesScope(svc, [], ["B:1"]), true)
+})
+
+test("setSubscriptionMonthPayment records paid/unpaid monthly fee status, audit history, and survives saveSubscriber edits", () => {
+  const { state, input } = setup("Thuê bao tháng")
+  const reg = saveSubscriberRegistration(state, {
+    ...input,
+    from: "2026-09-01",
+    to: "2026-12-31",
+    cardId: stockCard(state, "Thuê bao tháng").id,
+    cardParkId: "A:0",
+  })
+  const id = reg.subscriptions[0].id
+  const sub = reg.subscriptions.find((s) => s.id === id)
+  let profile = directoryOf(reg).profiles.find((p) => p.id === id)
+  assert.equal(subscriptionCoversMonth(sub, profile, "2026-12"), true)
+  assert.equal(subscriptionCoversMonth(sub, profile, "2026-08"), false)
+
+  // Mark 2026-12 as paid
+  const paidState = setSubscriptionMonthPayment(reg, {
+    id,
+    month: "2026-12",
+    paid: true,
+    amount: 1250000,
+    vatRate: 10,
+    method: "Chuyển khoản",
+    paidAt: "2026-12-10T09:00:00+07:00",
+    reference: "PT-1209",
+    note: "Thu qua VCB",
+    actor: "Kế toán",
+  })
+  profile = directoryOf(paidState).profiles.find((p) => p.id === id)
+  const resolvedPaid = subscriptionMonthPaymentState(sub, profile, "2026-12", 1250000, 10)
+  assert.equal(resolvedPaid.paid, true)
+  assert.equal(resolvedPaid.amount, 1250000)
+  assert.equal(resolvedPaid.method, "Chuyển khoản")
+  assert.equal(resolvedPaid.reference, "PT-1209")
+  assert.equal(subscriberHistory(paidState, id)[0].action, "Đánh dấu đã thu phí")
+
+  // Editing subscriber preserves recorded monthlyPayments
+  const editInput = subscriberInput(paidState, id)
+  const editedState = saveSubscriber(paidState, { ...editInput, note: "Sửa ghi chú" })
+  const editedProfile = directoryOf(editedState).profiles.find((p) => p.id === id)
+  assert.equal(editedProfile.monthlyPayments["2026-12"].paid, true)
+  assert.equal(editedProfile.monthlyPayments["2026-12"].reference, "PT-1209")
+
+  // Revert back to unpaid
+  const unpaidState = setSubscriptionMonthPayment(editedState, {
+    id,
+    month: "2026-12",
+    paid: false,
+    amount: 1250000,
+    vatRate: 10,
+    note: "Hủy gạch nợ nhầm",
+    actor: "Kế toán",
+  })
+  const unpaidProfile = directoryOf(unpaidState).profiles.find((p) => p.id === id)
+  const resolvedUnpaid = subscriptionMonthPaymentState(sub, unpaidProfile, "2026-12", 1250000, 10)
+  assert.equal(resolvedUnpaid.paid, false)
+  assert.equal(subscriberHistory(unpaidState, id)[0].action, "Hủy xác nhận thu phí")
 })

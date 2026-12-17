@@ -6,8 +6,19 @@ import { applyVoucherApplications, initialVoucherWorkspace, normalizeVoucherWork
 import type { VoucherUnit, VoucherWorkspace } from "./revenue-vouchers"
 import { withRevenueDemo } from "./revenue-demo"
 import { revenueMatches, revenueIntersects } from "./revenue-filter-values"
-import { normalizeSubscriptionFees, seedSubscriptionFeeRules } from "./revenue-subscription-fees"
+import {
+  normalizeSubscriptionFees,
+  normalizeSubscriptionGroupName,
+  resolveSubscriptionMonthlyFee,
+  seedSubscriptionFeeRules,
+} from "./revenue-subscription-fees"
 import type { SubscriptionFeeRule } from "./revenue-subscription-fees"
+import {
+  directoryOf,
+  subscriberEnergies,
+  subscriptionCoversMonth,
+  subscriptionMonthPaymentState,
+} from "./subscription-model"
 
 export const revenueMenus = [
   { id: "revenue-report", title: "Báo cáo doanh thu", group: "Báo cáo" },
@@ -499,7 +510,68 @@ export function subscriptionRevenue(
   month: string,
   filter: RevenueFilter,
   access: ParkingAccess,
+  operations?: OperationState,
+  feeRules?: readonly SubscriptionFeeRule[],
 ) {
+  if (operations) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return []
+    const directory = directoryOf(operations)
+    const profiles = new Map(directory.profiles.map((row) => [row.id, row]))
+    const customers = new Map(directory.customers.map((row) => [row.id, row]))
+    const services = new Map(directory.services.map((row) => [row.id, row]))
+    const allowed = new Set(allowedSites(access).map((site) => site.id))
+    const rows: {
+      id: string
+      estate: string
+      sites: string[]
+      vehicle: string
+      group: string
+      month: string
+      gross: number
+      vatRate: number
+      paid: boolean
+      customer: string
+    }[] = []
+    for (const sub of operations.subscriptions) {
+      const profile = profiles.get(sub.id)
+      if (!profile || !subscriptionCoversMonth(sub, profile, month)) continue
+      const activeLots = profile.lots.filter((lot) => lot.active)
+      const sites = (activeLots.length ? activeLots : profile.lots).map((lot) => lot.parkId)
+      if (
+        !revenueMatches(profile.estate, filter.estate) ||
+        !sites.some((id) => allowed.has(id)) ||
+        !revenueIntersects(sites, filter.site) ||
+        !revenueMatches(profile.vehicle, filter.vehicle)
+      ) {
+        continue
+      }
+      const energy = subscriberEnergies(directory, profile)[0]
+      const fallbackService = services.get((activeLots[0] ?? profile.lots[0])?.serviceId ?? "")
+      const fee = resolveSubscriptionMonthlyFee({
+        siteIds: sites,
+        group: sub.group,
+        vehicle: profile.vehicle,
+        energy,
+        month,
+        rules: feeRules,
+        fallbackPrice: fallbackService?.price,
+      })
+      const payment = subscriptionMonthPaymentState(sub, profile, month, fee.amount, fee.vatRate)
+      rows.push({
+        id: sub.id,
+        estate: profile.estate,
+        sites,
+        vehicle: profile.vehicle,
+        group: normalizeSubscriptionGroupName(sub.group),
+        month,
+        gross: payment.amount,
+        vatRate: payment.vatRate,
+        paid: payment.paid,
+        customer: customers.get(profile.customerId)?.name || sub.owner,
+      })
+    }
+    return rows
+  }
   if (!/^2026-(09|10|11|12)$/.test(month)) return []
   const sites = allowedSites(access)
   return estates.flatMap((estate, estateIndex) => {
@@ -507,7 +579,7 @@ export function subscriptionRevenue(
     return Array.from({ length: 46 + estateIndex * 7 }, (_, i) => {
       const locations = i % 3 === 0 ? [`${estate.id}:0`, `${estate.id}:1`] : [`${estate.id}:${i % 3}`]
       return { id: `HD-${estate.id}-${1000 + i}`, estate: estate.id, sites: locations, vehicle: i % 4 ? "Ô tô" : "Xe máy",
-        group: subscriptionGroups[i % subscriptionGroups.length], month, gross: 440000 + i % 5 * 220000, paid: i % 9 !== 0,
+        group: subscriptionGroups[i % subscriptionGroups.length], month, gross: 440000 + i % 5 * 220000, vatRate: 10, paid: i % 9 !== 0,
         customer: `Thuê bao ${estate.short} ${i + 1}` }
     }).filter(
       (row) =>
