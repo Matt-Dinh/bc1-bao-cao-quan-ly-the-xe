@@ -880,10 +880,10 @@ test("Revenue screen for revenue-close supports dual-scope flat Company/Lot view
     }),
   )
   assert.ok(shellHtml.includes("Báo cáo"))
-  assert.ok(shellHtml.includes("Doanh thu tổng hợp"))
+  assert.ok(shellHtml.includes("Doanh thu tổng hợp vãng lai"))
   assert.ok(
     shellHtml.includes(
-      "Tổng hợp doanh thu theo Công ty và Bãi xe dùng chung bộ cột phiếu kế toán. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem chi tiết theo từng gói dịch vụ.",
+      "Tổng hợp doanh thu vãng lai theo Công ty và Bãi xe dùng chung bộ cột phiếu kế toán (chỉ xem số liệu đến hết ngày doanh thu T-1). Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem chi tiết theo từng gói dịch vụ và lọc thời gian trong hôm nay.",
     ),
   )
   assert.ok(!shellHtml.includes("parking-tabs"), "revenue-close page has zero top-level tabs")
@@ -1009,7 +1009,7 @@ test("Revenue screen for revenue-close supports dual-scope flat Company/Lot view
   )
   assert.ok(
     singleLotShellHtml.includes(
-      "Phiếu kế toán doanh thu cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Gồm cả ca đang chạy, tính đến thời điểm xem; bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng.",
+      "Phiếu kế toán doanh thu vãng lai cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Hỗ trợ lọc thời gian trong hôm nay (gồm ca đang chạy); bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng.",
     ),
   )
 
@@ -1240,4 +1240,263 @@ test("RevenueSummaryFilters renders Công ty/Bãi xe chips without Vùng, preser
     }),
   )
   assert.ok(!lockedHtml.includes("Công ty:"), "Locked company is not rendered as removable chip")
+})
+
+test("Doanh thu tổng hợp vãng lai allows today window for single lot and restricts multi-lot to T-1 cutoff", () => {
+  const accounting = load("revenue-accounting")
+  const RevenueSummaryFilters = load("RevenueSummaryFilters").default
+  const cutoff = "2026-11-24"
+  const multiMax = accounting.closedCutoffMinute(cutoff) // 2026-11-25T07:00
+  const todayParams = new URLSearchParams({ fromTime: "2026-11-25T07:00", toTime: "2026-11-25T11:30" })
+
+  // Single lot allows today window (> T-1)
+  const singleWin = accounting.resolveSummaryWindow(todayParams, cutoff)
+  assert.equal(singleWin.from, "2026-11-25T07:00")
+  assert.equal(singleWin.to, "2026-11-25T11:30")
+
+  // Multi-lot clamps window ending after T-1 back to T-1 default when from >= T-1
+  const multiWin = accounting.resolveSummaryWindow(todayParams, cutoff, accounting.REVENUE_DAY_START_HOUR, multiMax)
+  assert.equal(multiWin.from, "2026-11-24T07:00")
+  assert.equal(multiWin.to, "2026-11-25T07:00")
+
+  // Multi-lot starting earlier clamps end to T-1
+  const spanParams = new URLSearchParams({ fromTime: "2026-11-23T07:00", toTime: "2026-11-25T11:30" })
+  const spanMulti = accounting.resolveSummaryWindow(spanParams, cutoff, accounting.REVENUE_DAY_START_HOUR, multiMax)
+  assert.equal(spanMulti.from, "2026-11-23T07:00")
+  assert.equal(spanMulti.to, "2026-11-25T07:00")
+  assert.ok(accounting.summaryWindowError("2026-11-24T07:00", "2026-11-25T11:30", multiMax))
+
+  // RevenueSummaryFilters shows multi-lot T-1 error when open in multi-lot with today time, and allows single lot
+  const filterUi = load("FilterUI")
+  const ui = load("ui")
+  const origSheet = filterUi.VPFilterSheet
+  const origOverlay = ui.Overlay
+  filterUi.VPFilterSheet = (props) => React.createElement(origSheet, { ...props, open: true })
+  ui.Overlay = ({ children, footer }) => React.createElement("div", null, children, footer)
+  try {
+    const multiHtml = renderToStaticMarkup(
+      React.createElement(RevenueSummaryFilters, {
+        estate: "",
+        site: "",
+        from: "2026-11-24T07:00",
+        to: "2026-11-25T11:30",
+        cutoff,
+        access: parking.demoAccess,
+        update() {},
+      }),
+    )
+    assert.ok(multiHtml.includes("Chế độ nhiều bãi chỉ xem số liệu đến hết ngày doanh thu T-1"))
+
+    const singleHtml = renderToStaticMarkup(
+      React.createElement(RevenueSummaryFilters, {
+        estate: "",
+        site: "A:0",
+        from: "2026-11-25T07:00",
+        to: "2026-11-25T11:30",
+        cutoff,
+        access: parking.demoAccess,
+        update() {},
+      }),
+    )
+    assert.ok(!singleHtml.includes("Chế độ nhiều bãi chỉ xem số liệu đến hết ngày doanh thu T-1"))
+    assert.ok(singleHtml.includes("Đang chọn 1 bãi xe: có thể lọc thời gian trong hôm nay"))
+  } finally {
+    filterUi.VPFilterSheet = origSheet
+    ui.Overlay = origOverlay
+  }
+})
+
+test("Chính sách miễn / giảm uses minutes for free duration, supports multiple vehicles, and blocks overlapping same-order conflicts", () => {
+  assert.ok(revenue.policyTypes.includes("Miễn số phút đầu"))
+  assert.equal(revenue.policyTypes.includes("Miễn số giờ đầu"), false)
+
+  const initial = revenue.initialRevenueState()
+  const cs01 = initial.policies.find((p) => p.code === "CS-01")
+  assert.equal(cs01.kind, "Miễn số phút đầu")
+  assert.equal(cs01.value, 300)
+  assert.deepEqual(cs01.vehicles, [])
+
+  const migrated = revenue.normalizePolicy({
+    code: "OLD-1",
+    name: "Chính sách cũ",
+    kind: "Miễn số giờ đầu",
+    value: 3,
+    order: 5,
+    from: "2026-10-01",
+    until: "2026-10-31",
+    sites: [],
+    vehicle: "Ô tô",
+    payer: "VCR",
+    note: "",
+    active: true,
+  })
+  assert.equal(migrated.kind, "Miễn số phút đầu")
+  assert.equal(migrated.value, 180)
+  assert.deepEqual(migrated.vehicles, ["Ô tô"])
+  assert.equal("vehicle" in migrated, false)
+
+  const p1 = {
+    code: "P-1",
+    name: "Chính sách 1",
+    kind: "Miễn số phút đầu",
+    value: 120,
+    order: 10,
+    from: "2026-11-01",
+    until: "2026-11-15",
+    sites: ["A:0"],
+    vehicles: ["Ô tô", "Xe máy"],
+    payer: "VCR",
+    note: "",
+    active: true,
+  }
+  const conflictSameVehicle = { ...p1, code: "P-2", from: "2026-11-10", until: "2026-11-20", vehicles: ["Xe máy"] }
+  const conflict = revenue.findPolicyOrderConflict(conflictSameVehicle, [p1])
+  assert.ok(conflict)
+  assert.equal(conflict.policy.code, "P-1")
+  assert.deepEqual(conflict.vehicles, ["Xe máy"])
+
+  const conflictAllVehicles = { ...p1, code: "P-3", from: "2026-11-05", until: "", vehicles: [] }
+  assert.ok(revenue.findPolicyOrderConflict(conflictAllVehicles, [p1]))
+
+  const disjointVehicle = { ...p1, code: "P-4", vehicles: ["Xe đạp"] }
+  assert.equal(revenue.findPolicyOrderConflict(disjointVehicle, [p1]), null)
+
+  const disjointTime = { ...p1, code: "P-5", from: "2026-11-16", until: "2026-11-30" }
+  assert.equal(revenue.findPolicyOrderConflict(disjointTime, [p1]), null)
+
+  const differentOrder = { ...p1, code: "P-6", order: 11 }
+  assert.equal(revenue.findPolicyOrderConflict(differentOrder, [p1]), null)
+
+  const inactivePolicy = { ...p1, code: "P-7", active: false }
+  assert.equal(revenue.findPolicyOrderConflict(inactivePolicy, [p1]), null)
+
+  const { RevenueConfiguration } = load("RevenueConfiguration")
+  const html = renderToStaticMarkup(
+    React.createElement(RevenueConfiguration, {
+      state: { ...initial, policies: [p1] },
+      ledger: [],
+      parking: readSettings(),
+      trips: [],
+      access: parking.demoAccess,
+      filter: { estate: "", site: "", vehicle: "", start: "2026-11-01", end: "2026-11-15" },
+      cutoff: "2026-11-15",
+      actor: "Admin",
+      params: new URLSearchParams(),
+      update() {},
+      navigate() {},
+      exportFile() {},
+      save() { return true },
+      notify() {},
+      operations: load("operations-model").seedOperations(),
+      onDirty() {},
+    }),
+  )
+  assert.ok(html.includes("120 phút"))
+  assert.ok(html.includes("Ô tô, Xe máy"))
+})
+
+test("Biểu phí thuê bao supports xăng/điện vehicles, VAT split, time-overlap conflict check, RBAC, and SSR screen", () => {
+  const subFees = load("revenue-subscription-fees")
+  const RevenueScreenView = load("Revenue").default
+  const seeded = subFees.seedSubscriptionFeeRules("2026-12-10")
+  assert.ok(seeded.length > 0)
+
+  // All seeded active rules have zero pairwise conflicts
+  for (const rule of seeded) {
+    if (!rule.active) continue
+    assert.equal(subFees.findSubscriptionFeeConflict(rule, seeded, rule.id), null, `${rule.code} has no seeded conflict`)
+  }
+
+  // VAT split math
+  assert.deepEqual(subFees.subscriptionFeeTaxSplit(1250000, 10), { net: 1136364, vat: 113636 })
+  assert.deepEqual(subFees.subscriptionFeeTaxSplit(0, 0), { net: 0, vat: 0 })
+
+  // Conflict detection & validation
+  const siteSet = new Set(["A:0", "A:1"])
+  const baseRule = seeded.find((item) => item.siteId === "A:0" && item.group === "Cư dân" && item.vehicleCode === "CAR" && item.active)
+  assert.ok(baseRule)
+
+  const overlappingErr = subFees.validateSubscriptionFeeRule(
+    { ...baseRule, id: "NEW-1", code: "BPTB-TEST-1", from: "2026-10-01", until: "2026-12-31" },
+    seeded,
+    siteSet,
+  )
+  assert.ok(overlappingErr.includes("trùng thời gian hiệu lực"))
+
+  // Different energy (ELECTRIC_CAR vs CAR) or different lot (A:1) or inactive is allowed
+  const electricAllowed = subFees.validateSubscriptionFeeRule(
+    { ...baseRule, id: "NEW-2", code: "BPTB-TEST-2", vehicleCode: "ELECTRIC_CAR", group: "Gian hàng", from: "2026-10-01", until: "" },
+    seeded,
+    siteSet,
+  )
+  assert.equal(electricAllowed, "")
+
+  const inactiveAllowed = subFees.validateSubscriptionFeeRule(
+    { ...baseRule, id: "NEW-3", code: "BPTB-TEST-3", active: false, from: "2026-10-01", until: "" },
+    seeded,
+    siteSet,
+  )
+  assert.equal(inactiveAllowed, "")
+
+  // Menu & RBAC
+  const menu = revenue.revenueMenus.find((item) => item.id === "revenue-subscription-fees")
+  assert.deepEqual(menu, { id: "revenue-subscription-fees", title: "Biểu phí thuê bao", group: "Cấu hình" })
+  assert.equal(revenue.revenueAccess({ role: "admin", estate: "" }, "revenue-subscription-fees"), true)
+  assert.equal(revenue.revenueAccess({ role: "finance", estate: "" }, "revenue-subscription-fees"), true)
+  assert.equal(revenue.revenueAccess({ role: "reviewer", estate: "" }, "revenue-subscription-fees"), true)
+  assert.equal(revenue.revenueAccess({ role: "security", estate: "A" }, "revenue-subscription-fees"), false)
+  assert.equal(revenue.revenueWrite({ role: "operations", estate: "" }, "subscriptionFee"), true)
+  assert.equal(revenue.revenueWrite({ role: "finance", estate: "" }, "subscriptionFee"), true)
+  assert.equal(revenue.revenueWrite({ role: "manager", estate: "A" }, "subscriptionFee"), false)
+
+  // SSR screen via Revenue shell + direct RevenueSubscriptionFees actions
+  const state = revenue.initialRevenueState()
+  const settings = readSettings()
+  const shellHtml = renderToStaticMarkup(
+    React.createElement(RevenueScreenView, {
+      screen: "revenue-subscription-fees",
+      params: new URLSearchParams({ site: "A:0" }),
+      access: parking.demoAccess,
+      model: { trips: [], settings, exportFile() {} },
+      state,
+      save() { return true },
+      update() {},
+      navigate() {},
+      operations: load("operations-model").seedOperations(),
+      home() {},
+      notify() {},
+      onDirty() {},
+      openParking() {},
+    }),
+  )
+  assert.ok(shellHtml.includes("<h1>Biểu phí thuê bao</h1>"))
+  assert.ok(shellHtml.includes("Ô tô (xăng/dầu)"))
+  assert.ok(shellHtml.includes("Ô tô điện"))
+  assert.ok(shellHtml.includes("1.250.000"))
+  assert.ok(shellHtml.includes("10%"))
+  assert.ok(shellHtml.includes("Chưa VAT (₫)"))
+
+  const { RevenueSubscriptionFees } = load("RevenueSubscriptionFees")
+  const directHtml = renderToStaticMarkup(
+    React.createElement(RevenueSubscriptionFees, {
+      state,
+      ledger: [],
+      parking: settings,
+      trips: [],
+      access: parking.demoAccess,
+      filter: { estate: "", site: "A:0", vehicle: "", start: "2026-11-01", end: "2026-11-15" },
+      cutoff: "2026-11-15",
+      actor: "Admin",
+      params: new URLSearchParams({ site: "A:0" }),
+      update() {},
+      navigate() {},
+      exportFile() {},
+      save() { return true },
+      notify() {},
+      operations: load("operations-model").seedOperations(),
+      onDirty() {},
+    }),
+  )
+  assert.ok(directHtml.includes("Thêm biểu phí"))
+  assert.ok(directHtml.includes("Lịch sử thay đổi"))
 })

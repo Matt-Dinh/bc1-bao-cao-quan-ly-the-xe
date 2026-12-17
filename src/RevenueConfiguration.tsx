@@ -5,7 +5,7 @@ import { Badge, Button, Field, Form, Heading, Input, Overlay, Select, Textarea }
 import { date, estates, fmt, normalize } from "./data"
 import { allowedSites, displayTime, isDay, parkingVehicles, siteById, vnToday } from "./parking-model"
 import { allOption, ExportButton, NoMatches, TextLink } from "./parking-ui"
-import { auditRevenue, dateCell, estateName, policyTypes, revenueWrite } from "./revenue-model"
+import { auditRevenue, dateCell, estateName, findPolicyOrderConflict, policyTypes, policyVehicles, revenueWrite } from "./revenue-model"
 import type { Policy } from "./revenue-model"
 import { isPositiveMoney, referencePattern } from "./revenue-operations"
 import { PagedData } from "./RevenueOperations"
@@ -34,7 +34,7 @@ const statusOf = (policy: Policy, day = vnToday()) => {
 
 const formatPolicyValue = (policy: Policy) => {
   if (policy.kind === policyTypes[0]) return "—"
-  if (policy.kind === policyTypes[1]) return `${fmt(policy.value)} giờ`
+  if (policy.kind === policyTypes[1]) return `${fmt(policy.value)} phút`
   if (policy.kind === policyTypes[2]) return `${policy.value}%`
   return `${fmt(policy.value)} đ`
 }
@@ -47,6 +47,7 @@ const auditFieldLabels: Record<string, string> = {
   order: "Thứ tự",
   payer: "Bên chịu chi phí",
   vehicle: "Phương tiện",
+  vehicles: "Phương tiện",
   from: "Áp dụng từ",
   until: "Đến ngày",
   active: "Trạng thái",
@@ -56,12 +57,15 @@ const auditFieldLabels: Record<string, string> = {
 
 function formatAuditField(key: string, value: unknown): string {
   if (value === undefined || value === null || value === "") {
-    if (key === "vehicle") return "Tất cả"
+    if (key === "vehicle" || key === "vehicles") return "Tất cả"
     if (key === "until") return "Vô thời hạn"
     return "Chưa khai báo"
   }
   if (key === "active") return value ? "Hoạt động" : "Ngưng hoạt động"
   if (key === "from" || key === "until") return date(String(value))
+  if (key === "vehicles" && Array.isArray(value)) {
+    return value.length ? value.join(", ") : "Tất cả"
+  }
   if (key === "sites" && Array.isArray(value)) {
     return value.length ? value.map((id) => siteById(String(id))?.label ?? String(id)).join(", ") : "Tất cả bãi"
   }
@@ -191,22 +195,36 @@ export function RevenueConfiguration({
   const startPolicy = (value?: Policy) => {
     setError("")
     setSiteSearch("")
+    const normalizedOriginal = value
+      ? {
+          ...value,
+          sites: [...value.sites],
+          vehicles: policyVehicles(value),
+        }
+      : undefined
+    const nextOrder = Math.max(0, ...state.policies.map((item) => item.order)) + 1
     setDraft({
-      value: value ?? {
-        code: "",
-        name: "",
-        kind: policyTypes[0],
-        value: 0,
-        order: state.policies.length + 1,
-        from: today,
-        until: "",
-        sites: [],
-        vehicle: "",
-        payer: "VCR",
-        note: "",
-        active: true,
-      },
-      original: value,
+      value: normalizedOriginal
+        ? {
+            ...normalizedOriginal,
+            sites: [...normalizedOriginal.sites],
+            vehicles: [...normalizedOriginal.vehicles],
+          }
+        : {
+            code: "",
+            name: "",
+            kind: policyTypes[0],
+            value: 0,
+            order: nextOrder,
+            from: today,
+            until: "",
+            sites: [],
+            vehicles: [],
+            payer: "VCR",
+            note: "",
+            active: true,
+          },
+      original: normalizedOriginal,
     })
   }
 
@@ -237,6 +255,14 @@ export function RevenueConfiguration({
         if (!current || current.active !== row.active || !policyEditable(current))
           throw new Error("Chính sách đã thay đổi.")
         const value = { ...current, active: nextActive }
+        if (nextActive) {
+          const conflict = findPolicyOrderConflict(value, latest.policies, current.code)
+          if (conflict) {
+            throw new Error(
+              `Thứ tự áp dụng ${value.order} bị trùng với chính sách ${conflict.policy.code} (${conflict.policy.name}) đang trùng thời gian hiệu lực cho phương tiện: ${conflict.vehicles.join(", ")}.`,
+            )
+          }
+        }
         return auditRevenue(
           { ...latest, policies: latest.policies.map((item) => (item.code === current.code ? value : item)) },
           actor,
@@ -253,17 +279,19 @@ export function RevenueConfiguration({
   const saveConfig = () => {
     if (!draft || !editable || (draft.original && !dirty)) return
     const original = draft.original
+    const selectedVehicles = parkingVehicles.filter((item) => draft.value.vehicles.includes(item))
     const value: Policy = {
       ...draft.value,
       code: draft.value.code.trim().toUpperCase(),
       name: draft.value.name.trim(),
       value: draft.value.kind === policyTypes[0] ? 0 : draft.value.value,
+      vehicles: selectedVehicles,
       note: draft.value.note.trim(),
     }
     const validAmount =
       value.kind === policyTypes[0] ||
       (isPositiveMoney(value.value) &&
-        (value.kind !== policyTypes[1] || value.value <= 24) &&
+        (value.kind !== policyTypes[1] || value.value <= 59999) &&
         (value.kind !== policyTypes[2] || value.value <= 100))
     if (
       !referencePattern.test(value.code) ||
@@ -279,12 +307,28 @@ export function RevenueConfiguration({
       setError("Kiểm tra mã, tên, giá trị, thứ tự, phạm vi và ngày hiệu lực của chính sách.")
       return
     }
+    const localConflict = findPolicyOrderConflict(value, state.policies, original?.code)
+    if (localConflict) {
+      setError(
+        `Thứ tự áp dụng ${value.order} bị trùng với chính sách ${localConflict.policy.code} (${localConflict.policy.name}) đang trùng thời gian hiệu lực cho phương tiện: ${localConflict.vehicles.join(", ")}. Vui lòng chọn số thứ tự khác hoặc điều chỉnh thời gian / phương tiện.`,
+      )
+      return
+    }
     if (
       save((latest) => {
         if (latest.policies.some((row) => row.code === value.code && row.code !== original?.code))
           throw new Error("Mã chính sách đã tồn tại.")
-        if (original && JSON.stringify(latest.policies.find((row) => row.code === original.code)) !== JSON.stringify(original))
-          throw new Error("Chính sách đã được cập nhật.")
+        if (original) {
+          const latestOriginal = latest.policies.find((row) => row.code === original.code)
+          if (!latestOriginal || JSON.stringify({ ...latestOriginal, vehicles: policyVehicles(latestOriginal) }) !== JSON.stringify(original))
+            throw new Error("Chính sách đã được cập nhật.")
+        }
+        const conflict = findPolicyOrderConflict(value, latest.policies, original?.code)
+        if (conflict) {
+          throw new Error(
+            `Thứ tự áp dụng ${value.order} bị trùng với chính sách ${conflict.policy.code} (${conflict.policy.name}) đang trùng thời gian hiệu lực cho phương tiện: ${conflict.vehicles.join(", ")}.`,
+          )
+        }
         return auditRevenue(
           { ...latest, policies: [value, ...latest.policies.filter((row) => row.code !== original?.code)] },
           actor,
@@ -299,20 +343,23 @@ export function RevenueConfiguration({
     }
   }
 
-  const policyData = (row: Policy) => ({
-    "Mã chính sách": row.code,
-    "Tên chính sách": row.name,
-    "Cách tính": row.kind,
-    "Giá trị": formatPolicyValue(row),
-    "Thứ tự": row.order,
-    "Bên chịu chi phí": row.payer,
-    "Bãi áp dụng": row.sites.length ? row.sites.map((id) => siteById(id)?.label).join(", ") : "Tất cả bãi",
-    "Phương tiện": row.vehicle || "Tất cả",
-    "Từ ngày": dateCell(row.from),
-    "Đến ngày": row.until ? dateCell(row.until) : "Vô thời hạn",
-    "Trạng thái": statusOf(row, today),
-    "Thao tác": "",
-  })
+  const policyData = (row: Policy) => {
+    const vehicles = policyVehicles(row)
+    return {
+      "Mã chính sách": row.code,
+      "Tên chính sách": row.name,
+      "Cách tính": row.kind,
+      "Giá trị": formatPolicyValue(row),
+      "Thứ tự": row.order,
+      "Bên chịu chi phí": row.payer,
+      "Bãi áp dụng": row.sites.length ? row.sites.map((id) => siteById(id)?.label).join(", ") : "Tất cả bãi",
+      "Phương tiện": vehicles.length ? vehicles.join(", ") : "Tất cả",
+      "Từ ngày": dateCell(row.from),
+      "Đến ngày": row.until ? dateCell(row.until) : "Vô thời hạn",
+      "Trạng thái": statusOf(row, today),
+      "Thao tác": "",
+    }
+  }
 
   const policyRows = state.policies
     .filter((row) => {
@@ -324,7 +371,8 @@ export function RevenueConfiguration({
       if (applied.estates.length && row.sites.length && !row.sites.some((id) => applied.estates.includes(siteById(id)?.estate ?? "")))
         return false
       if (applied.sites.length && row.sites.length && !row.sites.some((id) => applied.sites.includes(id))) return false
-      if (applied.vehicles.length && row.vehicle && !applied.vehicles.includes(row.vehicle)) return false
+      const rowVehicles = policyVehicles(row)
+      if (applied.vehicles.length && rowVehicles.length && !rowVehicles.some((v) => applied.vehicles.includes(v))) return false
       return true
     })
     .sort((a, b) => a.order - b.order)
@@ -368,17 +416,25 @@ export function RevenueConfiguration({
 
   const valueLabel =
     draft?.value.kind === policyTypes[1]
-      ? "Số giờ miễn (1–24 giờ)"
+      ? "Số phút miễn (phút)"
       : draft?.value.kind === policyTypes[2]
         ? "Tỷ lệ giảm (1–100%)"
         : "Số tiền giảm (đ)"
 
   const valueMax =
     draft?.value.kind === policyTypes[1]
-      ? 24
+      ? 59999
       : draft?.value.kind === policyTypes[2]
         ? 100
         : undefined
+
+  const orderConflict =
+    draft &&
+    isPositiveMoney(draft.value.order) &&
+    isDay(draft.value.from) &&
+    (!draft.value.until || (isDay(draft.value.until) && draft.value.until >= draft.value.from))
+      ? findPolicyOrderConflict(draft.value, state.policies, draft.original?.code)
+      : null
 
   return (
     <>
@@ -718,7 +774,15 @@ export function RevenueConfiguration({
                       />
                     </Field>
                   )}
-                  <Field label="Thứ tự áp dụng" required>
+                  <Field
+                    label="Thứ tự áp dụng"
+                    required
+                    error={
+                      orderConflict
+                        ? `Trùng thứ tự ${draft.value.order} với ${orderConflict.policy.code} (${orderConflict.vehicles.join(", ")}) trong khoảng thời gian này`
+                        : undefined
+                    }
+                  >
                     <Input
                       type="number"
                       min={1}
@@ -738,12 +802,25 @@ export function RevenueConfiguration({
                   <Heading level={3}>Phạm vi và hiệu lực</Heading>
                 </div>
                 <div className="parking-form-grid">
-                  <Field label="Phương tiện">
-                    <Select
-                      value={draft.value.vehicle}
-                      options={[allOption("Tất cả phương tiện"), ...parkingVehicles]}
-                      onChange={(e) => updateDraft({ vehicle: e.target.value })}
-                    />
+                  <Field label="Phương tiện" hint="Không chọn để áp dụng tất cả phương tiện.">
+                    <div className="parking-inline mt-1" role="group" aria-label="Phương tiện áp dụng">
+                      {parkingVehicles.map((vehicle) => (
+                        <label key={vehicle} className="revenue-toggle">
+                          <input
+                            type="checkbox"
+                            checked={draft.value.vehicles.includes(vehicle)}
+                            onChange={(e) =>
+                              updateDraft({
+                                vehicles: e.target.checked
+                                  ? [...draft.value.vehicles, vehicle]
+                                  : draft.value.vehicles.filter((item) => item !== vehicle),
+                              })
+                            }
+                          />
+                          {vehicle}
+                        </label>
+                      ))}
+                    </div>
                   </Field>
                   <div className="field">
                     <span className="field-label">Trạng thái</span>

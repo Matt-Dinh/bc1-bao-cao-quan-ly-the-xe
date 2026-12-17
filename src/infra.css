@@ -646,10 +646,38 @@
   vertical-align: top;
 }
 
-.infra-inline-edit-table .input {
+.infra-inline-edit-table .input,
+.infra-inline-edit-table .select {
   min-width: 92px;
   height: 34px;
   font-size: 13px;
+}
+
+.infra-inline-edit-table .select {
+  min-width: 110px;
+}
+
+.infra-inline-editor-row td {
+  background: color-mix(in srgb, var(--muted) 55%, var(--card));
+}
+
+.infra-inline-row-alert td {
+  background: color-mix(in srgb, var(--muted) 35%, var(--card));
+  padding-top: 4px;
+  padding-bottom: 10px;
+}
+
+.infra-inline-editor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 2px;
+}
+
+.infra-inline-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .infra-inline-edit-table .field-message {

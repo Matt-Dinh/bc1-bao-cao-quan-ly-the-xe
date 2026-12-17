@@ -140,7 +140,8 @@ test("chart labels, area/line daily trend, payment mix, unit ranking, vehicle/se
   assert.ok(html.includes("revenue-axis-label") && !html.includes("revenue-area-axis"), "Combo chart uses existing revenue-axis-label SVG typography")
   assert.ok(!html.includes("Cơ cấu Voucher &amp; Vé âm") && !html.includes("revenue-debt-donut-block") && !html.includes("Voucher &amp; Vé âm theo loại đơn vị") && !html.includes("ĐƠN VỊ CÒN NỢ NHIỀU NHẤT"), "removes Cơ cấu Voucher & Vé âm chart and debt donut breakdown")
   assert.ok(html.includes("revenue-dumbbell") && html.includes("revenue-db-dot"), "subscription chart renders B2 Dumbbell dot-range chart")
-  assert.ok(html.includes("Tích hợp SAP → TGX") && html.includes("không phải dữ liệu hiện có của TGX Parking"), "subscription chart clarifies SAP-to-TGX integration source")
+  assert.ok(html.includes("Tính phí TGX → SAP") && html.includes("tính phí trên phần mềm TGX Parking và đồng bộ lên SAP sau đó"), "subscription chart clarifies TGX-to-SAP integration flow")
+  assert.equal(html.includes("SAP → TGX"), false, "subscription chart no longer shows SAP → TGX direction")
 
   for (const removedBtnClass of ["revenue-daily-day", "revenue-bar-name", "revenue-bar-value", "revenue-top-site-name", "revenue-donut-row"]) {
     const items = buttons.filter((button) => button.className?.split(" ").includes(removedBtnClass))
@@ -191,9 +192,10 @@ test("every popup continues to render and dispatch ordinary URL filters for nume
         }
       }
       if (popup === 4) {
-        assert.ok(html.includes("Nhóm thuê bao") || html.includes("Chưa có dữ liệu SAP của tháng"), "popup 4 renders subscription detail")
+        assert.ok(html.includes("Nhóm thuê bao") || html.includes("Chưa có dữ liệu doanh thu thuê bao của tháng"), "popup 4 renders subscription detail")
         assert.ok(!html.includes("Tách theo công ty"), "popup 4 omits Tách theo công ty toggle")
-        assert.ok(html.includes("Tích hợp từ SAP về hệ thống TGX") && html.includes("không phải dữ liệu hiện có của TGX Parking"), "popup 4 clarifies SAP-to-TGX integration source")
+        assert.ok(html.includes("tính phí trên phần mềm TGX Parking và đồng bộ lên SAP sau đó"), "popup 4 clarifies TGX-to-SAP integration flow")
+        assert.equal(html.includes("không phải dữ liệu hiện có của TGX Parking"), false)
       }
       const links = buttons.filter((button) => button.className === "parking-link")
       for (const link of links) link.onClick()

@@ -18,6 +18,7 @@ import { date, estates, fmt } from "./data"
 import { tripLookupScope } from "./parking-lookup"
 import {
   aggregateDays,
+  averageHourlyFlow,
   canDeclare,
   dayAt,
   dayStart,
@@ -106,6 +107,7 @@ function Chart({
   icon,
   details,
   className = "",
+  headerExtra,
   children,
   note,
 }: {
@@ -114,6 +116,7 @@ function Chart({
   icon: ReactNode
   details: () => void
   className?: string
+  headerExtra?: ReactNode
   children: ReactNode
   note: string
 }) {
@@ -129,7 +132,10 @@ function Chart({
           <Heading>{title}</Heading>
           <p>{description}</p>
         </div>
-        <span className="report-chart-icon">{icon}</span>
+        <div className="parking-chart-header-tools">
+          {headerExtra}
+          <span className="report-chart-icon">{icon}</span>
+        </div>
       </header>
       <div className="parking-chart-body">
         <ChartBoundary key={description}>
@@ -370,14 +376,22 @@ export default function ParkingDashboard({
     detailDayParam && data.days.includes(detailDayParam)
       ? detailDayParam
       : filters.end
-  const detailSite =
+  const selectedFlowSite =
     data.bySite.find((site) => site.id === params.get("flowSite")) ??
+    (data.bySite.length === 1 ? data.bySite[0] : undefined)
+  const detailSite =
+    selectedFlowSite ??
     peakOf(
       data.bySite,
       (site) => site.daily.find((day) => day.day === detailDay)?.exceeded ?? 0,
     )
-  const detailSiteDay = detailSite?.daily.find((day) => day.day === detailDay)
   const byShift = params.get("flow") === "Ca"
+  const hourlySites = selectedFlowSite ? [selectedFlowSite] : data.bySite
+  const hourlyScopeLabel = selectedFlowSite
+    ? selectedFlowSite.label
+    : data.bySite.length === 1
+      ? data.bySite[0].label
+      : `Tất cả bãi (${data.bySite.length} bãi)`
   const guest = parkingGroups.find((item) => item === params.get("guest")) ?? ""
   const utilizationMode =
     params.get("unit") || (data.bySite.length > 12 ? "Công ty PnL" : "Bãi")
@@ -393,16 +407,20 @@ export default function ParkingDashboard({
     [data, settings, filters, guest, allDuration],
   )
   const flow =
-    detailSite && byShift
-      ? shiftIntervals(
-          detailSite.trips,
-          settings,
-          detailSite.id,
-          filters.vehicle,
-          detailDay,
-          cutoff,
-        )
-      : (detailSiteDay?.hours ?? [])
+    byShift
+      ? detailSite
+        ? shiftIntervals(
+            detailSite.trips,
+            settings,
+            detailSite.id,
+            filters.vehicle,
+            detailDay,
+            cutoff,
+          )
+        : []
+      : averageHourlyFlow(hourlySites, data.days)
+  const avgPeakIn = !byShift ? peakOf(flow, (row) => row.incoming) : undefined
+  const avgPeakOut = !byShift ? peakOf(flow, (row) => row.outgoing) : undefined
   const total = data.total
   const hasHolidayDays = data.dayGroups.some((row) => row.label === dayTypes[2])
   const holidayOutsidePeriod = settings.holidays.filter((row) => !row.canceled &&
@@ -528,7 +546,7 @@ export default function ParkingDashboard({
     "day-type": "Lấp đầy theo loại ngày",
     daily: "Lưu lượng theo ngày",
     "site-day": `Lưu lượng ngày ${date(popup?.day ?? "")} theo bãi`,
-    hours: "Lưu lượng trong ngày",
+    hours: byShift ? "Lưu lượng theo ca" : "Lưu lượng trung bình theo giờ",
     duration: "Thời gian đỗ",
     exceeded: "Vượt sức chứa theo bãi và ngày",
   }
@@ -972,7 +990,7 @@ export default function ParkingDashboard({
         })
       : flow.map((row) => ({
           ...row,
-          site: detailSite?.id ?? "",
+          site: selectedFlowSite?.id ?? "",
           missing: false,
           summary: false,
         }))
@@ -988,27 +1006,45 @@ export default function ParkingDashboard({
       (focused ? [focused] : allRows).map((row) =>
         row.missing
           ? { "Bãi xe": siteById(row.site)?.label, "Ghi chú": row.label }
-          : flowExport(siteById(row.site)?.label ?? "", filters.vehicle, row),
+          : flowExport(
+              byShift
+                ? siteById(row.site)?.label ?? ""
+                : hourlyScopeLabel,
+              filters.vehicle,
+              row,
+            ),
       )
     popupTable = (
       <>
         <div className="parking-flow-filters">
           <Field label="Bãi hiển thị trên biểu đồ">
-            <Select aria-label="Bãi hiển thị trên biểu đồ" value={detailSite?.id ?? ""}
-              options={data.bySite.map((site) => ({ value: site.id, label: site.label }))}
+            <Select
+              aria-label="Bãi hiển thị trên biểu đồ"
+              value={byShift ? (detailSite?.id ?? "") : (selectedFlowSite?.id ?? "")}
+              options={
+                !byShift && data.bySite.length > 1
+                  ? [
+                      { value: "", label: `Tất cả bãi (${data.bySite.length} bãi)` },
+                      ...data.bySite.map((site) => ({ value: site.id, label: site.label })),
+                    ]
+                  : data.bySite.map((site) => ({ value: site.id, label: site.label }))
+              }
               onChange={(event) => {
                 setPopup({ kind: "hours" })
-                update({ flowSite: event.target.value, focus: null })
-              }} />
+                update({ flowSite: event.target.value || null, focus: null })
+              }}
+            />
           </Field>
-          <Field label="Ngày lưu lượng">
-            <Input type="date" aria-label="Ngày lưu lượng" min={data.days[0]} max={filters.end} value={detailDay}
-              onChange={(event) => {
-                if (!data.days.includes(event.target.value)) return
-                setPopup({ kind: "hours" })
-                update({ flowDay: event.target.value, focus: null })
-              }} />
-          </Field>
+          {byShift && (
+            <Field label="Ngày lưu lượng">
+              <Input type="date" aria-label="Ngày lưu lượng" min={data.days[0]} max={filters.end} value={detailDay}
+                onChange={(event) => {
+                  if (!data.days.includes(event.target.value)) return
+                  setPopup({ kind: "hours" })
+                  update({ flowDay: event.target.value, focus: null })
+                }} />
+            </Field>
+          )}
         </div>
         <div className="parking-inline mb-3">
           <Segments
@@ -1067,7 +1103,9 @@ export default function ParkingDashboard({
                     label: "Chỗ trống",
                     numeric: true,
                     cell: (row: typeof rows[number]) =>
-                      row.actual === null ? "—" : fmt(row.actual - row.closing),
+                      row.actual === null
+                        ? "—"
+                        : fmt(Math.round((row.actual - row.closing) * 10) / 10),
                   },
                   {
                     label: "Tỷ lệ sử dụng",
@@ -1083,10 +1121,10 @@ export default function ParkingDashboard({
                 [
                   row.incomplete && !row.missing ? "Chưa đủ số liệu" : "",
                   row.exceeded ? "▲ Vượt sức chứa" : "",
-                  !byShift && row.id === detailSiteDay?.peakIn.id
+                  !byShift && row.id === avgPeakIn?.id
                     ? "Cao điểm vào"
                     : "",
-                  !byShift && row.id === detailSiteDay?.peakOut.id
+                  !byShift && row.id === avgPeakOut?.id
                     ? "Cao điểm ra"
                     : "",
                 ]
@@ -1634,13 +1672,37 @@ export default function ParkingDashboard({
         </Chart>
         <div ref={chartRef} className="parking-chart-full">
           <Chart
-            title={byShift ? "Lưu lượng theo ca" : "Lưu lượng theo giờ"}
-            description={`${detailSite?.label ?? "—"} · ${date(detailDay)}`}
+            title={byShift ? "Lưu lượng theo ca" : "Lưu lượng trung bình theo giờ"}
+            description={
+              byShift
+                ? `${detailSite?.label ?? "—"} · ${date(detailDay)}`
+                : `${hourlyScopeLabel} · Trung bình ${data.days.length} ngày (${period})`
+            }
             icon={<TrendingUp size={18} />}
+            headerExtra={
+              data.bySite.length > 0 ? (
+                <Select
+                  className="parking-chart-site-select"
+                  aria-label="Chọn bãi xe cho biểu đồ lưu lượng"
+                  value={byShift ? (detailSite?.id ?? "") : (selectedFlowSite?.id ?? "")}
+                  options={
+                    !byShift && data.bySite.length > 1
+                      ? [
+                          { value: "", label: `Tất cả bãi (${data.bySite.length} bãi)` },
+                          ...data.bySite.map((site) => ({ value: site.id, label: site.label })),
+                        ]
+                      : data.bySite.map((site) => ({ value: site.id, label: site.label }))
+                  }
+                  onChange={(event) =>
+                    update({ flowSite: event.target.value || null, focus: null })
+                  }
+                />
+              ) : null
+            }
             note={
               byShift
                 ? "Ca qua nửa đêm được tính cho ngày bắt đầu ca."
-                : "Số xe trong bãi tính tại cuối mỗi khung giờ."
+                : "Giá trị trung bình mỗi khung giờ trên toàn kỳ báo cáo; số xe trong bãi tính tại cuối mỗi khung giờ."
             }
             details={() => open({ kind: "hours" })}
           >
@@ -1716,8 +1778,9 @@ export default function ParkingDashboard({
             {popup.dayType && <span>{popup.dayType}</span>}
             {popup.kind === "hours" && (
               <span>
-                {date(detailDay)}
-                {!byShift && detailSite ? ` · ${detailSite.label}` : ""}
+                {byShift
+                  ? `${date(detailDay)}${detailSite ? ` · ${detailSite.label}` : ""}`
+                  : `Trung bình ${data.days.length} ngày (${period}) · ${hourlyScopeLabel}`}
               </span>
             )}
             {popup.kind === "duration" && guest && <span>{guest}</span>}

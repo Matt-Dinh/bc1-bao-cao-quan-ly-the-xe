@@ -329,10 +329,10 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       <Field label="Tháng dịch vụ"><Input type="month" max={cutoff.slice(0, 7)} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></Field>
       {month === cutoff.slice(0, 7) && <span className="revenue-popup-warn-pill">Tháng chưa kết thúc</span>}
     </div>
-      <div className="parking-banner revenue-popup-banner">Nguồn dữ liệu: Tích hợp từ SAP về hệ thống TGX (không phải dữ liệu hiện có của TGX Parking).</div>
+      <div className="parking-banner revenue-popup-banner">Nguồn dữ liệu: Doanh thu thuê bao được tính phí trên phần mềm TGX Parking và đồng bộ lên SAP sau đó.</div>
       {subsDetail.length ? <DataTable rows={rows} rowKey={(row) => row.group}
-        data={(row) => subscriptionRow(row.group, row.items)} /> : <div className="parking-empty">Chưa có dữ liệu SAP của tháng</div>}
-      <div className="parking-banner revenue-popup-summary">Tổng doanh thu bãi xe {money(monthlyOperating(month) + Number(monthTotal["Doanh thu (₫)"]))}{!subsDetail.length ? " · chưa gồm thuê bao" : " (gồm doanh thu thuê bao tích hợp từ SAP)"}</div></>
+        data={(row) => subscriptionRow(row.group, row.items)} /> : <div className="parking-empty">Chưa có dữ liệu doanh thu thuê bao của tháng</div>}
+      <div className="parking-banner revenue-popup-summary">Tổng doanh thu bãi xe {money(monthlyOperating(month) + Number(monthTotal["Doanh thu (₫)"]))}{!subsDetail.length ? " · chưa gồm thuê bao" : " (gồm doanh thu thuê bao tính phí trên TGX)"}</div></>
   }
 
   const mtRows = selected.filter((row) => row.source === "MT")
@@ -349,7 +349,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
     { label: "Voucher", amount: selectedVoucher.voucher, delta: periodDelta(selectedVoucher.voucher, prevVoucher.voucher, "neutral"), deltaTitle: `Kỳ trước (${prevRange.label}): ${money(prevVoucher.voucher)}`, compareRef: "kỳ trước", hint: selectedVoucher.voucher > 0 ? `${fmt(selectedVoucher.voucherCount)} lượt · ${percentage(selectedVoucher.voucher, total.revenue)} doanh thu` : "Chưa phát sinh voucher", target: "trips" as const, drill: { source: "included", amount: "revenue" } },
     { label: "Vé âm", amount: selectedVoucher.negativeVoucher, delta: periodDelta(selectedVoucher.negativeVoucher, prevVoucher.negativeVoucher, "neutral"), deltaTitle: `Kỳ trước (${prevRange.label}): ${money(prevVoucher.negativeVoucher)}`, compareRef: "kỳ trước", hint: selectedVoucher.negativeVoucher > 0 ? `${fmt(selectedVoucher.negativeVoucherCount)} lượt · mệnh giá ${money(selectedVoucher.negativeVoucherFace)}` : "Chưa phát sinh vé âm", target: "trips" as const, drill: { source: "VA", amount: "revenue" } },
     { label: "Miễn / giảm", amount: discountTotal, delta: periodDelta(discountTotal, prevDiscountTotal, "neutral"), deltaTitle: `Kỳ trước (${prevRange.label}): ${money(prevDiscountTotal)}`, compareRef: "kỳ trước", hint: `${fmt(discountedCount)} lượt · ${discountGroups.length} nhóm chính sách`, target: "trips" as const, drill: { policy: "*", amount: "reduction" } },
-    { label: "Doanh thu thuê bao", amount: subCurrentAmount, delta: periodDelta(subCurrentAmount, prevSubAmount, "revenue"), deltaTitle: prevSubAmount !== null ? `Tháng ${prevReportMonth.split("-").reverse().join("/")}: ${money(prevSubAmount)}` : undefined, compareRef: `T${Number(prevReportMonth.slice(5))}`, hint: `Tích hợp SAP → TGX · T${Number(reportMonth.slice(5))}/${reportMonth.slice(0, 4)} (${fmt(subs.length)} HĐ)`, target: "close" as const, drill: { month: reportMonth, amount: "revenue" } },
+    { label: "Doanh thu thuê bao", amount: subCurrentAmount, delta: periodDelta(subCurrentAmount, prevSubAmount, "revenue"), deltaTitle: prevSubAmount !== null ? `Tháng ${prevReportMonth.split("-").reverse().join("/")}: ${money(prevSubAmount)}` : undefined, compareRef: `T${Number(prevReportMonth.slice(5))}`, hint: `Tính phí TGX → SAP · T${Number(reportMonth.slice(5))}/${reportMonth.slice(0, 4)} (${fmt(subs.length)} HĐ)`, target: "close" as const, drill: { month: reportMonth, amount: "revenue" } },
   ]
 
   const singleEstateScope = activeEstates.length === 1
@@ -489,7 +489,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       return clickable ? <button type="button" key={item.label}
         className={cls}
         disabled={item.amount === null}
-        title="Dữ liệu tích hợp từ SAP về hệ thống TGX · bấm để xem chi tiết thuê bao tháng"
+        title="Doanh thu thuê bao tính phí trên TGX Parking và đồng bộ lên SAP · bấm để xem chi tiết thuê bao tháng"
         onClick={() => go({ label: item.label, ...item.drill })}>
         {inner}
       </button> : <div key={item.label} className={cls}>{inner}</div>
@@ -540,18 +540,18 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       </CardChart>
 
       <CardChart index={4}
-        description={`Tháng ${reportMonth.split("-").reverse().join("/")} · ${subs.length ? `${fmt(subs.length)} hợp đồng tích hợp từ SAP về TGX` : "Chưa có dữ liệu tích hợp từ SAP"}`}
-        headerExtra={<span className="revenue-source-badge" title="Dữ liệu đồng bộ ngược từ SAP về hệ thống TGX, không phải dữ liệu hiện có của TGX Parking">Tích hợp SAP → TGX</span>}
+        description={`Tháng ${reportMonth.split("-").reverse().join("/")} · ${subs.length ? `${fmt(subs.length)} hợp đồng tính phí trên TGX (đồng bộ lên SAP)` : "Chưa có dữ liệu thuê bao trong tháng"}`}
+        headerExtra={<span className="revenue-source-badge" title="Tính phí thuê bao trực tiếp trên phần mềm TGX Parking, sau đó đồng bộ dữ liệu lên SAP">Tính phí TGX → SAP</span>}
         note={subs.length
-          ? "Dữ liệu tích hợp từ SAP về hệ thống TGX (không phải dữ liệu hiện có của TGX Parking). Mỗi dòng nối từ Đã thu (chấm xanh) đến Doanh thu (vòng cam); đoạn cam thể hiện khoản còn chưa thu."
-          : `Dữ liệu tích hợp từ SAP về hệ thống TGX. Tổng doanh thu bãi xe tháng ${reportMonth.split("-").reverse().join("/")}: ${money(reportMonthOperating)} (chưa gồm thuê bao).`}
+          ? "Doanh thu thuê bao được tính phí trên phần mềm TGX Parking và đồng bộ lên SAP sau đó. Mỗi dòng nối từ Đã thu (chấm xanh) đến Doanh thu (vòng cam); đoạn cam thể hiện khoản còn chưa thu."
+          : `Doanh thu thuê bao được tính phí trên phần mềm TGX Parking và đồng bộ lên SAP sau đó. Tổng doanh thu bãi xe tháng ${reportMonth.split("-").reverse().join("/")}: ${money(reportMonthOperating)} (chưa gồm thuê bao).`}
         detail={() => open(4)}>
         <RevenueShareSummary
           title={`Tổng doanh thu bãi xe tháng ${reportMonth.split("-").reverse().join("/")}`}
           badge={reportMonthSub > 0 ? `Đã thu TB ${percentage(reportMonthSubPaid, reportMonthSub)}` : undefined}
           parts={[
             { label: "Theo lượt & khoản thu", value: reportMonthOperating, color: "var(--muted-foreground)" },
-            { label: "Thuê bao (SAP → TGX)", value: reportMonthSub, color: blue, action: subs.length ? () => go({ label: "Thuê bao", month: reportMonth, amount: "revenue" }) : undefined },
+            { label: "Thuê bao (TGX → SAP)", value: reportMonthSub, color: blue, action: subs.length ? () => go({ label: "Thuê bao", month: reportMonth, amount: "revenue" }) : undefined },
           ]}
         />
         <RevenueSubDumbbell items={sortedSubItems} />

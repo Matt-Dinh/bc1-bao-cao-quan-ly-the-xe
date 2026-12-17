@@ -147,7 +147,7 @@ export default function RevenueLookup({ ledger, state, access, filter, cutoff, p
       <span>
         {mode === "non-trip" ? (
           <>
-            Các khoản thu <strong>không đi theo lượt xe ra vào</strong> (doanh thu thuê bao tháng đồng bộ từ SAP, đặt chỗ trước, biên bản tiền thừa, vé giấy SOS App, biên bản mất / hỏng thẻ và phiếu thu cấp thẻ).
+            Các khoản thu <strong>không đi theo lượt xe ra vào</strong> (doanh thu thuê bao tháng tính phí trên TGX và đồng bộ lên SAP, đặt chỗ trước, biên bản tiền thừa, vé giấy SOS App, biên bản mất / hỏng thẻ và phiếu thu cấp thẻ).
           </>
         ) : (
           <>
@@ -168,7 +168,7 @@ export default function RevenueLookup({ ledger, state, access, filter, cutoff, p
           variant={subscriptions ? "primary" : "ghost"}
           onClick={() => update({ month: filter.end.slice(0, 7), source: null, balance: null, amount: null, page: null })}
         >
-          Doanh thu thuê bao tháng (SAP)
+          Doanh thu thuê bao tháng (TGX → SAP)
         </Button>
       </div>
     )}

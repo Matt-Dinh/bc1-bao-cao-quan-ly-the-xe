@@ -1,40 +1,43 @@
 import { estates, normalize } from "./data"
-import { allowedSites, dayAt, dayMinutes, daysIn, dayStart, effectiveRecord, isDay, minuteIso, shiftDay, siteById, timeMinutes, timeSpan, vnNow } from "./parking-model"
+import { allowedSites, dayAt, dayMinutes, daysIn, dayStart, effectiveRecord, isDay, minuteIso, parkingVehicles, shiftDay, siteById, timeMinutes, timeSpan, vnNow } from "./parking-model"
 import type { ParkingAccess, ParkingSettings, Trip, Vehicle } from "./parking-model"
 import type { OperationState } from "./operations-model"
 import { applyVoucherApplications, initialVoucherWorkspace, normalizeVoucherWorkspace } from "./revenue-vouchers"
 import type { VoucherUnit, VoucherWorkspace } from "./revenue-vouchers"
 import { withRevenueDemo } from "./revenue-demo"
 import { revenueMatches, revenueIntersects } from "./revenue-filter-values"
+import { normalizeSubscriptionFees, seedSubscriptionFeeRules } from "./revenue-subscription-fees"
+import type { SubscriptionFeeRule } from "./revenue-subscription-fees"
 
 export const revenueMenus = [
   { id: "revenue-report", title: "Báo cáo doanh thu", group: "Báo cáo" },
-  { id: "revenue-close", title: "Doanh thu tổng hợp", group: "Báo cáo" },
+  { id: "revenue-close", title: "Doanh thu tổng hợp vãng lai", group: "Báo cáo" },
   { id: "revenue-lookup", title: "Đối soát doanh thu", group: "Chứng từ và lịch sử" },
   { id: "revenue-paper", title: "Thu tiền tại bãi", group: "Chứng từ và lịch sử" },
   { id: "revenue-receipt", title: "Phiếu thu cấp thẻ", group: "Chứng từ và lịch sử" },
   { id: "revenue-voucher", title: "Voucher", group: "Voucher" },
   { id: "revenue-policies", title: "Chính sách miễn / giảm", group: "Cấu hình" },
+  { id: "revenue-subscription-fees", title: "Biểu phí thuê bao", group: "Cấu hình" },
 ] as const
 export type RevenueScreen = typeof revenueMenus[number]["id"]
 export const isRevenueScreen = (id: string | null): id is RevenueScreen => revenueMenus.some((menu) => menu.id === id)
 export function revenueAccess(access: ParkingAccess, screen: RevenueScreen) {
   switch (access.role) {
     case "admin": return true
-    case "reviewer": return ["revenue-lookup", "revenue-close"].includes(screen)
+    case "reviewer": return ["revenue-lookup", "revenue-close", "revenue-subscription-fees"].includes(screen)
     case "security": return ["revenue-report", "revenue-lookup", "revenue-close", "revenue-paper"].includes(screen)
     case "customer": return ["revenue-lookup", "revenue-close", "revenue-receipt"].includes(screen)
     case "manager": return !["revenue-policies", "revenue-receipt"].includes(screen)
     case "finance": return !["revenue-paper", "revenue-receipt"].includes(screen)
-    case "it": return ["revenue-report", "revenue-lookup", "revenue-close"].includes(screen)
-    default: return ["revenue-report", "revenue-lookup", "revenue-policies", "revenue-close"].includes(screen)
+    case "it": return ["revenue-report", "revenue-lookup", "revenue-close", "revenue-subscription-fees"].includes(screen)
+    default: return ["revenue-report", "revenue-lookup", "revenue-policies", "revenue-subscription-fees", "revenue-close"].includes(screen)
   }
 }
-export const revenueWrite = (access: ParkingAccess, action: "shift" | "period" | "reopen" | "adjust" | "payment" | "paper" | "receipt" | "excess" | "policy" | "trip" | "voucher") => {
+export const revenueWrite = (access: ParkingAccess, action: "shift" | "period" | "reopen" | "adjust" | "payment" | "paper" | "receipt" | "excess" | "policy" | "subscriptionFee" | "trip" | "voucher") => {
   const roles: Record<typeof action, string[]> = {
     shift: ["security"], period: ["finance"], reopen: ["manager"], adjust: ["finance", "manager"],
     payment: ["manager"], paper: ["security"], receipt: ["customer"], excess: ["security", "manager", "finance"],
-    policy: ["operations"], trip: ["customer"], voucher: ["manager"],
+    policy: ["operations"], subscriptionFee: ["operations", "finance"], trip: ["customer"], voucher: ["manager"],
   }
   return access.role === "admin" || roles[action].includes(access.role)
 }
@@ -66,13 +69,60 @@ export type ExcessRecord = {
 export const lossReasons = ["Mở barrier thủ công", "Lỗi thanh toán", "Thu thiếu", "Chờ xác nhận thanh toán", "Không xác định"] as const
 export const unitTypes = ["Gian hàng", "Khối văn phòng", "Đối tác"] as const
 export const subscriptionGroups = ["Cư dân", "Gian hàng", "Khối văn phòng", "Đơn vị cung cấp dịch vụ", "CBNV BQL", "Xe kích cầu", "Nội bộ", "Chưa phân nhóm"]
-export const policyTypes = ["Miễn toàn bộ", "Miễn số giờ đầu", "Giảm theo %", "Giảm số tiền"] as const
+export const policyTypes = ["Miễn toàn bộ", "Miễn số phút đầu", "Giảm theo %", "Giảm số tiền"] as const
 export const demoUnits = estates.flatMap((estate) => unitTypes.map((type, index) => ({
   id: `${estate.id}-DV${index + 1}`, estate: estate.id, type,
   name: `${type} ${String.fromCharCode(65 + index)} · ${estate.short}`,
   contract: `HD-${estate.id}-00${index + 1}`,
 })))
-export type Policy = { code: string; name: string; kind: string; value: number; order: number; from: string; until: string; sites: string[]; vehicle: string; payer: string; note: string; active: boolean }
+export type Policy = { code: string; name: string; kind: string; value: number; order: number; from: string; until: string; sites: string[]; vehicles: string[]; payer: string; note: string; active: boolean }
+export function policyVehicles(policy: { vehicles?: readonly string[]; vehicle?: string }): string[] {
+  const valid = new Set<string>(parkingVehicles)
+  if (Array.isArray(policy.vehicles)) {
+    const out: string[] = []
+    for (const item of policy.vehicles) if (valid.has(item) && !out.includes(item)) out.push(item)
+    return out
+  }
+  return policy.vehicle && valid.has(policy.vehicle) ? [policy.vehicle] : []
+}
+export function normalizePolicy(raw: Policy & { vehicle?: string }): Policy {
+  const legacyHours = raw.kind === "Miễn số giờ đầu"
+  const value = legacyHours && Number.isFinite(raw.value) && raw.value > 0 && raw.value <= 24 ? raw.value * 60 : raw.value
+  const { vehicle: _legacyVehicle, ...rest } = raw
+  return {
+    ...rest,
+    kind: legacyHours ? policyTypes[1] : raw.kind,
+    value,
+    sites: Array.isArray(raw.sites) ? [...new Set(raw.sites)] : [],
+    vehicles: policyVehicles(raw),
+  }
+}
+export function policyEffectiveVehicles(policy: { vehicles?: readonly string[]; vehicle?: string }): string[] {
+  const selected = policyVehicles(policy)
+  return selected.length ? selected : [...parkingVehicles]
+}
+export function policiesOverlapInTime(a: Pick<Policy, "from" | "until">, b: Pick<Policy, "from" | "until">): boolean {
+  return (!b.until || a.from <= b.until) && (!a.until || b.from <= a.until)
+}
+export function policiesOverlapInSites(a: Pick<Policy, "sites">, b: Pick<Policy, "sites">): boolean {
+  return !a.sites.length || !b.sites.length || a.sites.some((id) => b.sites.includes(id))
+}
+export function findPolicyOrderConflict(
+  candidate: Policy,
+  policies: readonly Policy[],
+  ignoreCode?: string,
+): { policy: Policy; vehicles: string[] } | null {
+  if (!candidate.active) return null
+  const candidateVehicles = policyEffectiveVehicles(candidate)
+  for (const other of policies) {
+    if (!other.active || other.code === ignoreCode || other.order !== candidate.order) continue
+    if (!policiesOverlapInTime(candidate, other) || !policiesOverlapInSites(candidate, other)) continue
+    const otherVehicles = policyEffectiveVehicles(other)
+    const shared = candidateVehicles.filter((vehicle) => otherVehicles.includes(vehicle))
+    if (shared.length) return { policy: other, vehicles: shared }
+  }
+  return null
+}
 export type SapConfig = { mall: string; company: string; branch: string; customer: string }
 export type Transaction = { id: string; at: number; method: Method; amount: number; status: "Thành công" | "Chờ xác nhận" | "Thất bại" | "Đã hoàn"; original?: string }
 export type Discount = { code: string; amount: number; review?: boolean }
@@ -96,7 +146,7 @@ export type RevenueChange = { id: string; recorded: string; origin: string; esta
 export type RevenueAudit = { at: number; actor: string; action: string; scope: string; detail: string }
 export type TripUpdate = { trip: Trip; original?: Trip; reason: string; at: number }
 export type RevenueState = {
-  policies: Policy[]; papers: PaperBatch[]; receipts: Receipt[]; payments: Payment[];
+  policies: Policy[]; subscriptionFees?: SubscriptionFeeRule[]; papers: PaperBatch[]; receipts: Receipt[]; payments: Payment[];
   vouchers: Voucher[]; closes: Record<string, Closing>; periods: Record<string, Closing>;
   changes: RevenueChange[]; audit: RevenueAudit[]; tripUpdates: TripUpdate[];
   excessRecords?: ExcessRecord[];
@@ -203,14 +253,15 @@ export const defaultSapConfigs: Record<string, SapConfig> = {
 export function initialRevenueState(): RevenueState {
   return {
     policies: [
-      ["CS-01", "VinFast miễn 5 giờ đầu", policyTypes[1], 5],
+      ["CS-01", "VinFast miễn 300 phút đầu", policyTypes[1], 300],
       ["CS-02", "Giảm giá khối văn phòng", policyTypes[2], 20],
       ["CS-03", "Khách VIP miễn phí", policyTypes[0], 0],
       ["CS-04", "Mã giảm giá VCR", policyTypes[3], 5000],
     ].map(([code, name, kind, value], index) => ({
       code: String(code), name: String(name), kind: String(kind), value: Number(value), order: index + 1,
-      from: "2026-09-01", until: "", sites: [], vehicle: "", payer: "VCR", note: "", active: true,
+      from: "2026-09-01", until: "", sites: [], vehicles: [], payer: "VCR", note: "", active: true,
     })),
+    subscriptionFees: seedSubscriptionFeeRules(),
     papers: [], receipts: [], payments: [], vouchers: [], closes: {}, periods: {}, changes: [], audit: [], tripUpdates: [], excessRecords: [], voucherWorkspace: initialVoucherWorkspace(demoUnits),
   }
 }
@@ -220,6 +271,8 @@ export function readRevenueState() {
     const state = JSON.parse(localStorage.getItem(revenueStorageKey) || "null") as RevenueState | null ?? initialRevenueState()
     const normalized = {
       ...state,
+      policies: (state.policies ?? []).map((policy) => normalizePolicy(policy as Policy & { vehicle?: string })),
+      subscriptionFees: normalizeSubscriptionFees(state.subscriptionFees),
       voucherWorkspace: revenueVoucherWorkspace(state),
     }
     const ready = withRevenueDemo(normalized)
