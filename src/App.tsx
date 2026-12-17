@@ -2495,6 +2495,13 @@ function App() {
             access={parkingAccess} operations={sharedCards}
             parkingModel={parkingModel} params={parkingParams} update={updateParking}
             onNavigateServices={(serviceId) => navigateManagement("services", serviceId)}
+            subscriptionFees={revenueModel.state.subscriptionFees}
+            onNavigateSubscriptionFees={
+              modeAllows("revenue-subscription-fees") &&
+              revenueAccess(parkingAccess, "revenue-subscription-fees")
+                ? (lotId) => chooseParking("revenue-subscription-fees", { site: lotId }, false)
+                : undefined
+            }
             notify={setToast} onDirty={setParkingDirty} />}
           {parking && isVehicleHistoryScreen(parking) && <VehicleHistory key={`${parkingAccess.role}/${parkingAccess.estate}`}
             access={parkingAccess} infraState={infraState} operations={sharedCards}

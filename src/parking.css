@@ -530,6 +530,20 @@
   font-size: 13px;
 }
 
+.parking-chart-header-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.parking-chart-site-select {
+  min-width: 210px;
+  max-width: 280px;
+  height: 32px;
+  font-size: 13px;
+}
+
 .parking-chart-body {
   padding: 10px 20px 6px;
   flex: 1;

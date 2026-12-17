@@ -4,7 +4,7 @@ import { Button, Field, Input, Overlay, Select, Textarea } from "./ui"
 import { allowedSites, displayTime, normalizeTripSearch, parkingVehicles, searchTrips, siteById, supplementTripCandidates, vnNow } from "./parking-model"
 import type { ParkingAccess, ParkingSettings, Trip, Vehicle } from "./parking-model"
 import { allOption, ParkingTable, Segments } from "./parking-ui"
-import { inputTime, revenueDay, revenueShifts, revenueWrite, timeInput } from "./revenue-model"
+import { inputTime, policyVehicles, revenueDay, revenueShifts, revenueWrite, timeInput } from "./revenue-model"
 import type { Method, RevenueState } from "./revenue-model"
 import { applyRevenueTrip } from "./revenue-operations"
 import type { RevenueSave } from "./revenue-operations"
@@ -92,8 +92,13 @@ export function RevenueTripEditor({ existing, pendingTrips = [], access, state, 
     : null
   const fee = useParkingSupplementFee(feeRequest, service)
   const processingPayment = fee.payBusy || fee.paymentPending
-  const availablePolicies = state.policies.filter((row) => row.active &&
-    (!row.sites.length || row.sites.includes(trip?.site || "")) && (!row.vehicle || row.vehicle === (mode === "entry" ? vehicle : trip?.vehicle)))
+  const targetVehicle = mode === "entry" ? vehicle : trip?.vehicle
+  const availablePolicies = state.policies.filter((row) => {
+    if (!row.active) return false
+    if (row.sites.length && !row.sites.includes(trip?.site || "")) return false
+    const rowVehicles = policyVehicles(row)
+    return !rowVehicles.length || (targetVehicle ? rowVehicles.includes(targetVehicle) : true)
+  })
   const title = mode === "plate" ? "Sửa biển số" : mode === "exit" ? "Bổ sung giờ ra" : "Bổ sung giờ vào"
   const submit = async () => {
     if (committing.current) return
