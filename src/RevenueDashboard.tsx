@@ -10,6 +10,7 @@ import type { ExportParking, ExportRow, TableColumn } from "./parking-ui"
 import { accountingServiceName } from "./revenue-accounting"
 import { dateCell, daysFor, estateName, estateStartHour, methodDisplayName, methods, monthEnd, revenueAccess, revenueShifts, scopeRows, sources, subscriptionGroups, subscriptionRevenue, totals } from "./revenue-model"
 import type { AmountKey, LedgerRow, RevenueFilter, RevenueState } from "./revenue-model"
+import type { OperationState } from "./operations-model"
 import { changeRow, dateSpan, dayRow, dayStatus, discountRows, formatCell, groupRows, ledgerRow, money, percentage, periodDelta, previousMonth, previousPeriodRange, serviceBreakdownRow, sourceRow, subscriptionRow, voucherBreakdown, voucherSummaryRow } from "./revenue-tables"
 import type { RevenueDrill } from "./revenue-lookup"
 import { revenueMatches, revenueSelectionLabel } from "./revenue-filter-values"
@@ -20,7 +21,7 @@ export type RevenueNavigate = (patch: Record<string, string | null>, screen?: im
 export type Drill = RevenueDrill
 const names = [
   "Tiền thu theo ngày và hình thức thanh toán",
-  "Doanh thu theo đơn vị",
+  "Doanh thu theo bãi xe",
   "Doanh thu theo loại xe & gói dịch vụ",
   "Miễn / giảm theo chính sách",
   "Doanh thu thuê bao",
@@ -84,9 +85,10 @@ export function DataTable<T>({ rows, data, rowKey, link, empty, columns, rowClas
 interface Props {
   ledger: LedgerRow[]; state: RevenueState; parking: ParkingSettings; filter: RevenueFilter; access: ParkingAccess
   cutoff: string; actor: string; exportFile: ExportParking; navigate: RevenueNavigate
+  operations?: OperationState
   parkingLots?: readonly { id: string; name?: string }[]
 }
-export default function RevenueDashboard({ ledger, state, parking, filter, access, cutoff, actor, exportFile, navigate: _navigate, parkingLots, exportAction }: Props & {
+export default function RevenueDashboard({ ledger, state, parking, filter, access, cutoff, actor, exportFile, navigate: _navigate, operations, parkingLots, exportAction }: Props & {
   exportAction?: (action: ReactNode) => ReactNode
 }) {
   const [popup, setPopup] = useState<number | null>(null)
@@ -146,12 +148,14 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   const prevDiscountTotal = totals(prevSelected, true).reduction
   const reportMonth = filter.end.slice(0, 7)
   const prevReportMonth = previousMonth(reportMonth)
-  const subs = subscriptionRevenue(reportMonth, filter, access)
-  const prevSubs = subscriptionRevenue(prevReportMonth, filter, access)
+  const subs = subscriptionRevenue(reportMonth, filter, access, operations, state.subscriptionFees)
+  const prevSubs = subscriptionRevenue(prevReportMonth, filter, access, operations, state.subscriptionFees)
   const subTotal = subscriptionRow("Tổng cộng", subs)
   const prevSubTotal = subscriptionRow("Tổng cộng", prevSubs)
   const prevSubAmount = prevSubs.length ? Number(prevSubTotal["Doanh thu (₫)"]) : null
-  const subsDetail = popup === 4 && month !== reportMonth ? subscriptionRevenue(month, filter, access) : subs
+  const subsDetail = popup === 4 && month !== reportMonth
+    ? subscriptionRevenue(month, filter, access, operations, state.subscriptionFees)
+    : subs
   const adjustments = state.changes.filter(
     (row) =>
       sites.some((site) => site.estate === row.estate) &&
@@ -292,13 +296,17 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       {adjustments.length > 0 && <div className="parking-banner">{fmt(adjustments.length)} khoản điều chỉnh sau chốt trong kỳ</div>}</>
   }
   if (popup === 1) {
-    const pnlRows = [{ label: totalName, rows: regularRows, estate: "", site: "" }, ...[...estateGroups].flatMap(([estate, rows]) =>
-      [{ label: estateName(estate), rows: rows.filter((row) => row.source !== "FREE" && row.source !== "SUB"), estate, site: "" },
-        ...[...groupRows(rows, (row) => row.site)].map(([site, items]) => ({ label: siteLabelOf(site), rows: items.filter((row) => row.source !== "FREE" && row.source !== "SUB"), estate, site }))])]
-    exportRows = () => pnlRows.map((row) => sourceRow(row.label, row.rows))
-    table = <DataTable rows={pnlRows.filter((row) => !row.site || expanded.includes(row.estate))} rowKey={(row) => row.label}
-      data={(row) => sourceRow(row.label, row.rows)} link={(row, column) => column === "Đơn vị / nguồn thu" && row.estate && !row.site
-        ? toggleLink(row.estate, row.label) : undefined} />
+    const lotRows = [
+      { label: totalName, rows: regularRows },
+      ...[...groupRows(regularRows, (row) => row.site)]
+        .map(([site, rows]) => {
+          const items = rows.filter((row) => row.source !== "FREE" && row.source !== "SUB")
+          return { label: siteLabelOf(site), rows: items, revenue: totals(items).revenue }
+        })
+        .sort((a, b) => b.revenue - a.revenue),
+    ]
+    exportRows = () => lotRows.map((row) => sourceRow(row.label, row.rows))
+    table = <DataTable rows={lotRows} rowKey={(row) => row.label} data={(row) => sourceRow(row.label, row.rows)} />
   }
   if (popup === 2) {
     const mode = serviceTab === "Theo gói dịch vụ" ? "service" : "vehicle"
@@ -329,7 +337,7 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       <Field label="Tháng dịch vụ"><Input type="month" max={cutoff.slice(0, 7)} value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></Field>
       {month === cutoff.slice(0, 7) && <span className="revenue-popup-warn-pill">Tháng chưa kết thúc</span>}
     </div>
-      <div className="parking-banner revenue-popup-banner">Nguồn dữ liệu: Doanh thu thuê bao được tính phí trên phần mềm TGX Parking và đồng bộ lên SAP sau đó.</div>
+      <div className="parking-banner revenue-popup-banner">Nguồn dữ liệu: Doanh thu thuê bao được tính phí trên phần mềm TGX Parking (đánh dấu Đã thu / Chưa thu tại Quản lý thuê bao › Danh sách thuê bao) và đồng bộ lên SAP sau đó.</div>
       {subsDetail.length ? <DataTable rows={rows} rowKey={(row) => row.group}
         data={(row) => subscriptionRow(row.group, row.items)} /> : <div className="parking-empty">Chưa có dữ liệu doanh thu thuê bao của tháng</div>}
       <div className="parking-banner revenue-popup-summary">Tổng doanh thu bãi xe {money(monthlyOperating(month) + Number(monthTotal["Doanh thu (₫)"]))}{!subsDetail.length ? " · chưa gồm thuê bao" : " (gồm doanh thu thuê bao tính phí trên TGX)"}</div></>
@@ -353,57 +361,25 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
   ]
 
   const singleEstateScope = activeEstates.length === 1
-  const unitRankingItems = singleEstateScope
-    ? [...groupRows(regularRows, (row) => row.site)]
-        .map(([site, rows]) => {
-          const amounts = totals(rows)
-          const vb = voucherBreakdown(rows)
-          const label = siteLabelOf(site)
-          return {
-            id: site,
-            label,
-            subLabel: `${fmt(amounts.count)} lượt tính phí`,
-            revenue: amounts.revenue,
-            paid: amounts.paid,
-            voucher: vb.voucher,
-            manualVoucher: vb.negativeVoucher,
-          }
-        })
-        .sort((a, b) => b.revenue - a.revenue)
-    : [...groupRows(regularRows, (row) => row.estate)]
-        .map(([estate, rows]) => {
-          const amounts = totals(rows)
-          const vb = voucherBreakdown(rows)
-          const siteCount = new Set(rows.map((row) => row.site)).size
-          const label = estateName(estate)
-          return {
-            id: estate,
-            label,
-            subLabel: `${siteCount} bãi · ${fmt(amounts.count)} lượt tính phí`,
-            revenue: amounts.revenue,
-            paid: amounts.paid,
-            voucher: vb.voucher,
-            manualVoucher: vb.negativeVoucher,
-          }
-        })
-        .sort((a, b) => b.revenue - a.revenue)
-  const topRevenueSites = !singleEstateScope
-    ? [...groupRows(regularRows, (row) => row.site)]
-        .map(([site, rows]) => {
-          const amounts = totals(rows)
-          const info = siteById(site)
-          const label = siteNameOf(site)
-          return {
-            id: site,
-            label,
-            parent: estateName(info?.estate ?? rows[0]?.estate ?? ""),
-            revenue: amounts.revenue,
-          }
-        })
-        .filter((item) => item.revenue > 0)
-        .sort((a, b) => b.revenue - a.revenue)
-        .slice(0, 3)
-    : []
+  const unitRankingItems = [...groupRows(regularRows, (row) => row.site)]
+    .map(([site, rows]) => {
+      const amounts = totals(rows)
+      const vb = voucherBreakdown(rows)
+      const estate = siteById(site)?.estate ?? rows[0]?.estate ?? ""
+      const label = singleEstateScope ? siteNameOf(site) : siteLabelOf(site)
+      return {
+        id: site,
+        label,
+        subLabel: singleEstateScope
+          ? `${fmt(amounts.count)} lượt tính phí`
+          : `${estateName(estate)} · ${fmt(amounts.count)} lượt tính phí`,
+        revenue: amounts.revenue,
+        paid: amounts.paid,
+        voucher: vb.voucher,
+        manualVoucher: vb.negativeVoucher,
+      }
+    })
+    .sort((a, b) => b.revenue - a.revenue)
 
   const sortedSubItems = subs.length
     ? subGroups(subs)
@@ -506,10 +482,10 @@ export default function RevenueDashboard({ ledger, state, parking, filter, acces
       </CardChart>
 
       <CardChart index={1}
-        description={`${singleEstateScope ? `${unitRankingItems.length} bãi xe` : `${unitRankingItems.length} công ty`} · ${fmt(total.count)} lượt tính phí · tổng ${money(total.revenue)}`}
-        note={`Tiền thừa phát sinh ${money(total.excess)} được theo dõi riêng; mở số liệu chi tiết để xem chi tiết từng công ty và bãi xe.`}
+        description={`${unitRankingItems.length} bãi xe · ${fmt(total.count)} lượt tính phí · tổng ${money(total.revenue)}`}
+        note={`Tiền thừa phát sinh ${money(total.excess)} được theo dõi riêng; mở số liệu chi tiết để xem đầy đủ từng bãi xe.`}
         detail={() => open(1)}>
-        <RevenueUnitRanking items={unitRankingItems} totalRevenue={total.revenue} topSites={topRevenueSites} />
+        <RevenueUnitRanking items={unitRankingItems} totalRevenue={total.revenue} />
       </CardChart>
 
       <CardChart index={2}

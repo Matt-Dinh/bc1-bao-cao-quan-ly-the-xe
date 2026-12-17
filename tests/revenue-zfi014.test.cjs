@@ -1395,44 +1395,146 @@ test("Chính sách miễn / giảm uses minutes for free duration, supports mult
   assert.ok(html.includes("Ô tô, Xe máy"))
 })
 
-test("Biểu phí thuê bao supports xăng/điện vehicles, VAT split, time-overlap conflict check, RBAC, and SSR screen", () => {
+test("Biểu phí thuê bao supports multi-site assignment, xăng/điện vehicles, VAT split, time-overlap conflict check, legacy migration, RBAC, and SSR screen", () => {
   const subFees = load("revenue-subscription-fees")
   const RevenueScreenView = load("Revenue").default
   const seeded = subFees.seedSubscriptionFeeRules("2026-12-10")
   assert.ok(seeded.length > 0)
 
-  // All seeded active rules have zero pairwise conflicts
+  // Seeded multi-site rules cover estate lots & all-site CBNV BQL rules with zero pairwise conflicts
+  const vhCarRule = seeded.find((item) => item.code === "BPTB-VH-CD-OTO")
+  assert.ok(vhCarRule)
+  assert.deepEqual(vhCarRule.sites, ["A:0", "A:1", "A:2"])
+  assert.equal(subFees.subscriptionFeeAppliesToSite(vhCarRule, "A:1"), true)
+  assert.equal(subFees.subscriptionFeeAppliesToSite(vhCarRule, "B:0"), false)
+
+  const allCbnvRule = seeded.find((item) => item.code === "BPTB-ALL-CBNV-XM")
+  assert.ok(allCbnvRule)
+  assert.equal(allCbnvRule.sites.length, 9)
+
+  const upcomingSingleLot = seeded.find((item) => item.code === "BPTB-A0-CD-XD-D-UPCOMING")
+  assert.ok(upcomingSingleLot)
+  assert.deepEqual(upcomingSingleLot.sites, ["A:0"])
+
   for (const rule of seeded) {
     if (!rule.active) continue
     assert.equal(subFees.findSubscriptionFeeConflict(rule, seeded, rule.id), null, `${rule.code} has no seeded conflict`)
+    assert.deepEqual(subFees.findSubscriptionFeeConflicts(rule, seeded, rule.id), [], `${rule.code} has zero conflicts`)
   }
+
+  // Backward-compatible migration from legacy siteId -> sites[] & deduplication
+  const migrated = subFees.normalizeSubscriptionFees([
+    {
+      id: "LEGACY-1",
+      code: "bptb-legacy",
+      name: "Legacy Rule",
+      siteId: "A:0",
+      group: "Cư dân",
+      vehicleCode: "CAR",
+      monthlyFee: 1000000,
+      vatRate: 10,
+      from: "2026-09-01",
+      until: "",
+      active: true,
+      note: "",
+    },
+    {
+      id: "DEDUP-1",
+      code: "bptb-dedup",
+      name: "Dedup Rule",
+      sites: ["A:0", " A:1 ", "A:0", ""],
+      group: "Cư dân",
+      vehicleCode: "CAR",
+      monthlyFee: 1000000,
+      vatRate: 10,
+      from: "2026-09-01",
+      until: "",
+      active: true,
+      note: "",
+    },
+  ])
+  assert.deepEqual(migrated[0].sites, ["A:0"])
+  assert.equal(migrated[0].code, "BPTB-LEGACY")
+  assert.equal("siteId" in migrated[0], false)
+  assert.deepEqual(migrated[1].sites, ["A:0", "A:1"])
 
   // VAT split math
   assert.deepEqual(subFees.subscriptionFeeTaxSplit(1250000, 10), { net: 1136364, vat: 113636 })
   assert.deepEqual(subFees.subscriptionFeeTaxSplit(0, 0), { net: 0, vat: 0 })
 
-  // Conflict detection & validation
-  const siteSet = new Set(["A:0", "A:1"])
-  const baseRule = seeded.find((item) => item.siteId === "A:0" && item.group === "Cư dân" && item.vehicleCode === "CAR" && item.active)
-  assert.ok(baseRule)
+  // Conflict detection & validation across single and multiple overlapping sites
+  const siteSet = new Set(["A:0", "A:1", "A:2", "B:0"])
+  const overlappingSingle = subFees.findSubscriptionFeeConflict(
+    { ...vhCarRule, id: "NEW-1", code: "BPTB-TEST-1", sites: ["A:1"], from: "2026-10-01", until: "2026-12-31" },
+    seeded,
+  )
+  assert.ok(overlappingSingle)
+  assert.equal(overlappingSingle.rule.code, "BPTB-VH-CD-OTO")
+  assert.deepEqual(overlappingSingle.siteIds, ["A:1"])
+
+  const overlappingMulti = subFees.findSubscriptionFeeConflicts(
+    { ...vhCarRule, id: "NEW-MULTI", code: "BPTB-TEST-MULTI", sites: ["A:1", "B:0"], from: "2026-10-01", until: "2026-12-31" },
+    seeded,
+  )
+  assert.equal(overlappingMulti.length, 2)
+  assert.deepEqual(overlappingMulti.map((item) => item.rule.code), ["BPTB-VH-CD-OTO", "BPTB-VCR-CD-OTO"])
+  assert.deepEqual(overlappingMulti[0].siteIds, ["A:1"])
+  assert.deepEqual(overlappingMulti[1].siteIds, ["B:0"])
 
   const overlappingErr = subFees.validateSubscriptionFeeRule(
-    { ...baseRule, id: "NEW-1", code: "BPTB-TEST-1", from: "2026-10-01", until: "2026-12-31" },
+    { ...vhCarRule, id: "NEW-1", code: "BPTB-TEST-1", sites: ["A:1"], from: "2026-10-01", until: "2026-12-31" },
     seeded,
     siteSet,
   )
   assert.ok(overlappingErr.includes("trùng thời gian hiệu lực"))
+  assert.ok(overlappingErr.includes("Hầm B2 – S2"))
 
-  // Different energy (ELECTRIC_CAR vs CAR) or different lot (A:1) or inactive is allowed
-  const electricAllowed = subFees.validateSubscriptionFeeRule(
-    { ...baseRule, id: "NEW-2", code: "BPTB-TEST-2", vehicleCode: "ELECTRIC_CAR", group: "Gian hàng", from: "2026-10-01", until: "" },
+  // Validation rejects empty sites or out-of-scope sites
+  const emptySitesErr = subFees.validateSubscriptionFeeRule(
+    { ...vhCarRule, id: "NEW-EMPTY", code: "BPTB-EMPTY", sites: [] },
     seeded,
     siteSet,
   )
-  assert.equal(electricAllowed, "")
+  assert.ok(emptySitesErr.includes("ít nhất một bãi xe"))
+
+  const outOfScopeErr = subFees.validateSubscriptionFeeRule(
+    { ...vhCarRule, id: "NEW-SCOPE", code: "BPTB-SCOPE", sites: ["C:0"], vehicleCode: "ELECTRIC_BICYCLE" },
+    seeded,
+    siteSet,
+  )
+  assert.ok(outOfScopeErr.includes("phân quyền"))
+
+  // Multi-site rule without conflict is valid; disjoint sites or inactive are allowed
+  const multiValidAllowed = subFees.validateSubscriptionFeeRule(
+    {
+      ...vhCarRule,
+      id: "NEW-2",
+      code: "BPTB-TEST-MULTI-OK",
+      sites: ["A:0", "A:1", "B:0"],
+      vehicleCode: "ELECTRIC_CAR",
+      group: "Gian hàng",
+      from: "2026-10-01",
+      until: "",
+    },
+    seeded,
+    siteSet,
+  )
+  assert.equal(multiValidAllowed, "")
+
+  const disjointSiteAllowed = subFees.validateSubscriptionFeeRule(
+    {
+      ...upcomingSingleLot,
+      id: "NEW-DISJOINT",
+      code: "BPTB-TEST-A1-ONLY",
+      sites: ["A:1"],
+    },
+    [upcomingSingleLot],
+    siteSet,
+  )
+  assert.equal(disjointSiteAllowed, "")
 
   const inactiveAllowed = subFees.validateSubscriptionFeeRule(
-    { ...baseRule, id: "NEW-3", code: "BPTB-TEST-3", active: false, from: "2026-10-01", until: "" },
+    { ...vhCarRule, id: "NEW-3", code: "BPTB-TEST-3", sites: ["A:0", "A:1"], active: false, from: "2026-10-01", until: "" },
     seeded,
     siteSet,
   )
@@ -1455,7 +1557,7 @@ test("Biểu phí thuê bao supports xăng/điện vehicles, VAT split, time-ove
   const shellHtml = renderToStaticMarkup(
     React.createElement(RevenueScreenView, {
       screen: "revenue-subscription-fees",
-      params: new URLSearchParams({ site: "A:0" }),
+      params: new URLSearchParams({ site: "A:1" }),
       access: parking.demoAccess,
       model: { trips: [], settings, exportFile() {} },
       state,
@@ -1470,6 +1572,9 @@ test("Biểu phí thuê bao supports xăng/điện vehicles, VAT split, time-ove
     }),
   )
   assert.ok(shellHtml.includes("<h1>Biểu phí thuê bao</h1>"))
+  assert.ok(shellHtml.includes("BPTB-VH-CD-OTO"))
+  assert.ok(shellHtml.includes("(+1 bãi)"))
+  assert.ok(shellHtml.includes("Tất cả bãi (9)"))
   assert.ok(shellHtml.includes("Ô tô (xăng/dầu)"))
   assert.ok(shellHtml.includes("Ô tô điện"))
   assert.ok(shellHtml.includes("1.250.000"))
@@ -1484,10 +1589,10 @@ test("Biểu phí thuê bao supports xăng/điện vehicles, VAT split, time-ove
       parking: settings,
       trips: [],
       access: parking.demoAccess,
-      filter: { estate: "", site: "A:0", vehicle: "", start: "2026-11-01", end: "2026-11-15" },
+      filter: { estate: "", site: "A:1", vehicle: "", start: "2026-11-01", end: "2026-11-15" },
       cutoff: "2026-11-15",
       actor: "Admin",
-      params: new URLSearchParams({ site: "A:0" }),
+      params: new URLSearchParams({ site: "A:1" }),
       update() {},
       navigate() {},
       exportFile() {},
@@ -1499,4 +1604,36 @@ test("Biểu phí thuê bao supports xăng/điện vehicles, VAT split, time-ove
   )
   assert.ok(directHtml.includes("Thêm biểu phí"))
   assert.ok(directHtml.includes("Lịch sử thay đổi"))
+  assert.equal(directHtml.includes("Trùng lịch"), false)
+
+  // Group normalization & monthly fee lookup
+  assert.equal(subFees.normalizeSubscriptionGroupName("Văn phòng"), "Khối văn phòng")
+  assert.equal(subFees.normalizeSubscriptionGroupName("Nhà cung cấp dịch vụ"), "Đơn vị cung cấp dịch vụ")
+  assert.equal(subFees.normalizeSubscriptionGroupName("Kích cầu"), "Xe kích cầu")
+  assert.equal(subFees.normalizeSubscriptionGroupName(""), "Chưa phân nhóm")
+  assert.equal(subFees.normalizeSubscriptionGroupName("—"), "Chưa phân nhóm")
+
+  const resolvedCar = subFees.resolveSubscriptionMonthlyFee({
+    siteIds: ["A:0"],
+    group: "Cư dân",
+    vehicle: "Ô tô",
+    energy: "Xăng/dầu",
+    month: "2026-11",
+    rules: seeded,
+  })
+  assert.equal(resolvedCar.amount, 1250000)
+  assert.equal(resolvedCar.vatRate, 10)
+  assert.equal(resolvedCar.rule.code, "BPTB-VH-CD-OTO")
+
+  const resolvedFreeCbnv = subFees.resolveSubscriptionMonthlyFee({
+    siteIds: ["A:0"],
+    group: "CBNV BQL",
+    vehicle: "Ô tô",
+    energy: "Điện",
+    month: "2026-11",
+    rules: seeded,
+  })
+  assert.equal(resolvedFreeCbnv.amount, 0)
+  assert.equal(resolvedFreeCbnv.vatRate, 0)
+  assert.equal(resolvedFreeCbnv.rule.code, "BPTB-ALL-CBNV-OTO-D")
 })

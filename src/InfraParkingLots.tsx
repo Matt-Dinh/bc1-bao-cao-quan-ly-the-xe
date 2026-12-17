@@ -61,6 +61,7 @@ import type { OperationState } from "./operations-model"
 import { canOpen, supportsCharging, vnToday } from "./parking-model"
 import type { Declaration, ParkingAccess } from "./parking-model"
 import {
+  subscriptionFeeAppliesToSite,
   subscriptionFeeStatus,
   subscriptionFeeVehicleLabel,
 } from "./revenue-subscription-fees"
@@ -1688,7 +1689,7 @@ export default function InfraParkingLots({
     }
     const lotSubFees = currentLot
       ? (subscriptionFees ?? [])
-          .filter((row) => row.siteId === currentLot.id)
+          .filter((row) => subscriptionFeeAppliesToSite(row, currentLot.id))
           .sort(
             (a, b) =>
               (lotSubStatusOrder[subscriptionFeeStatus(a, todayDay)] ?? 9) -
@@ -2428,6 +2429,9 @@ export default function InfraParkingLots({
                             <td>{idx + 1}</td>
                             <td>
                               <span className="op-code">{fee.code}</span>
+                              {fee.sites.length > 1 && (
+                                <div className="muted">Áp dụng chung {fee.sites.length} bãi</div>
+                              )}
                             </td>
                             <td>{fee.group}</td>
                             <td>{subscriptionFeeVehicleLabel(fee.vehicleCode)}</td>

@@ -932,6 +932,9 @@
 .revenue-unit-list {
   display: grid;
   gap: 4px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .revenue-unit-row {

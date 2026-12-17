@@ -130,7 +130,8 @@ test("chart labels, area/line daily trend, payment mix, unit ranking, vehicle/se
   assert.ok(html.includes("Tiền thu theo ngày và hình thức thanh toán"), "Chart 01 uses Hình thức thanh toán terminology")
   assert.ok(html.includes("Cơ cấu theo hình thức thanh toán"), "payment mix header uses Hình thức thanh toán terminology")
   assert.ok(html.includes("Không tiền mặt (Chuyển khoản, Payoo, Vpoint)"), "payment mix footer summarizes cashless share with aligned method labels")
-  assert.ok(html.includes("Doanh thu theo đơn vị") && !html.includes("Doanh thu theo đơn vị &amp; nguồn thu") && html.includes("revenue-unit-panel") && !html.includes("Theo nguồn thu"), "Chart 02 renders unit ranking only without redundant source mode")
+  assert.ok(html.includes("Doanh thu theo bãi xe") && !html.includes("Doanh thu theo đơn vị") && html.includes("revenue-unit-panel") && !html.includes("Theo nguồn thu"), "Chart 02 renders parking-lot ranking directly")
+  assert.ok(html.includes("Hầm B1 – S1") && !html.includes("BÃI XE DOANH THU CAO NHẤT") && !html.includes("3 công ty"), "Chart 02 compares parking lots instead of companies")
   assert.ok(html.includes("Thanh toán trực tiếp") && !html.includes("· đã thu "), "Chart 02 uses Thanh toán trực tiếp without parking đã thu % split")
   assert.ok(html.includes("lượt tính phí") && html.includes("Tiền thừa phát sinh"), "uses lượt tính phí and Tiền thừa phát sinh terminology")
   assert.ok(!html.includes("Theo công ty PnL") && !html.includes("Thu thừa") && !html.includes("6 nguồn nghiệp vụ"), "removes legacy PnL / Thu thừa / hardcoded 6 nguồn labels")
@@ -545,4 +546,40 @@ test("previousPeriodRange, periodDelta, and serviceBreakdownRow compute consiste
   assert.equal(svcRow["Doanh thu (₫)"], totalSummary.revenue)
   assert.equal(svcRow["Phí bình quân / lượt (₫)"], Math.round(totalSummary.revenue / totalSummary.count))
   assert.equal(svcRow["Tỷ trọng doanh thu"], "100%")
+})
+
+test("Doanh thu thuê bao on dashboard reads live subscription payments updated via setSubscriptionMonthPayment", () => {
+  const { seedOperations } = load("operations-model")
+  const { setSubscriptionMonthPayment } = load("subscription-model")
+  const { seedSubscriptionFeeRules } = load("revenue-subscription-fees")
+  const ops = seedOperations()
+  const feeRules = seedSubscriptionFeeRules("2026-12-10")
+
+  const rowsBefore = model.subscriptionRevenue("2026-11", filter, parking.demoAccess, ops, feeRules)
+  assert.ok(rowsBefore.length > 0, "live subscription operations produce monthly revenue rows")
+  const unpaid = rowsBefore.find((row) => !row.paid && row.gross > 0)
+  assert.ok(unpaid, "seeded month includes at least one unpaid subscription")
+  const totalBefore = tables.subscriptionRow("Tổng cộng", rowsBefore)
+
+  const updatedOps = setSubscriptionMonthPayment(ops, {
+    id: unpaid.id,
+    month: "2026-11",
+    paid: true,
+    amount: unpaid.gross,
+    vatRate: unpaid.vatRate,
+    method: "Chuyển khoản",
+    paidAt: "2026-11-18T10:00:00+07:00",
+    reference: "PT-TEST-1101",
+    actor: "Admin Local",
+  })
+
+  const rowsAfter = model.subscriptionRevenue("2026-11", filter, parking.demoAccess, updatedOps, feeRules)
+  const totalAfter = tables.subscriptionRow("Tổng cộng", rowsAfter)
+  assert.equal(totalAfter["Doanh thu (₫)"], totalBefore["Doanh thu (₫)"])
+  assert.equal(totalAfter["Đã thu (₫)"], totalBefore["Đã thu (₫)"] + unpaid.gross)
+  assert.equal(totalAfter["Chưa thu (₫)"], totalBefore["Chưa thu (₫)"] - unpaid.gross)
+
+  popup = null
+  const { html } = render({ operations: updatedOps })
+  assert.ok(html.includes(fmt(totalAfter["Doanh thu (₫)"])), "Dashboard KPI renders live subscription total from operations")
 })

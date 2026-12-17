@@ -3,8 +3,19 @@ import type { ReactNode } from "react"
 import { ArrowDown, ArrowUp, ArrowUpDown, Ban, Copy, Eye, PauseCircle, Pencil, PlayCircle, Search, SlidersHorizontal, Trash2 } from "lucide-react"
 import { Badge, Button } from "./ui"
 import ColumnSettingsDrawer, { readColumnSelection } from "./ColumnSettingsDrawer"
-import { date, estates, today } from "./data"
+import { date, estates, fmt, today } from "./data"
 import type { Card } from "./data"
+
+export interface SubscriptionRowPaymentInfo {
+  status: "Đã thu" | "Chưa thu" | "Miễn phí" | "Không áp dụng" | "Ngoài kỳ hiệu lực"
+  amount: number
+  vatRate: number
+  method?: string
+  paidAt?: string
+  reference?: string
+  note?: string
+  ruleCode?: string
+}
 import type { OperationState } from "./operations-model"
 import { lookupCardStatus } from "./report-model"
 import {
@@ -19,7 +30,7 @@ const columns: Record<ManagementScreen, Record<string, string>> = {
   subscriptions: {
     id: "Mã thuê bao", plate: "Biển số", estate: "Công ty PnL", vehicle: "Loại phương tiện",
     validity: "Thời gian hiệu lực", owner: "Chủ thuê bao", members: "Thành viên", card: "Mã thẻ",
-    parks: "Bãi xe", services: "Dịch vụ", status: "Trạng thái thuê bao", source: "Nguồn",
+    parks: "Bãi xe", services: "Dịch vụ", status: "Trạng thái thuê bao", payment: "Thu phí tháng", source: "Nguồn",
     vehicleDescription: "Mô tả xe", createdAt: "Ngày tạo", updatedAt: "Cập nhật cuối", note: "Mô tả",
     type: "Loại thuê bao", warnings: "Cảnh báo",
     customerId: "Mã khách hàng", phone: "Số điện thoại", group: "Nhóm thuê bao",
@@ -62,7 +73,7 @@ const columns: Record<ManagementScreen, Record<string, string>> = {
 const defaults: Record<ManagementScreen, string[]> = {
   subscriptions: [
     "id", "plate", "estate", "vehicle", "validity", "owner", "members", "card",
-    "parks", "services", "status", "source", "vehicleDescription",
+    "parks", "services", "status", "payment", "source", "vehicleDescription",
     "createdAt", "updatedAt", "note", "type", "warnings",
   ],
   customers: ["id", "name", "phone", "group", "estate", "block", "apartment", "face", "status", "source", "linked"],
@@ -80,7 +91,7 @@ const values = (items: ReactNode[]) => items.length ? <div className="sm-cell-va
 
 export default function ManagementListTable({
   screen, state, directory, ids, heading, showIndexColumn, startIndex = 0, sortableColumns, sortKey, sortDir, onSort,
-  canEdit = true,
+  canEdit = true, billingMonth, paymentInfoById, onTogglePayment,
   onDetail, onEdit, onIssue, onState, onDelete, onCopyService, onRelated, onCard,
 }: {
   screen: ManagementScreen
@@ -95,6 +106,9 @@ export default function ManagementListTable({
   sortDir?: "asc" | "desc"
   onSort?: (key: string) => void
   canEdit?: boolean
+  billingMonth?: string
+  paymentInfoById?: ReadonlyMap<string, SubscriptionRowPaymentInfo>
+  onTogglePayment?: (id: string) => void
   onDetail: (id: string) => void
   onEdit: (id: string) => void
   onIssue: (id: string) => void
@@ -105,7 +119,7 @@ export default function ManagementListTable({
   onCard: (card: Card, subscriberId: string) => void
 }) {
   const requiredColumns = screen === "vehicles" ? ["plate"] : screen === "customers" ? ["id", "name"] : ["id"]
-  const storageKey = `vparking:management-columns:${screen === "vehicles" || screen === "customers" ? "v3" : screen === "subscriptions" ? "v2" : "v1"}:${screen}:Admin Local`
+  const storageKey = `vparking:management-columns:${screen === "vehicles" || screen === "customers" || screen === "subscriptions" ? "v3" : "v1"}:${screen}:Admin Local`
   const [shown, setShown] = useState(() => {
     let saved = readColumnSelection(storageKey)
     if (!saved && screen === "customers") {
@@ -115,6 +129,16 @@ export default function ManagementListTable({
       if (legacy) {
         saved = legacy.filter((key) => key !== "unit" && key !== "createdBy" && key !== "updatedBy")
         if (!saved.includes("group")) saved.splice(Math.max(1, saved.indexOf("phone") + 1), 0, "group")
+      }
+    }
+    if (!saved && screen === "subscriptions") {
+      const legacy = readColumnSelection("vparking:management-columns:v2:subscriptions:Admin Local")
+      if (legacy) {
+        saved = [...legacy]
+        if (!saved.includes("payment")) {
+          const statusIdx = saved.indexOf("status")
+          saved.splice(statusIdx >= 0 ? statusIdx + 1 : saved.length, 0, "payment")
+        }
       }
     }
     const valid = saved?.filter(key => Object.keys(columns[screen]).includes(key))
@@ -147,6 +171,25 @@ export default function ManagementListTable({
         !sub.effectiveFrom && !sub.expiry
           ? "Không giới hạn"
           : `${sub.effectiveFrom ? date(sub.effectiveFrom) : "…"} – ${sub.expiry ? date(sub.expiry) : "Không giới hạn"}`
+      const paymentInfo = paymentInfoById?.get(id)
+      const paymentCell: ReactNode = !paymentInfo
+        ? "—"
+        : paymentInfo.status === "Đã thu"
+          ? <div className="sm-payment-cell">
+              <Badge tone="green">Đã thu</Badge>
+              <small>{fmt(paymentInfo.amount)} ₫{paymentInfo.method ? ` · ${paymentInfo.method}` : ""}</small>
+            </div>
+          : paymentInfo.status === "Chưa thu"
+            ? <div className="sm-payment-cell">
+                <Badge tone="amber">Chưa thu</Badge>
+                <small>{fmt(paymentInfo.amount)} ₫</small>
+              </div>
+            : paymentInfo.status === "Miễn phí"
+              ? <div className="sm-payment-cell">
+                  <Badge tone="neutral">Miễn phí</Badge>
+                  <small>0 ₫</small>
+                </div>
+              : <span className="muted">{paymentInfo.status}</span>
       const data: Record<string, ReactNode> = {
         id: link(id), type: sub.type, owner: owner?.name, customerId: profile.customerId, phone: owner?.phone,
         group: sub.group,
@@ -163,6 +206,7 @@ export default function ManagementListTable({
         validity,
         from: date(sub.effectiveFrom), expiry: sub.expiry ? date(sub.expiry) : "Không giới hạn",
         status: <Badge tone={stateTone(profile.status)}>{profile.status}</Badge>,
+        payment: paymentCell,
         source: profile.source || "Hệ thống",
         vehicleDescription: profile.vehicleDescription || "—",
         card: card ? <Button variant="link" onClick={() => onCard(card, id)}>{card.id}</Button> : "Chưa cấp thẻ",
@@ -225,9 +269,25 @@ export default function ManagementListTable({
     if (screen === "subscriptions") {
       const sub = subscriptions.get(id)!, profile = profiles.get(id)!, cancelled = profile.status === "Đã hủy"
       const isActive = profile.status === "Đang hoạt động"
+      const paymentInfo = paymentInfoById?.get(id)
+      const canMarkPayment =
+        Boolean(onTogglePayment) &&
+        !cancelled &&
+        sub.type === "Thuê bao tháng" &&
+        (paymentInfo?.status === "Chưa thu" || paymentInfo?.status === "Đã thu")
       return <div className="sm-actions">
         <Button variant="ghost" aria-label={`Xem thuê bao ${id}`} onClick={() => onDetail(id)}>Chi tiết</Button>
         <Button variant="ghost" aria-label={`Chỉnh sửa thuê bao ${id}`} disabled={cancelled} onClick={() => onEdit(id)}><Pencil size={14}/>Chỉnh sửa</Button>
+        {canMarkPayment && (
+          <Button
+            variant="ghost"
+            aria-label={paymentInfo?.status === "Đã thu" ? `Cập nhật thu phí ${id}` : `Đánh dấu đã thu phí ${id}`}
+            title={paymentInfo?.status === "Đã thu" ? "Cập nhật thông tin thu phí tháng" : "Đánh dấu đã đóng phí tháng"}
+            onClick={() => onTogglePayment!(id)}
+          >
+            {paymentInfo?.status === "Đã thu" ? "Đã thu" : "Thu phí"}
+          </Button>
+        )}
         {profileUsesCard(directory, profile) && <Button variant="ghost" disabled={!isActive} onClick={() => onIssue(id)}>{sub.cardId ? "Cấp lại thẻ" : "Cấp thẻ"}</Button>}
         {onState && <>
           <Button variant="ghost" disabled={cancelled}
@@ -270,13 +330,17 @@ export default function ManagementListTable({
         {shown.map(key => {
           const sortable = !!onSort && !!sortableColumns?.includes(key)
           const activeSort = sortable && sortKey === key
+          const colLabel =
+            screen === "subscriptions" && key === "payment" && billingMonth && /^\d{4}-\d{2}$/.test(billingMonth)
+              ? `Thu phí ${billingMonth.slice(5)}/${billingMonth.slice(0, 4)}`
+              : columns[screen][key]
           return <th key={key} scope="col" className={screen === "customers" && key === "face" ? "cm-col-right" : undefined} aria-sort={sortable ? (activeSort ? (sortDir === "desc" ? "descending" : "ascending") : "none") : undefined}>
             {sortable ? (
               <button type="button" className={`sm-sort-btn${activeSort ? " active" : ""}`} onClick={() => onSort!(key)}>
-                <span>{columns[screen][key]}</span>
+                <span>{colLabel}</span>
                 {activeSort ? (sortDir === "desc" ? <ArrowDown size={12}/> : <ArrowUp size={12}/>) : <ArrowUpDown size={11}/>}
               </button>
-            ) : columns[screen][key]}
+            ) : colLabel}
           </th>
         })}
         <th scope="col">Thao tác</th>

@@ -1,4 +1,4 @@
-import ManagementListTable from "./ManagementListTable"
+import ManagementListTable, { type SubscriptionRowPaymentInfo } from "./ManagementListTable"
 import CardLookupMultiFilter from "./CardLookupMultiFilter"
 import {
   VPActiveFilters,
@@ -58,8 +58,14 @@ import {
 } from "./data"
 import type { Card } from "./data"
 import type { OperationState } from "./operations-model"
-import { parkingRoles } from "./parking-model"
+import { parkingRoles, vnToday } from "./parking-model"
 import type { ParkingAccess } from "./parking-model"
+import {
+  normalizeSubscriptionFees,
+  resolveSubscriptionMonthlyFee,
+  subscriptionFeeTaxSplit,
+} from "./revenue-subscription-fees"
+import type { SubscriptionFeeRule } from "./revenue-subscription-fees"
 import { lookupCardStatus } from "./report-model"
 import { findCustomerArea } from "./customer-location"
 import { customerPermissions } from "./customer-permissions"
@@ -99,6 +105,10 @@ import {
   subscriberCards,
   subscriberInput,
   subscriptionStates,
+  setSubscriptionMonthPayment,
+  subscriptionCoversMonth,
+  subscriptionMonthPaymentState,
+  subscriptionPaymentMethods,
 } from "./subscription-model"
 import type {
   ManagedCustomer,
@@ -107,6 +117,7 @@ import type {
   ManagementScreen,
   SubscriberInput,
   SubscriptionChangeAction,
+  SubscriptionPaymentMethod,
   SubscriptionState,
 } from "./subscription-model"
 import {
@@ -162,6 +173,18 @@ type ImportModalState = {
   busy: boolean
   rows: SubscriptionImportRawRow[]
   tab: "all" | "valid" | "error"
+}
+type PaymentEditorState = {
+  id: string
+  month: string
+  paid: boolean
+  amount: number
+  vatRate: number
+  method: SubscriptionPaymentMethod
+  paidDay: string
+  reference: string
+  note: string
+  ruleCode?: string
 }
 interface CustomerTransferTask {
   id: string
@@ -221,6 +244,7 @@ const emptyExtraFilters = {
   voucher: [] as string[],
   service: [] as string[],
   plateMode: [] as string[],
+  paymentStatus: [] as string[],
 }
 /** Multi-select filter: no choice means every value; otherwise match any chosen value. */
 const anyOf = (chosen: readonly string[], value: string) =>
@@ -351,6 +375,7 @@ export default function SubscriptionManagement({
   state,
   access,
   parkingLots,
+  subscriptionFees,
   onChange,
   onNavigate,
   onCard,
@@ -363,6 +388,7 @@ export default function SubscriptionManagement({
   state: OperationState
   access?: ParkingAccess
   parkingLots?: readonly { id: string; name: string; estateId: string }[]
+  subscriptionFees?: readonly SubscriptionFeeRule[]
   onChange: (next: OperationState) => void
   onNavigate: (screen: ManagementScreen, focus?: string) => void
   onCard: (card: Card, subscriberId: string) => void
@@ -438,6 +464,7 @@ export default function SubscriptionManagement({
       voucher: appliedFilters.voucher,
       service: appliedFilters.service,
       plateMode: appliedFilters.plateMode,
+      paymentStatus: appliedFilters.paymentStatus,
     })
   }
   function resetSheetDraft() {
@@ -466,7 +493,10 @@ export default function SubscriptionManagement({
   const [deleteVehicleError, setDeleteVehicleError] = useState("")
   const [related, setRelated] = useState<Related | null>(null)
   const [detail, setDetail] = useState<string | null>(null)
-  const [detailTab, setDetailTab] = useState<"info" | "history">("info")
+  const [detailTab, setDetailTab] = useState<"info" | "payments" | "history">("info")
+  const [billingMonth, setBillingMonth] = useState(() => vnToday().slice(0, 7))
+  const [paymentEditor, setPaymentEditor] = useState<PaymentEditorState | null>(null)
+  const [paymentError, setPaymentError] = useState("")
   const [editor, setEditor] = useState<Editor | null>(null)
   const [importModal, setImportModal] = useState<ImportModalState | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -1022,6 +1052,129 @@ export default function SubscriptionManagement({
     const company = estates.find((e) => e.id === row.estate)
     return live ? `${live.name} · ${company?.short || row.estate}` : row.label
   }
+  const normalizedFeeRules = useMemo(
+    () => normalizeSubscriptionFees(subscriptionFees),
+    [subscriptionFees],
+  )
+  const subscriptionPaymentMap = useMemo(() => {
+    const map = new Map<string, SubscriptionRowPaymentInfo>()
+    if (screen !== "subscriptions") return map
+    for (const sub of state.subscriptions) {
+      const profile = profiles.get(sub.id)
+      if (!profile) continue
+      if (sub.type !== "Thuê bao tháng") {
+        map.set(sub.id, { status: "Không áp dụng", amount: 0, vatRate: 0 })
+        continue
+      }
+      if (!subscriptionCoversMonth(sub, profile, billingMonth)) {
+        map.set(sub.id, { status: "Ngoài kỳ hiệu lực", amount: 0, vatRate: 0 })
+        continue
+      }
+      const activeLots = profile.lots.filter((lot) => lot.active)
+      const lotIds = (activeLots.length ? activeLots : profile.lots).map((lot) => lot.parkId)
+      const energy = subscriberEnergies(directory, profile)[0]
+      const fallbackService = services.get((activeLots[0] ?? profile.lots[0])?.serviceId ?? "")
+      const fee = resolveSubscriptionMonthlyFee({
+        siteIds: lotIds,
+        group: sub.group,
+        vehicle: profile.vehicle,
+        energy,
+        month: billingMonth,
+        rules: normalizedFeeRules,
+        fallbackPrice: fallbackService?.price,
+      })
+      const resolved = subscriptionMonthPaymentState(
+        sub,
+        profile,
+        billingMonth,
+        fee.amount,
+        fee.vatRate,
+      )
+      map.set(sub.id, {
+        status:
+          resolved.amount === 0 && !resolved.explicit
+            ? "Miễn phí"
+            : resolved.paid
+              ? "Đã thu"
+              : "Chưa thu",
+        amount: resolved.amount,
+        vatRate: resolved.vatRate,
+        method: resolved.method,
+        paidAt: resolved.paidAt,
+        reference: resolved.reference,
+        note: resolved.note,
+        ruleCode: fee.rule?.code,
+      })
+    }
+    return map
+  }, [screen, state.subscriptions, profiles, directory, services, billingMonth, normalizedFeeRules])
+
+  function openPaymentModal(id: string, month = billingMonth) {
+    const sub = state.subscriptions.find((row) => row.id === id)
+    const profile = profiles.get(id)
+    if (!sub || !profile) return
+    const activeLots = profile.lots.filter((lot) => lot.active)
+    const lotIds = (activeLots.length ? activeLots : profile.lots).map((lot) => lot.parkId)
+    const energy = subscriberEnergies(directory, profile)[0]
+    const fallbackService = services.get((activeLots[0] ?? profile.lots[0])?.serviceId ?? "")
+    const fee = resolveSubscriptionMonthlyFee({
+      siteIds: lotIds,
+      group: sub.group,
+      vehicle: profile.vehicle,
+      energy,
+      month,
+      rules: normalizedFeeRules,
+      fallbackPrice: fallbackService?.price,
+    })
+    const resolved = subscriptionMonthPaymentState(sub, profile, month, fee.amount, fee.vatRate)
+    setPaymentError("")
+    setPaymentEditor({
+      id,
+      month,
+      paid: resolved.paid ? true : true,
+      amount: resolved.amount,
+      vatRate: resolved.vatRate,
+      method: resolved.method ?? "Chuyển khoản",
+      paidDay: resolved.paidAt ? resolved.paidAt.slice(0, 10) : vnToday(),
+      reference: resolved.reference ?? "",
+      note: resolved.note ?? "",
+      ruleCode: fee.rule?.code,
+    })
+  }
+
+  function savePaymentModal() {
+    if (!paymentEditor) return
+    try {
+      const next = setSubscriptionMonthPayment(state, {
+        id: paymentEditor.id,
+        month: paymentEditor.month,
+        paid: paymentEditor.paid,
+        amount: paymentEditor.amount,
+        vatRate: paymentEditor.vatRate,
+        method: paymentEditor.method,
+        paidAt: paymentEditor.paidDay
+          ? `${paymentEditor.paidDay}T09:00:00+07:00`
+          : undefined,
+        reference: paymentEditor.reference,
+        note: paymentEditor.note,
+        actor: actorName,
+      })
+      onChange(next)
+      const monthLabel = `${paymentEditor.month.slice(5)}/${paymentEditor.month.slice(0, 4)}`
+      notify(
+        paymentEditor.paid
+          ? `Đã ghi nhận thu phí tháng ${monthLabel} cho thuê bao ${paymentEditor.id}.`
+          : `Đã chuyển thuê bao ${paymentEditor.id} tháng ${monthLabel} về Chưa thu.`,
+      )
+      setPaymentEditor(null)
+      setPaymentError("")
+    } catch (caught) {
+      setPaymentError(
+        caught instanceof Error ? caught.message : "Không thể cập nhật thu phí tháng.",
+      )
+    }
+  }
+
   const subscriberRows = state.subscriptions.filter((sub) => {
     const profile = profiles.get(sub.id)
     if (!profile) return false
@@ -1048,6 +1201,10 @@ export default function SubscriptionManagement({
       anyOf(appliedFilters.kind, sub.type) &&
       anyOf(appliedFilters.group, sub.group) &&
       anyOf(appliedFilters.plateMode, subscriptionPlateMode(profile)) &&
+      anyOf(
+        appliedFilters.paymentStatus,
+        subscriptionPaymentMap.get(sub.id)?.status ?? "Ngoài kỳ hiệu lực",
+      ) &&
       (!appliedFilters.service.length ||
         profile.lots.some((lot) => appliedFilters.service.includes(lot.serviceId))) &&
       (!appliedFilters.vehicleChoices.length || subscriberEnergies(directory,profile).some(energy => matchesVehicleChoices(profile.vehicle,energy,appliedFilters.vehicleChoices))) &&
@@ -1207,6 +1364,13 @@ export default function SubscriptionManagement({
         values: appliedFilters.issuance,
       })
     }
+    if (screen === "subscriptions" && appliedFilters.paymentStatus.length) {
+      chips.push({
+        key: "paymentStatus",
+        label: `Thu phí ${billingMonth.slice(5)}/${billingMonth.slice(0, 4)}`,
+        values: appliedFilters.paymentStatus,
+      })
+    }
     if (screen === "customers" && appliedFilters.customerStatus) {
       chips.push({
         key: "customerStatus",
@@ -1271,6 +1435,7 @@ export default function SubscriptionManagement({
       key === "group" ||
       key === "service" ||
       key === "plateMode" ||
+      key === "paymentStatus" ||
       key === "brand" ||
       key === "voucher"
     ) {
@@ -1402,6 +1567,29 @@ export default function SubscriptionManagement({
   const selectedSub = detail
     ? state.subscriptions.find((row) => row.id === detail)
     : undefined
+  const billingSummary = useMemo(() => {
+    if (screen !== "subscriptions") return null
+    let paidCount = 0
+    let paidAmount = 0
+    let unpaidCount = 0
+    let unpaidAmount = 0
+    let payableCount = 0
+    for (const sub of subscriberRows) {
+      const info = subscriptionPaymentMap.get(sub.id)
+      if (!info) continue
+      if (info.status === "Đã thu") {
+        payableCount += 1
+        paidCount += 1
+        paidAmount += info.amount
+      } else if (info.status === "Chưa thu") {
+        payableCount += 1
+        unpaidCount += 1
+        unpaidAmount += info.amount
+      }
+    }
+    return { paidCount, paidAmount, unpaidCount, unpaidAmount, payableCount }
+  }, [screen, subscriberRows, subscriptionPaymentMap])
+
   const selectedProfile = detail ? profiles.get(detail) : undefined
   const selectedCustomer = detail ? customers.get(detail) : undefined
   const selectedVehicle = detail ? vehicleMap.get(detail) : undefined
@@ -1665,22 +1853,36 @@ export default function SubscriptionManagement({
             />
           }
           right={
-            <VPFilterSheet
-              open={filterOpen}
-              onOpenChange={(next) => {
-                if (next) syncDraftFromApplied()
-                setFilterOpen(next)
-              }}
-              activeCount={managementFilterChips.length}
-              onReset={resetSheetDraft}
-              onApply={() => {
-                setAppliedFilters({
-                  ...draftFilters,
-                  search: appliedFilters.search,
-                })
-                setPage(1)
-              }}
-            >
+            <div className="sm-toolbar-right">
+              {screen === "subscriptions" && (
+                <label className="sm-billing-month">
+                  <span>Kỳ thu phí</span>
+                  <Input
+                    type="month"
+                    aria-label="Kỳ thu phí thuê bao"
+                    value={billingMonth}
+                    onChange={(event) => {
+                      if (event.target.value) setBillingMonth(event.target.value)
+                    }}
+                  />
+                </label>
+              )}
+              <VPFilterSheet
+                open={filterOpen}
+                onOpenChange={(next) => {
+                  if (next) syncDraftFromApplied()
+                  setFilterOpen(next)
+                }}
+                activeCount={managementFilterChips.length}
+                onReset={resetSheetDraft}
+                onApply={() => {
+                  setAppliedFilters({
+                    ...draftFilters,
+                    search: appliedFilters.search,
+                  })
+                  setPage(1)
+                }}
+              >
               {screen === "customers" && customerPerms.scopedEstate ? (
                 <div className="vp-locked-field">
                   <span className="field-label">Công ty PnL</span>
@@ -1871,6 +2073,14 @@ export default function SubscriptionManagement({
                     options={issuanceStates}
                     onChange={setIssuance}
                   />
+                  <VPChipMultiSelect
+                    label={`Thu phí ${billingMonth.slice(5)}/${billingMonth.slice(0, 4)}`}
+                    value={extraFilters.paymentStatus}
+                    options={["Đã thu", "Chưa thu", "Miễn phí", "Ngoài kỳ hiệu lực"]}
+                    onChange={(paymentStatus) =>
+                      setExtraFilters({ ...extraFilters, paymentStatus })
+                    }
+                  />
                 </>
               )}
               {screen === "customers" && (
@@ -1949,6 +2159,7 @@ export default function SubscriptionManagement({
                 </>
               )}
             </VPFilterSheet>
+            </div>
           }
         />
         <VPActiveFilters
@@ -1977,6 +2188,9 @@ export default function SubscriptionManagement({
           showIndexColumn={screen === "vehicles" || screen === "subscriptions" || screen === "customers"}
           startIndex={start}
           canEdit={screen !== "customers" || customerPerms.update}
+          billingMonth={screen === "subscriptions" ? billingMonth : undefined}
+          paymentInfoById={screen === "subscriptions" ? subscriptionPaymentMap : undefined}
+          onTogglePayment={screen === "subscriptions" ? (id) => openPaymentModal(id, billingMonth) : undefined}
           sortableColumns={
             screen === "vehicles"
               ? VEHICLE_SORTABLE_COLUMNS
@@ -2023,6 +2237,15 @@ export default function SubscriptionManagement({
                 ? "Chọn biển số để xem thông tin và các liên kết."
                 : "Chọn mã để xem thông tin và các liên kết."}
           </span>
+          {screen === "subscriptions" && billingSummary && (
+            <span className="sm-billing-summary">
+              Kỳ {billingMonth.slice(5)}/{billingMonth.slice(0, 4)}: Đã thu{" "}
+              <strong>{fmt(billingSummary.paidCount)}/{fmt(billingSummary.payableCount)}</strong> ({fmt(billingSummary.paidAmount)} ₫)
+              {billingSummary.unpaidCount > 0 && (
+                <> · Chưa thu <strong>{fmt(billingSummary.unpaidCount)}</strong> ({fmt(billingSummary.unpaidAmount)} ₫)</>
+              )}
+            </span>
+          )}
           </>}
           onDetail={setDetail} onEdit={editRecord} onIssue={issue} onState={openStateModal} onDelete={openDeleteModal} onCard={onCard}
           onRelated={(kind,id)=>onNavigate("subscriptions",`${kind}:${id}`)}
@@ -2135,6 +2358,18 @@ export default function SubscriptionManagement({
                 >
                   Thông tin thuê bao
                 </Button>
+                {selectedSub.type === "Thuê bao tháng" && (
+                  <Button
+                    variant="ghost"
+                    role="tab"
+                    aria-selected={detailTab === "payments"}
+                    className={detailTab === "payments" ? "selected" : ""}
+                    onClick={() => setDetailTab("payments")}
+                  >
+                    <CreditCard size={13} />
+                    Thu phí theo tháng
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   role="tab"
@@ -2338,6 +2573,114 @@ export default function SubscriptionManagement({
                     </div>
                   </div>
                 </>
+              ) : detailTab === "payments" ? (
+                <div className="sm-payments-tab">
+                  <p className="sm-hint">
+                    Trạng thái đóng phí hàng tháng dùng biểu phí thuê bao theo bãi xe, nhóm thuê bao, loại phương tiện (xăng/điện) và đồng bộ trực tiếp lên Báo cáo doanh thu.
+                  </p>
+                  {(() => {
+                    const activeLots = selectedProfile.lots.filter((lot) => lot.active)
+                    const lotIds = (activeLots.length ? activeLots : selectedProfile.lots).map((lot) => lot.parkId)
+                    const energy = subscriberEnergies(directory, selectedProfile)[0]
+                    const fallbackService = services.get((activeLots[0] ?? selectedProfile.lots[0])?.serviceId ?? "")
+                    const candidateMonths = [
+                      ...new Set([
+                        billingMonth,
+                        "2026-12",
+                        "2026-11",
+                        "2026-10",
+                        "2026-09",
+                        ...Object.keys(selectedProfile.monthlyPayments ?? {}),
+                      ]),
+                    ]
+                      .sort()
+                      .reverse()
+                      .filter((month) => subscriptionCoversMonth(selectedSub, selectedProfile, month))
+                    return candidateMonths.length ? (
+                      <div className="table-scroll">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Tháng</th>
+                              <th>Biểu phí áp dụng</th>
+                              <th className="cm-col-right">Đơn giá / tháng</th>
+                              <th>Trạng thái</th>
+                              <th>Hình thức / Ngày thu</th>
+                              <th>Tham chiếu / Ghi chú</th>
+                              <th>Thao tác</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {candidateMonths.map((month) => {
+                              const fee = resolveSubscriptionMonthlyFee({
+                                siteIds: lotIds,
+                                group: selectedSub.group,
+                                vehicle: selectedProfile.vehicle,
+                                energy,
+                                month,
+                                rules: normalizedFeeRules,
+                                fallbackPrice: fallbackService?.price,
+                              })
+                              const resolved = subscriptionMonthPaymentState(
+                                selectedSub,
+                                selectedProfile,
+                                month,
+                                fee.amount,
+                                fee.vatRate,
+                              )
+                              return (
+                                <tr key={month}>
+                                  <td>
+                                    <strong>{month.slice(5)}/{month.slice(0, 4)}</strong>
+                                  </td>
+                                  <td>{fee.rule?.code ?? "Đơn giá dịch vụ"}</td>
+                                  <td className="cm-col-right">
+                                    {resolved.amount === 0 ? "Miễn phí" : `${fmt(resolved.amount)} ₫`}
+                                  </td>
+                                  <td>
+                                    {resolved.amount === 0 && !resolved.explicit ? (
+                                      <Badge tone="neutral">Miễn phí</Badge>
+                                    ) : resolved.paid ? (
+                                      <Badge tone="green">Đã thu</Badge>
+                                    ) : (
+                                      <Badge tone="amber">Chưa thu</Badge>
+                                    )}
+                                  </td>
+                                  <td>
+                                    {resolved.paid
+                                      ? [resolved.method, resolved.paidAt ? date(resolved.paidAt.slice(0, 10)) : ""]
+                                          .filter(Boolean)
+                                          .join(" · ") || "Đã xác nhận"
+                                      : "—"}
+                                  </td>
+                                  <td>{[resolved.reference, resolved.note].filter(Boolean).join(" · ") || "—"}</td>
+                                  <td>
+                                    {selectedProfile.status !== "Đã hủy" &&
+                                    (resolved.amount > 0 || resolved.explicit) ? (
+                                      <Button
+                                        variant="ghost"
+                                        onClick={() => openPaymentModal(selectedSub.id, month)}
+                                      >
+                                        {resolved.paid ? "Cập nhật" : "Đánh dấu đã thu"}
+                                      </Button>
+                                    ) : (
+                                      "—"
+                                    )}
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="sm-empty">
+                        <strong>Không có kỳ thu phí</strong>
+                        <span>Thuê bao chưa có tháng hiệu lực trong các kỳ đang theo dõi.</span>
+                      </div>
+                    )
+                  })()}
+                </div>
               ) : (
                 <div className="timeline sm-history-timeline">
                   {selectedHistory.map((entry) => (
@@ -3363,6 +3706,165 @@ export default function SubscriptionManagement({
           entries={customerHistory(state, customerAuditId)}
           onClose={() => setCustomerAuditId(null)}
         />
+      )}
+      {paymentEditor && (
+        <Overlay
+          title={`Ghi nhận thu phí thuê bao · ${paymentEditor.id}`}
+          subtitle={`Kỳ thu phí tháng ${paymentEditor.month.slice(5)}/${paymentEditor.month.slice(0, 4)}${paymentEditor.ruleCode ? ` · Biểu phí ${paymentEditor.ruleCode}` : ""}`}
+          onClose={() => {
+            setPaymentEditor(null)
+            setPaymentError("")
+          }}
+          footer={
+            <>
+              <Button
+                onClick={() => {
+                  setPaymentEditor(null)
+                  setPaymentError("")
+                }}
+              >
+                Hủy
+              </Button>
+              <Button type="submit" form="sm-payment-form" variant="primary">
+                {paymentEditor.paid ? "Xác nhận đã thu" : "Lưu trạng thái chưa thu"}
+              </Button>
+            </>
+          }
+        >
+          <Form
+            id="sm-payment-form"
+            onSubmit={(event) => {
+              event.preventDefault()
+              savePaymentModal()
+            }}
+          >
+            {(() => {
+              const targetSub = state.subscriptions.find((row) => row.id === paymentEditor.id)
+              const targetProfile = profiles.get(paymentEditor.id)
+              const owner = targetProfile ? customers.get(targetProfile.customerId) : undefined
+              const split = subscriptionFeeTaxSplit(
+                paymentEditor.amount,
+                paymentEditor.vatRate,
+              )
+              return (
+                <>
+                  <div className="sm-payment-modal-summary">
+                    <div>
+                      <span>Chủ thuê bao</span>
+                      <strong>{owner?.name || targetSub?.owner || "—"}</strong>
+                    </div>
+                    <div>
+                      <span>Nhóm · Phương tiện</span>
+                      <strong>
+                        {targetSub?.group || "—"} · {targetProfile?.vehicle || "—"}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Tách thuế VAT ({paymentEditor.vatRate}%)</span>
+                      <strong>
+                        Chưa VAT {fmt(split.net)} ₫ · VAT {fmt(split.vat)} ₫
+                      </strong>
+                    </div>
+                  </div>
+                  <div className="parking-form-grid">
+                    <Field label="Trạng thái thu phí" required>
+                      <Select
+                        value={paymentEditor.paid ? "paid" : "unpaid"}
+                        options={[
+                          { value: "paid", label: "Đã thu phí" },
+                          { value: "unpaid", label: "Chưa thu phí" },
+                        ]}
+                        onChange={(event) =>
+                          setPaymentEditor({
+                            ...paymentEditor,
+                            paid: event.target.value === "paid",
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field label="Số tiền / tháng (₫)" required>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100000000}
+                        step={1000}
+                        value={paymentEditor.amount}
+                        onChange={(event) =>
+                          setPaymentEditor({
+                            ...paymentEditor,
+                            amount: Math.max(
+                              0,
+                              Math.round(Number(event.target.value) || 0),
+                            ),
+                          })
+                        }
+                      />
+                    </Field>
+                    {paymentEditor.paid && (
+                      <>
+                        <Field label="Hình thức thanh toán" required>
+                          <Select
+                            value={paymentEditor.method}
+                            options={[...subscriptionPaymentMethods]}
+                            onChange={(event) =>
+                              setPaymentEditor({
+                                ...paymentEditor,
+                                method: event.target.value as SubscriptionPaymentMethod,
+                              })
+                            }
+                          />
+                        </Field>
+                        <Field label="Ngày thu phí" required>
+                          <Input
+                            type="date"
+                            value={paymentEditor.paidDay}
+                            onChange={(event) =>
+                              setPaymentEditor({
+                                ...paymentEditor,
+                                paidDay: event.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                      </>
+                    )}
+                    <Field label="Số phiếu thu / Mã tham chiếu">
+                      <Input
+                        maxLength={80}
+                        placeholder="VD: PT-TB-1201"
+                        value={paymentEditor.reference}
+                        onChange={(event) =>
+                          setPaymentEditor({
+                            ...paymentEditor,
+                            reference: event.target.value,
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field label="Ghi chú">
+                      <Input
+                        maxLength={200}
+                        placeholder="Ghi chú thu phí tháng…"
+                        value={paymentEditor.note}
+                        onChange={(event) =>
+                          setPaymentEditor({
+                            ...paymentEditor,
+                            note: event.target.value,
+                          })
+                        }
+                      />
+                    </Field>
+                  </div>
+                  {paymentError && (
+                    <p className="sm-error" role="alert">
+                      {paymentError}
+                    </p>
+                  )}
+                </>
+              )
+            })()}
+          </Form>
+        </Overlay>
       )}
       {discard && (
         <Overlay
