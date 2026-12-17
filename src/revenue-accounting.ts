@@ -385,11 +385,19 @@ export function todayToNowWindow(now = vnNow(), startHour = REVENUE_DAY_START_HO
   }
 }
 
-export function summaryWindowError(from: string, to: string): string {
+export function singleLotMaxMinute(cutoff: string, now = vnNow()): number {
+  const todayEnd = timeInput(`${shiftDay(cutoff, 1)}T23:59`)
+  return Math.max(todayEnd, Math.ceil(now))
+}
+
+export function summaryWindowError(from: string, to: string, maxToMinute?: number): string {
   if (!from) return "Vui lòng chọn thời điểm bắt đầu."
   if (!to) return "Vui lòng chọn thời điểm kết thúc."
   if (!isValidSummaryDateTime(from) || !isValidSummaryDateTime(to)) return "Thời điểm không hợp lệ."
   if (timeInput(from) >= timeInput(to)) return "Thời điểm kết thúc phải sau thời điểm bắt đầu."
+  if (maxToMinute !== undefined && timeInput(to) > maxToMinute) {
+    return `Thời điểm kết thúc vượt quá mốc cho phép (${inputTime(maxToMinute)}).`
+  }
   return ""
 }
 
@@ -397,23 +405,35 @@ export function resolveSummaryWindow(
   params: URLSearchParams,
   cutoff: string,
   startHour = REVENUE_DAY_START_HOUR,
+  maxToMinute?: number,
 ): SummaryTimeWindow {
+  let resolved: SummaryTimeWindow
   const fromParam = params.get("fromTime") ?? ""
   const toParam = params.get("toTime") ?? ""
   if (fromParam && toParam && !summaryWindowError(fromParam, toParam)) {
-    return summaryDateTimeWindow(fromParam, toParam)
+    resolved = summaryDateTimeWindow(fromParam, toParam)
+  } else {
+    const startParam = params.get("start") ?? ""
+    const endParam = params.get("end") ?? ""
+    if (isDay(startParam) && isDay(endParam) && startParam <= endParam) {
+      resolved = summaryDateTimeWindow(`${startParam}T${startHour}`, `${shiftDay(endParam, 1)}T${startHour}`)
+    } else {
+      const monthParam = params.get("month") ?? ""
+      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) && monthParam <= cutoff.slice(0, 7)) {
+        const endDay = monthEnd(monthParam) < cutoff ? monthEnd(monthParam) : cutoff
+        resolved = summaryDateTimeWindow(`${monthParam}-01T${startHour}`, `${shiftDay(endDay, 1)}T${startHour}`)
+      } else {
+        resolved = defaultSummaryWindow(cutoff, startHour)
+      }
+    }
   }
-  const startParam = params.get("start") ?? ""
-  const endParam = params.get("end") ?? ""
-  if (isDay(startParam) && isDay(endParam) && startParam <= endParam) {
-    return summaryDateTimeWindow(`${startParam}T${startHour}`, `${shiftDay(endParam, 1)}T${startHour}`)
+  if (maxToMinute !== undefined && resolved.toMinute > maxToMinute) {
+    if (resolved.fromMinute < maxToMinute) {
+      return summaryDateTimeWindow(resolved.from, inputTime(maxToMinute))
+    }
+    return defaultSummaryWindow(cutoff, startHour)
   }
-  const monthParam = params.get("month") ?? ""
-  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) && monthParam <= cutoff.slice(0, 7)) {
-    const endDay = monthEnd(monthParam) < cutoff ? monthEnd(monthParam) : cutoff
-    return summaryDateTimeWindow(`${monthParam}-01T${startHour}`, `${shiftDay(endDay, 1)}T${startHour}`)
-  }
-  return defaultSummaryWindow(cutoff, startHour)
+  return resolved
 }
 
 export function closedCutoffMinute(cutoff: string, startHour = REVENUE_DAY_START_HOUR): number {

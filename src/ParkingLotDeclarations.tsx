@@ -1,18 +1,19 @@
-import { useState } from "react"
+import { Fragment, useState } from "react"
 import {
   Ban,
   CalendarClock,
+  Check,
   Clock,
   Pencil,
   Plus,
   Trash2,
   TriangleAlert,
+  X,
 } from "lucide-react"
 import {
   Badge,
   Button,
   Field,
-  Form,
   Heading,
   Input,
   Overlay,
@@ -957,25 +958,135 @@ function renderVersionActions(
 
 /**
  * Reuses the existing "Sức chứa" section on Chỉnh sửa bãi xe:
- * sits directly below Tổng chỗ & giới hạn xe vào, with no modal nested inside <Form>.
+ * sits directly below Tổng chỗ & giới hạn xe vào, with inline row add/edit.
  */
-export function LotCapacityVersionsBlock({
-  lotId,
-  settings,
-  access,
-  onAdd,
-  onEdit,
+function useInlineLotDecl(
+  lotId: string,
+  lotLabel: string,
+  estateId: string,
+  settings: ParkingSettings,
+  actor: string,
+  save: (change: (latest: ParkingSettings) => ParkingSettings) => boolean,
+  notify: (message: string) => void,
+  initialDraft: LotDeclModalState | null = null,
+) {
+  const [draft, setDraft] = useState<LotDeclModalState | null>(initialDraft)
+  const [submitted, setSubmitted] = useState(false)
+  const today = vnToday()
+  const tomorrow = shiftDay(today, 1)
+  const errors = draft ? validateLotDeclDraft(draft, lotId, settings, today) : {}
+
+  const openNew = (kind: LotDeclTab) => {
+    setSubmitted(false)
+    setDraft(buildLotDeclModalState(kind, lotId, settings))
+  }
+  const openEdit = (kind: LotDeclTab, row: Declaration) => {
+    setSubmitted(false)
+    setDraft(buildLotDeclModalState(kind, lotId, settings, row))
+  }
+  const close = () => {
+    setSubmitted(false)
+    setDraft(null)
+  }
+  const commit = () => {
+    if (!draft) return
+    setSubmitted(true)
+    const currentErrors = validateLotDeclDraft(draft, lotId, settings, today)
+    if (Object.keys(currentErrors).length) return
+    const kind = draft.kind
+    const isEdit = Boolean(draft.editingRow)
+    const ok = save((latest) =>
+      commitLotDeclDraft(latest, draft, lotId, lotLabel, estateId, actor),
+    )
+    if (ok) {
+      notify(
+        isEdit
+          ? `Đã cập nhật ${KIND_LABELS[kind]}.`
+          : `Đã thêm ${KIND_LABELS[kind]} cho bãi ${lotLabel}.`,
+      )
+      close()
+    }
+  }
+
+  return {
+    draft,
+    setDraft,
+    submitted,
+    errors,
+    today,
+    tomorrow,
+    openNew,
+    openEdit,
+    close,
+    commit,
+  }
+}
+
+function InlineDeclActions({
+  onSave,
   onCancel,
 }: {
+  onSave: () => void
+  onCancel: () => void
+}) {
+  return (
+    <div className="op-row-actions">
+      <Button
+        type="button"
+        variant="primary"
+        title="Lưu khai báo"
+        aria-label="Lưu khai báo"
+        onClick={onSave}
+      >
+        <Check size={14} /> Lưu
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        title="Hủy"
+        aria-label="Hủy khai báo"
+        onClick={onCancel}
+      >
+        <X size={14} />
+      </Button>
+    </div>
+  )
+}
+
+export function LotCapacityVersionsBlock({
+  lotId,
+  lotLabel = "",
+  estateId = "",
+  settings,
+  access,
+  actor = "",
+  save = () => false,
+  notify = () => {},
+  onCancel,
+  initialDraft = null,
+}: {
   lotId: string
+  lotLabel?: string
+  estateId?: string
   settings: ParkingSettings
   access: ParkingAccess
-  onAdd: () => void
-  onEdit: (row: Capacity) => void
+  actor?: string
+  save?: (change: (latest: ParkingSettings) => ParkingSettings) => boolean
+  notify?: (message: string) => void
   onCancel: (row: Capacity) => void
+  initialDraft?: LotDeclModalState | null
 }) {
-  const today = vnToday()
   const editable = canDeclare(access)
+  const inline = useInlineLotDecl(
+    lotId,
+    lotLabel,
+    estateId,
+    settings,
+    actor,
+    save,
+    notify,
+    initialDraft,
+  )
   const lotCapacities = settings.capacities
     .filter((row) => row.site === lotId)
     .sort(
@@ -983,6 +1094,104 @@ export function LotCapacityVersionsBlock({
         a.vehicle.localeCompare(b.vehicle, "vi") ||
         b.effective.localeCompare(a.effective),
     )
+
+  const renderInlineCapacityRow = (draft: LotDeclModalState) => {
+    const showCharging = supportsCharging(draft.vehicle)
+    return (
+      <Fragment key={draft.id ?? "new-cap"}>
+        <tr className="infra-inline-editor-row">
+          <td>
+            <Select
+              aria-label="Loại xe sức chứa"
+              value={draft.vehicle}
+              options={[...parkingVehicles]}
+              onChange={(e) =>
+                inline.setDraft({
+                  ...draft,
+                  vehicle: e.target.value as Vehicle,
+                })
+              }
+            />
+          </td>
+          {(["design", "planned", "actual"] as const).map((field) => (
+            <td key={field}>
+              <Input
+                type="number"
+                min={0}
+                step={1}
+                aria-label={
+                  field === "design"
+                    ? "Chỗ quy hoạch"
+                    : field === "planned"
+                      ? "Chỗ kế hoạch"
+                      : "Chỗ thực tế"
+                }
+                value={draft[field]}
+                onChange={(e) =>
+                  inline.setDraft({ ...draft, [field]: e.target.value })
+                }
+              />
+              {inline.submitted && inline.errors[field] && (
+                <span className="field-message">{inline.errors[field]}</span>
+              )}
+            </td>
+          ))}
+          <td>
+            {showCharging ? (
+              <>
+                <Input
+                  type="number"
+                  min={0}
+                  step={1}
+                  aria-label="Trong đó chỗ sạc"
+                  value={draft.charging}
+                  onChange={(e) =>
+                    inline.setDraft({ ...draft, charging: e.target.value })
+                  }
+                />
+                {inline.submitted && inline.errors.charging && (
+                  <span className="field-message">{inline.errors.charging}</span>
+                )}
+              </>
+            ) : (
+              <span className="muted">—</span>
+            )}
+          </td>
+          <td>
+            <Input
+              type="date"
+              min={inline.tomorrow}
+              aria-label="Ngày áp dụng sức chứa"
+              value={draft.effective}
+              onChange={(e) =>
+                inline.setDraft({ ...draft, effective: e.target.value })
+              }
+            />
+            {inline.submitted && inline.errors.effective && (
+              <span className="field-message">{inline.errors.effective}</span>
+            )}
+          </td>
+          <td>
+            <Badge tone="amber">{draft.editingRow ? "Đang sửa" : "Mới"}</Badge>
+          </td>
+          <td className="infra-table-num">
+            <InlineDeclActions onSave={inline.commit} onCancel={inline.close} />
+          </td>
+        </tr>
+        {inline.submitted && inline.errors.duplicate && (
+          <tr className="infra-inline-row-alert">
+            <td colSpan={8}>
+              <span className="field-message" role="alert">
+                {inline.errors.duplicate}
+              </span>
+            </td>
+          </tr>
+        )}
+      </Fragment>
+    )
+  }
+
+  const isAdding = Boolean(inline.draft && !inline.draft.editingRow)
 
   return (
     <div className="infra-capacity-main" id="lot-section-capacities">
@@ -996,15 +1205,23 @@ export function LotCapacityVersionsBlock({
           </span>
         </div>
         {editable && (
-          <Button onClick={onAdd}>
+          <Button
+            type="button"
+            disabled={Boolean(inline.draft)}
+            onClick={() => inline.openNew("capacities")}
+          >
             <Plus size={14} /> Khai báo sức chứa
           </Button>
         )}
       </div>
 
-      {lotCapacities.length ? (
+      {lotCapacities.length || isAdding ? (
         <div className="infra-table-box table-scroll">
-          <table className="data-table">
+          <table
+            className={
+              inline.draft ? "data-table infra-inline-edit-table" : "data-table"
+            }
+          >
             <thead>
               <tr>
                 <th>Loại xe</th>
@@ -1018,7 +1235,11 @@ export function LotCapacityVersionsBlock({
               </tr>
             </thead>
             <tbody>
+              {isAdding && inline.draft && renderInlineCapacityRow(inline.draft)}
               {lotCapacities.map((row) => {
+                if (inline.draft?.editingRow?.id === row.id) {
+                  return renderInlineCapacityRow(inline.draft)
+                }
                 const until = effectiveEnd(row, settings.capacities)
                 return (
                   <tr key={row.id}>
@@ -1040,15 +1261,15 @@ export function LotCapacityVersionsBlock({
                       </div>
                     </td>
                     <td>
-                      {renderStatusBadge(row, settings.capacities, today)}
+                      {renderStatusBadge(row, settings.capacities, inline.today)}
                     </td>
                     <td className="infra-table-num">
                       {renderVersionActions(
                         row,
                         settings.capacities,
-                        today,
+                        inline.today,
                         editable,
-                        (item) => onEdit(item as Capacity),
+                        (item) => inline.openEdit("capacities", item),
                         (item) => onCancel(item as Capacity),
                       )}
                     </td>
@@ -1070,24 +1291,207 @@ export function LotCapacityVersionsBlock({
 /** Standalone "Giờ khai thác & Ca trực" section on Chỉnh sửa bãi xe. */
 export function LotSchedulesSection({
   lotId,
+  lotLabel = "",
+  estateId = "",
   settings,
   access,
-  onAdd,
-  onEdit,
+  actor = "",
+  save = () => false,
+  notify = () => {},
   onCancel,
+  initialDraft = null,
 }: {
   lotId: string
+  lotLabel?: string
+  estateId?: string
   settings: ParkingSettings
   access: ParkingAccess
-  onAdd: () => void
-  onEdit: (row: Schedule) => void
+  actor?: string
+  save?: (change: (latest: ParkingSettings) => ParkingSettings) => boolean
+  notify?: (message: string) => void
   onCancel: (row: Schedule) => void
+  initialDraft?: LotDeclModalState | null
 }) {
-  const today = vnToday()
   const editable = canDeclare(access)
+  const inline = useInlineLotDecl(
+    lotId,
+    lotLabel,
+    estateId,
+    settings,
+    actor,
+    save,
+    notify,
+    initialDraft,
+  )
   const lotSchedules = settings.schedules
     .filter((row) => row.site === lotId)
     .sort((a, b) => b.effective.localeCompare(a.effective))
+
+  const renderInlineScheduleRow = (draft: LotDeclModalState) => (
+    <tr className="infra-inline-editor-row" key={draft.id ?? "new-schedule"}>
+      <td colSpan={7}>
+        <div className="infra-inline-editor-card">
+          <div className="op-field-grid">
+            <Field
+              label="Bắt đầu khai thác"
+              required
+              error={inline.submitted ? inline.errors.from : undefined}
+            >
+              <Input
+                type="time"
+                aria-label="Bắt đầu khai thác"
+                value={draft.from}
+                onChange={(e) =>
+                  inline.setDraft({ ...draft, from: e.target.value })
+                }
+              />
+            </Field>
+            <Field
+              label="Kết thúc khai thác"
+              required
+              error={inline.submitted ? inline.errors.to : undefined}
+            >
+              <Input
+                type="time"
+                aria-label="Kết thúc khai thác"
+                value={draft.to}
+                onChange={(e) =>
+                  inline.setDraft({ ...draft, to: e.target.value })
+                }
+              />
+            </Field>
+            <Field
+              label="Áp dụng từ"
+              required
+              error={inline.submitted ? inline.errors.effective : undefined}
+            >
+              <Input
+                type="date"
+                min={inline.tomorrow}
+                aria-label="Áp dụng từ ca trực"
+                value={draft.effective}
+                onChange={(e) =>
+                  inline.setDraft({ ...draft, effective: e.target.value })
+                }
+              />
+            </Field>
+          </div>
+
+          <div className="infra-shifts-box">
+            <div className="infra-shifts-head">
+              <div>
+                <strong>Danh sách ca trực ({draft.shifts.length}/4)</strong>
+                <span className="muted">
+                  Các ca nối tiếp, phủ đủ 24 giờ; ca qua nửa đêm thuộc ngày bắt
+                  đầu ca.
+                </span>
+              </div>
+              <Button
+                type="button"
+                disabled={draft.shifts.length >= 4}
+                onClick={() =>
+                  inline.setDraft({
+                    ...draft,
+                    shifts: [
+                      ...draft.shifts,
+                      {
+                        name: `Ca ${draft.shifts.length + 1}`,
+                        from: draft.shifts[draft.shifts.length - 1]?.to ?? "",
+                        to: "",
+                      },
+                    ],
+                  })
+                }
+              >
+                <Plus size={14} /> Thêm ca
+              </Button>
+            </div>
+            {draft.shifts.map((shift, index) => (
+              <div className="parking-shift-fields" key={index}>
+                <Field label="Tên ca" required>
+                  <Input
+                    type="text"
+                    maxLength={100}
+                    value={shift.name}
+                    onChange={(e) =>
+                      inline.setDraft({
+                        ...draft,
+                        shifts: draft.shifts.map((item, r) =>
+                          r === index ? { ...item, name: e.target.value } : item,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Bắt đầu" required>
+                  <Input
+                    type="time"
+                    value={shift.from}
+                    onChange={(e) =>
+                      inline.setDraft({
+                        ...draft,
+                        shifts: draft.shifts.map((item, r) =>
+                          r === index ? { ...item, from: e.target.value } : item,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Kết thúc" required>
+                  <Input
+                    type="time"
+                    value={shift.to}
+                    onChange={(e) =>
+                      inline.setDraft({
+                        ...draft,
+                        shifts: draft.shifts.map((item, r) =>
+                          r === index ? { ...item, to: e.target.value } : item,
+                        ),
+                      })
+                    }
+                  />
+                </Field>
+                <Button
+                  type="button"
+                  disabled={draft.shifts.length <= 1}
+                  onClick={() =>
+                    inline.setDraft({
+                      ...draft,
+                      shifts: draft.shifts.filter((_, r) => r !== index),
+                    })
+                  }
+                >
+                  Bỏ ca
+                </Button>
+              </div>
+            ))}
+            {inline.submitted && inline.errors.shifts && (
+              <p className="field-message" role="alert">
+                {inline.errors.shifts}
+              </p>
+            )}
+          </div>
+
+          {inline.submitted && inline.errors.duplicate && (
+            <p className="field-message" role="alert">
+              {inline.errors.duplicate}
+            </p>
+          )}
+
+          <div className="infra-inline-editor-actions">
+            <Button type="button" onClick={inline.close}>
+              Hủy
+            </Button>
+            <Button type="button" variant="primary" onClick={inline.commit}>
+              <Check size={14} /> Lưu khai báo
+            </Button>
+          </div>
+        </div>
+      </td>
+    </tr>
+  )
+
+  const isAdding = Boolean(inline.draft && !inline.draft.editingRow)
 
   return (
     <section className="infra-sub-section" id="lot-section-schedules">
@@ -1106,16 +1510,24 @@ export function LotSchedulesSection({
         </div>
         {editable && (
           <div className="infra-sub-actions">
-            <Button onClick={onAdd}>
+            <Button
+              type="button"
+              disabled={Boolean(inline.draft)}
+              onClick={() => inline.openNew("schedules")}
+            >
               <Plus size={14} /> Cập nhật ca trực
             </Button>
           </div>
         )}
       </div>
 
-      {lotSchedules.length ? (
+      {lotSchedules.length || isAdding ? (
         <div className="infra-table-box table-scroll">
-          <table className="data-table">
+          <table
+            className={
+              inline.draft ? "data-table infra-inline-edit-table" : "data-table"
+            }
+          >
             <thead>
               <tr>
                 <th>Giờ khai thác</th>
@@ -1128,43 +1540,49 @@ export function LotSchedulesSection({
               </tr>
             </thead>
             <tbody>
-              {lotSchedules.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <strong>
-                      {row.from} – {row.to}
-                      {row.from === row.to ? " (24/24)" : ""}
-                    </strong>
-                  </td>
-                  <td>
-                    {row.shifts.length ? (
-                      <div className="infra-chip-group">
-                        {row.shifts.map((shift, idx) => (
-                          <span className="infra-type-tag" key={idx}>
-                            {shift.name} {shift.from}–{shift.to}
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <Badge tone="amber">Chưa khai báo ca trực</Badge>
-                    )}
-                  </td>
-                  <td>{date(row.effective)}</td>
-                  <td>{date(effectiveEnd(row, settings.schedules))}</td>
-                  <td>{renderStatusBadge(row, settings.schedules, today)}</td>
-                  <td>{row.actor}</td>
-                  <td className="infra-table-num">
-                    {renderVersionActions(
-                      row,
-                      settings.schedules,
-                      today,
-                      editable,
-                      (item) => onEdit(item as Schedule),
-                      (item) => onCancel(item as Schedule),
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {isAdding && inline.draft && renderInlineScheduleRow(inline.draft)}
+              {lotSchedules.map((row) => {
+                if (inline.draft?.editingRow?.id === row.id) {
+                  return renderInlineScheduleRow(inline.draft)
+                }
+                return (
+                  <tr key={row.id}>
+                    <td>
+                      <strong>
+                        {row.from} – {row.to}
+                        {row.from === row.to ? " (24/24)" : ""}
+                      </strong>
+                    </td>
+                    <td>
+                      {row.shifts.length ? (
+                        <div className="infra-chip-group">
+                          {row.shifts.map((shift, idx) => (
+                            <span className="infra-type-tag" key={idx}>
+                              {shift.name} {shift.from}–{shift.to}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <Badge tone="amber">Chưa khai báo ca trực</Badge>
+                      )}
+                    </td>
+                    <td>{date(row.effective)}</td>
+                    <td>{date(effectiveEnd(row, settings.schedules))}</td>
+                    <td>{renderStatusBadge(row, settings.schedules, inline.today)}</td>
+                    <td>{row.actor}</td>
+                    <td className="infra-table-num">
+                      {renderVersionActions(
+                        row,
+                        settings.schedules,
+                        inline.today,
+                        editable,
+                        (item) => inline.openEdit("schedules", item),
+                        (item) => onCancel(item as Schedule),
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -1181,21 +1599,38 @@ export function LotSchedulesSection({
 /** Standalone "Kế hoạch giờ đỗ" section on Chỉnh sửa bãi xe. */
 export function LotPlansSection({
   lotId,
+  lotLabel = "",
+  estateId = "",
   settings,
   access,
-  onAdd,
-  onEdit,
+  actor = "",
+  save = () => false,
+  notify = () => {},
   onCancel,
+  initialDraft = null,
 }: {
   lotId: string
+  lotLabel?: string
+  estateId?: string
   settings: ParkingSettings
   access: ParkingAccess
-  onAdd: () => void
-  onEdit: (row: Plan) => void
+  actor?: string
+  save?: (change: (latest: ParkingSettings) => ParkingSettings) => boolean
+  notify?: (message: string) => void
   onCancel: (row: Plan) => void
+  initialDraft?: LotDeclModalState | null
 }) {
-  const today = vnToday()
   const editable = canDeclare(access)
+  const inline = useInlineLotDecl(
+    lotId,
+    lotLabel,
+    estateId,
+    settings,
+    actor,
+    save,
+    notify,
+    initialDraft,
+  )
   const lotPlans = settings.plans
     .filter((row) => row.site === lotId)
     .sort(
@@ -1203,6 +1638,128 @@ export function LotPlansSection({
         b.month.localeCompare(a.month) ||
         a.vehicle.localeCompare(b.vehicle, "vi"),
     )
+
+  const renderInlinePlanRow = (draft: LotDeclModalState) => {
+    const warn = planWarning(
+      {
+        site: lotId,
+        vehicle: draft.vehicle,
+        estate: estateId,
+        effective: draft.effective,
+        month: draft.month,
+        design: "",
+        actual: "",
+        planned: "",
+        charging: "0",
+        hours: draft.hours,
+        from: "",
+        to: "",
+        shifts: [],
+        note: "",
+        name: "",
+        substitute: false,
+      },
+      settings,
+    )
+    return (
+      <Fragment key={draft.id ?? "new-plan"}>
+        <tr className="infra-inline-editor-row">
+          <td>
+            <Select
+              aria-label="Loại xe kế hoạch"
+              value={draft.vehicle}
+              options={[...parkingVehicles]}
+              onChange={(e) =>
+                inline.setDraft({
+                  ...draft,
+                  vehicle: e.target.value as Vehicle,
+                })
+              }
+            />
+          </td>
+          <td>
+            <Input
+              type="month"
+              min={inline.tomorrow.slice(0, 7)}
+              aria-label="Tháng kế hoạch"
+              value={draft.month}
+              onChange={(e) => {
+                const month = e.target.value
+                const eff = `${month}-01`
+                inline.setDraft({
+                  ...draft,
+                  month,
+                  effective: eff < inline.tomorrow ? inline.tomorrow : eff,
+                })
+              }}
+            />
+            {inline.submitted && inline.errors.month && (
+              <span className="field-message">{inline.errors.month}</span>
+            )}
+          </td>
+          <td>
+            <Input
+              type="number"
+              min={0}
+              step={1}
+              aria-label="Giờ đỗ kế hoạch"
+              placeholder="VD: 120000"
+              value={draft.hours}
+              onChange={(e) =>
+                inline.setDraft({ ...draft, hours: e.target.value })
+              }
+            />
+            {inline.submitted && inline.errors.hours && (
+              <span className="field-message">{inline.errors.hours}</span>
+            )}
+          </td>
+          <td>
+            <Input
+              type="date"
+              min={inline.tomorrow}
+              aria-label="Áp dụng từ kế hoạch"
+              value={draft.effective}
+              onChange={(e) =>
+                inline.setDraft({ ...draft, effective: e.target.value })
+              }
+            />
+            {inline.submitted && inline.errors.effective && (
+              <span className="field-message">{inline.errors.effective}</span>
+            )}
+          </td>
+          <td>
+            <span className="muted">—</span>
+          </td>
+          <td>
+            <Badge tone="amber">{draft.editingRow ? "Đang sửa" : "Mới"}</Badge>
+          </td>
+          <td>{actor || "—"}</td>
+          <td className="infra-table-num">
+            <InlineDeclActions onSave={inline.commit} onCancel={inline.close} />
+          </td>
+        </tr>
+        {((inline.submitted && inline.errors.duplicate) || warn) && (
+          <tr className="infra-inline-row-alert">
+            <td colSpan={8}>
+              {inline.submitted && inline.errors.duplicate && (
+                <p className="field-message" role="alert">
+                  {inline.errors.duplicate}
+                </p>
+              )}
+              {warn && (
+                <p className="parking-banner warning" style={{ marginTop: 6 }}>
+                  <TriangleAlert size={16} />
+                  {warn}
+                </p>
+              )}
+            </td>
+          </tr>
+        )}
+      </Fragment>
+    )
+  }
+
+  const isAdding = Boolean(inline.draft && !inline.draft.editingRow)
 
   return (
     <section className="infra-sub-section" id="lot-section-plans">
@@ -1221,16 +1778,24 @@ export function LotPlansSection({
         </div>
         {editable && (
           <div className="infra-sub-actions">
-            <Button onClick={onAdd}>
+            <Button
+              type="button"
+              disabled={Boolean(inline.draft)}
+              onClick={() => inline.openNew("plans")}
+            >
               <Plus size={14} /> Thêm kế hoạch
             </Button>
           </div>
         )}
       </div>
 
-      {lotPlans.length ? (
+      {lotPlans.length || isAdding ? (
         <div className="infra-table-box table-scroll">
-          <table className="data-table">
+          <table
+            className={
+              inline.draft ? "data-table infra-inline-edit-table" : "data-table"
+            }
+          >
             <thead>
               <tr>
                 <th>Loại xe</th>
@@ -1244,31 +1809,37 @@ export function LotPlansSection({
               </tr>
             </thead>
             <tbody>
-              {lotPlans.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <strong>{row.vehicle}</strong>
-                  </td>
-                  <td>{row.month.split("-").reverse().join("/")}</td>
-                  <td className="infra-table-num">
-                    <strong>{fmt(row.hours)}</strong>
-                  </td>
-                  <td>{date(row.effective)}</td>
-                  <td>{date(effectiveEnd(row, settings.plans))}</td>
-                  <td>{renderStatusBadge(row, settings.plans, today)}</td>
-                  <td>{row.actor}</td>
-                  <td className="infra-table-num">
-                    {renderVersionActions(
-                      row,
-                      settings.plans,
-                      today,
-                      editable,
-                      (item) => onEdit(item as Plan),
-                      (item) => onCancel(item as Plan),
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {isAdding && inline.draft && renderInlinePlanRow(inline.draft)}
+              {lotPlans.map((row) => {
+                if (inline.draft?.editingRow?.id === row.id) {
+                  return renderInlinePlanRow(inline.draft)
+                }
+                return (
+                  <tr key={row.id}>
+                    <td>
+                      <strong>{row.vehicle}</strong>
+                    </td>
+                    <td>{row.month.split("-").reverse().join("/")}</td>
+                    <td className="infra-table-num">
+                      <strong>{fmt(row.hours)}</strong>
+                    </td>
+                    <td>{date(row.effective)}</td>
+                    <td>{date(effectiveEnd(row, settings.plans))}</td>
+                    <td>{renderStatusBadge(row, settings.plans, inline.today)}</td>
+                    <td>{row.actor}</td>
+                    <td className="infra-table-num">
+                      {renderVersionActions(
+                        row,
+                        settings.plans,
+                        inline.today,
+                        editable,
+                        (item) => inline.openEdit("plans", item),
+                        (item) => onCancel(item as Plan),
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -1284,24 +1855,114 @@ export function LotPlansSection({
 /** Standalone "Ngưỡng tồn bất thường" section on Chỉnh sửa bãi xe. */
 export function LotThresholdsSection({
   lotId,
+  lotLabel = "",
+  estateId = "",
   settings,
   access,
-  onAdd,
-  onEdit,
+  actor = "",
+  save = () => false,
+  notify = () => {},
   onCancel,
+  initialDraft = null,
 }: {
   lotId: string
+  lotLabel?: string
+  estateId?: string
   settings: ParkingSettings
   access: ParkingAccess
-  onAdd: () => void
-  onEdit: (row: Threshold) => void
+  actor?: string
+  save?: (change: (latest: ParkingSettings) => ParkingSettings) => boolean
+  notify?: (message: string) => void
   onCancel: (row: Threshold) => void
+  initialDraft?: LotDeclModalState | null
 }) {
-  const today = vnToday()
   const editable = canManageLotThreshold(access)
+  const inline = useInlineLotDecl(
+    lotId,
+    lotLabel,
+    estateId,
+    settings,
+    actor,
+    save,
+    notify,
+    initialDraft,
+  )
   const lotThresholds = settings.thresholds
     .filter((row) => row.site === lotId)
     .sort((a, b) => b.effective.localeCompare(a.effective))
+
+  const renderInlineThresholdRow = (draft: LotDeclModalState) => (
+    <Fragment key={draft.id ?? "new-threshold"}>
+      <tr className="infra-inline-editor-row">
+        <td>
+          <Input
+            type="number"
+            min={1}
+            max={720}
+            step={1}
+            aria-label="Ngưỡng tồn bất thường (giờ)"
+            value={draft.hours}
+            onChange={(e) =>
+              inline.setDraft({ ...draft, hours: e.target.value })
+            }
+          />
+          {inline.submitted && inline.errors.hours && (
+            <span className="field-message">{inline.errors.hours}</span>
+          )}
+        </td>
+        <td>
+          <Input
+            type="text"
+            maxLength={500}
+            aria-label="Ghi chú ngưỡng tồn bất thường"
+            placeholder="Ghi chú (tuỳ chọn)"
+            value={draft.note}
+            onChange={(e) =>
+              inline.setDraft({ ...draft, note: e.target.value })
+            }
+          />
+          {inline.submitted && inline.errors.note && (
+            <span className="field-message">{inline.errors.note}</span>
+          )}
+        </td>
+        <td>
+          <Input
+            type="date"
+            min={inline.tomorrow}
+            aria-label="Áp dụng từ ngưỡng"
+            value={draft.effective}
+            onChange={(e) =>
+              inline.setDraft({ ...draft, effective: e.target.value })
+            }
+          />
+          {inline.submitted && inline.errors.effective && (
+            <span className="field-message">{inline.errors.effective}</span>
+          )}
+        </td>
+        <td>
+          <span className="muted">—</span>
+        </td>
+        <td>
+          <Badge tone="amber">{draft.editingRow ? "Đang sửa" : "Mới"}</Badge>
+        </td>
+        <td>{actor || "—"}</td>
+        <td className="infra-table-num">
+          <InlineDeclActions onSave={inline.commit} onCancel={inline.close} />
+        </td>
+      </tr>
+      {inline.submitted && inline.errors.duplicate && (
+        <tr className="infra-inline-row-alert">
+          <td colSpan={7}>
+            <span className="field-message" role="alert">
+              {inline.errors.duplicate}
+            </span>
+          </td>
+        </tr>
+      )}
+    </Fragment>
+  )
+
+  const isAdding = Boolean(inline.draft && !inline.draft.editingRow)
 
   return (
     <section className="infra-sub-section" id="lot-section-thresholds">
@@ -1321,16 +1982,24 @@ export function LotThresholdsSection({
         </div>
         {editable && (
           <div className="infra-sub-actions">
-            <Button onClick={onAdd}>
+            <Button
+              type="button"
+              disabled={Boolean(inline.draft)}
+              onClick={() => inline.openNew("thresholds")}
+            >
               <Plus size={14} /> Cập nhật ngưỡng
             </Button>
           </div>
         )}
       </div>
 
-      {lotThresholds.length ? (
+      {lotThresholds.length || isAdding ? (
         <div className="infra-table-box table-scroll">
-          <table className="data-table">
+          <table
+            className={
+              inline.draft ? "data-table infra-inline-edit-table" : "data-table"
+            }
+          >
             <thead>
               <tr>
                 <th className="infra-table-num">Ngưỡng (giờ)</th>
@@ -1343,32 +2012,40 @@ export function LotThresholdsSection({
               </tr>
             </thead>
             <tbody>
-              {lotThresholds.map((row) => (
-                <tr key={row.id}>
-                  <td className="infra-table-num">
-                    <strong>{fmt(row.hours)} giờ</strong>
-                  </td>
-                  <td>
-                    <span title={row.note} className="parking-truncate">
-                      {row.note || "—"}
-                    </span>
-                  </td>
-                  <td>{date(row.effective)}</td>
-                  <td>{date(effectiveEnd(row, settings.thresholds))}</td>
-                  <td>{renderStatusBadge(row, settings.thresholds, today)}</td>
-                  <td>{row.actor}</td>
-                  <td className="infra-table-num">
-                    {renderVersionActions(
-                      row,
-                      settings.thresholds,
-                      today,
-                      editable,
-                      (item) => onEdit(item as Threshold),
-                      (item) => onCancel(item as Threshold),
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {isAdding && inline.draft && renderInlineThresholdRow(inline.draft)}
+              {lotThresholds.map((row) => {
+                if (inline.draft?.editingRow?.id === row.id) {
+                  return renderInlineThresholdRow(inline.draft)
+                }
+                return (
+                  <tr key={row.id}>
+                    <td className="infra-table-num">
+                      <strong>{fmt(row.hours)} giờ</strong>
+                    </td>
+                    <td>
+                      <span title={row.note} className="parking-truncate">
+                        {row.note || "—"}
+                      </span>
+                    </td>
+                    <td>{date(row.effective)}</td>
+                    <td>{date(effectiveEnd(row, settings.thresholds))}</td>
+                    <td>
+                      {renderStatusBadge(row, settings.thresholds, inline.today)}
+                    </td>
+                    <td>{row.actor}</td>
+                    <td className="infra-table-num">
+                      {renderVersionActions(
+                        row,
+                        settings.thresholds,
+                        inline.today,
+                        editable,
+                        (item) => inline.openEdit("thresholds", item),
+                        (item) => onCancel(item as Threshold),
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -1525,262 +2202,215 @@ export function buildLotDeclModalState(
   }
 }
 
-export function LotDeclarationModals({
-  lotId,
+export type LotDeclDraft = LotDeclModalState
+
+export function validateLotDeclDraft(
+  d: LotDeclModalState,
+  lotId: string,
+  settings: ParkingSettings,
+  today = vnToday(),
+): Record<string, string> {
+  const tomorrow = shiftDay(today, 1)
+  const errs: Record<string, string> = {}
+  if (!isDay(d.effective)) errs.effective = "Vui lòng chọn ngày áp dụng."
+  else if (d.effective <= today)
+    errs.effective = `Ngày áp dụng phải từ ${date(tomorrow)} trở đi.`
+
+  if (d.kind === "capacities") {
+    const hasCharging = supportsCharging(d.vehicle)
+    const fields = hasCharging
+      ? (["design", "planned", "actual", "charging"] as const)
+      : (["design", "planned", "actual"] as const)
+    for (const k of fields)
+      if (!whole(d[k])) errs[k] = "Nhập số nguyên không âm."
+    if (!errs.design && !errs.planned && Number(d.planned) > Number(d.design))
+      errs.planned = "Không được vượt số chỗ quy hoạch."
+    if (!errs.design && !errs.actual && Number(d.actual) > Number(d.design))
+      errs.actual = `Không được vượt số chỗ quy hoạch (${d.design}).`
+    if (
+      hasCharging &&
+      !errs.actual &&
+      !errs.charging &&
+      Number(d.charging) > Number(d.actual)
+    )
+      errs.charging = "Không được vượt số chỗ thực tế."
+
+    if (
+      settings.capacities.some(
+        (item) =>
+          item.id !== d.id &&
+          !item.canceled &&
+          item.site === lotId &&
+          item.vehicle === d.vehicle &&
+          item.effective === d.effective,
+      )
+    ) {
+      errs.duplicate =
+        "Đã có khai báo sức chứa trùng loại xe và ngày áp dụng."
+    }
+  }
+
+  if (d.kind === "plans") {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(d.month))
+      errs.month = "Vui lòng chọn tháng."
+    else if (d.effective.slice(0, 7) !== d.month)
+      errs.effective = "Ngày áp dụng phải nằm trong tháng kế hoạch."
+    if (!whole(d.hours)) errs.hours = "Nhập số nguyên không âm."
+    if (
+      settings.plans.some(
+        (item) =>
+          item.id !== d.id &&
+          !item.canceled &&
+          item.site === lotId &&
+          item.vehicle === d.vehicle &&
+          item.month === d.month,
+      )
+    ) {
+      errs.duplicate = "Đã có kế hoạch giờ đỗ cho loại xe và tháng này."
+    }
+  }
+
+  if (d.kind === "schedules") {
+    if (!allowedTime(d.from)) errs.from = "Vui lòng nhập giờ bắt đầu."
+    if (!allowedTime(d.to)) errs.to = "Vui lòng nhập giờ kết thúc."
+    if (!errs.from && !errs.to && timeSpan(d.from, d.to) < 60)
+      errs.to = "Giờ khai thác phải từ 1 đến 24 giờ."
+    const shiftErr = validateShiftsList(d.shifts)
+    if (shiftErr) errs.shifts = shiftErr
+    if (
+      settings.schedules.some(
+        (item) =>
+          item.id !== d.id &&
+          !item.canceled &&
+          item.site === lotId &&
+          item.effective === d.effective,
+      )
+    ) {
+      errs.duplicate = "Đã có khai báo ca trực cho ngày áp dụng này."
+    }
+  }
+
+  if (d.kind === "thresholds") {
+    if (
+      !whole(d.hours) ||
+      Number(d.hours) < 1 ||
+      Number(d.hours) > 720
+    ) {
+      errs.hours = "Ngưỡng phải từ 1 đến 720 giờ."
+    }
+    if (d.note.length > 500) {
+      errs.note = "Ghi chú tối đa 500 ký tự."
+    }
+    if (
+      settings.thresholds.some(
+        (item) =>
+          item.id !== d.id &&
+          !item.canceled &&
+          item.site === lotId &&
+          item.effective === d.effective,
+      )
+    ) {
+      errs.duplicate =
+        "Đã có khai báo ngưỡng tồn bất thường cho ngày áp dụng này."
+    }
+  }
+  return errs
+}
+
+export function commitLotDeclDraft(
+  latest: ParkingSettings,
+  draft: LotDeclModalState,
+  lotId: string,
+  lotLabel: string,
+  estateId: string,
+  actor: string,
+): ParkingSettings {
+  const updated = minuteIso(vnNow())
+  const id = draft.id ?? crypto.randomUUID()
+  const kind = draft.kind
+  let nextRecord: Declaration
+  if (kind === "capacities") {
+    nextRecord = {
+      id,
+      site: lotId,
+      vehicle: draft.vehicle,
+      design: Number(draft.design),
+      planned: Number(draft.planned),
+      actual: Number(draft.actual),
+      charging: supportsCharging(draft.vehicle) ? Number(draft.charging) : 0,
+      effective: draft.effective,
+      actor,
+      updated,
+    }
+  } else if (kind === "plans") {
+    nextRecord = {
+      id,
+      site: lotId,
+      vehicle: draft.vehicle,
+      month: draft.month,
+      hours: Number(draft.hours),
+      effective: draft.effective,
+      actor,
+      updated,
+    }
+  } else if (kind === "thresholds") {
+    nextRecord = {
+      id,
+      site: lotId,
+      estate: estateId,
+      hours: Number(draft.hours),
+      note: draft.note.trim(),
+      effective: draft.effective,
+      actor,
+      updated,
+    }
+  } else {
+    nextRecord = {
+      id,
+      site: lotId,
+      from: draft.from,
+      to: draft.to,
+      shifts: draft.shifts.map((s) => ({ ...s, name: s.name.trim() })),
+      effective: draft.effective,
+      actor,
+      updated,
+    }
+  }
+  const audit: Audit = {
+    id: crypto.randomUUID(),
+    at: updated,
+    actor,
+    action: draft.editingRow ? "Sửa khai báo" : "Thêm khai báo",
+    scope: estateId,
+    detail: lotLabel,
+    kind,
+    before: draft.editingRow ?? undefined,
+    after: nextRecord,
+  }
+  return {
+    ...latest,
+    [kind]: [...latest[kind].filter((item) => item.id !== id), nextRecord],
+    history: [audit, ...latest.history],
+  }
+}
+
+export function LotDeclarationCancelModal({
   lotLabel,
   estateId,
-  settings,
   actor,
-  modalDraft,
-  onChangeModal,
   cancelTarget,
   onChangeCancel,
   save,
   notify,
 }: {
-  lotId: string
   lotLabel: string
   estateId: string
-  settings: ParkingSettings
   actor: string
-  modalDraft: LotDeclModalState | null
-  onChangeModal: (next: LotDeclModalState | null) => void
   cancelTarget: Declaration | null
   onChangeCancel: (next: Declaration | null) => void
   save: (change: (latest: ParkingSettings) => ParkingSettings) => boolean
   notify: (message: string) => void
 }) {
-  const today = vnToday()
-  const tomorrow = shiftDay(today, 1)
-  const [submitted, setSubmitted] = useState(false)
-
-  const validateModal = (d: LotDeclModalState) => {
-    const errs: Record<string, string> = {}
-    if (!isDay(d.effective)) errs.effective = "Vui lòng chọn ngày áp dụng."
-    else if (d.effective <= today)
-      errs.effective = `Ngày áp dụng phải từ ${date(tomorrow)} trở đi.`
-
-    if (d.kind === "capacities") {
-      const hasCharging = supportsCharging(d.vehicle)
-      const fields =
-        hasCharging
-          ? (["design", "planned", "actual", "charging"] as const)
-          : (["design", "planned", "actual"] as const)
-      for (const k of fields)
-        if (!whole(d[k])) errs[k] = "Nhập số nguyên không âm."
-      if (!errs.design && !errs.planned && Number(d.planned) > Number(d.design))
-        errs.planned = "Không được vượt số chỗ quy hoạch."
-      if (!errs.design && !errs.actual && Number(d.actual) > Number(d.design))
-        errs.actual = `Không được vượt số chỗ quy hoạch (${d.design}).`
-      if (
-        hasCharging &&
-        !errs.actual &&
-        !errs.charging &&
-        Number(d.charging) > Number(d.actual)
-      )
-        errs.charging = "Không được vượt số chỗ thực tế."
-
-      if (
-        settings.capacities.some(
-          (item) =>
-            item.id !== d.id &&
-            !item.canceled &&
-            item.site === lotId &&
-            item.vehicle === d.vehicle &&
-            item.effective === d.effective,
-        )
-      ) {
-        errs.duplicate =
-          "Đã có khai báo sức chứa trùng loại xe và ngày áp dụng."
-      }
-    }
-
-    if (d.kind === "plans") {
-      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(d.month))
-        errs.month = "Vui lòng chọn tháng."
-      else if (d.effective.slice(0, 7) !== d.month)
-        errs.effective = "Ngày áp dụng phải nằm trong tháng kế hoạch."
-      if (!whole(d.hours)) errs.hours = "Nhập số nguyên không âm."
-      if (
-        settings.plans.some(
-          (item) =>
-            item.id !== d.id &&
-            !item.canceled &&
-            item.site === lotId &&
-            item.vehicle === d.vehicle &&
-            item.month === d.month,
-        )
-      ) {
-        errs.duplicate = "Đã có kế hoạch giờ đỗ cho loại xe và tháng này."
-      }
-    }
-
-    if (d.kind === "schedules") {
-      if (!allowedTime(d.from)) errs.from = "Vui lòng nhập giờ bắt đầu."
-      if (!allowedTime(d.to)) errs.to = "Vui lòng nhập giờ kết thúc."
-      if (!errs.from && !errs.to && timeSpan(d.from, d.to) < 60)
-        errs.to = "Giờ khai thác phải từ 1 đến 24 giờ."
-      const shiftErr = validateShiftsList(d.shifts)
-      if (shiftErr) errs.shifts = shiftErr
-      if (
-        settings.schedules.some(
-          (item) =>
-            item.id !== d.id &&
-            !item.canceled &&
-            item.site === lotId &&
-            item.effective === d.effective,
-        )
-      ) {
-        errs.duplicate = "Đã có khai báo ca trực cho ngày áp dụng này."
-      }
-    }
-
-    if (d.kind === "thresholds") {
-      if (
-        !whole(d.hours) ||
-        Number(d.hours) < 1 ||
-        Number(d.hours) > 720
-      ) {
-        errs.hours = "Ngưỡng phải từ 1 đến 720 giờ."
-      }
-      if (d.note.length > 500) {
-        errs.note = "Ghi chú tối đa 500 ký tự."
-      }
-      if (
-        settings.thresholds.some(
-          (item) =>
-            item.id !== d.id &&
-            !item.canceled &&
-            item.site === lotId &&
-            item.effective === d.effective,
-        )
-      ) {
-        errs.duplicate =
-          "Đã có khai báo ngưỡng tồn bất thường cho ngày áp dụng này."
-      }
-    }
-    return errs
-  }
-
-  const modalErrors = modalDraft ? validateModal(modalDraft) : {}
-  const modalPlanWarn =
-    modalDraft?.kind === "plans"
-      ? planWarning(
-          {
-            site: lotId,
-            vehicle: modalDraft.vehicle,
-            estate: estateId,
-            effective: modalDraft.effective,
-            month: modalDraft.month,
-            design: "",
-            actual: "",
-            planned: "",
-            charging: "0",
-            hours: modalDraft.hours,
-            from: "",
-            to: "",
-            shifts: [],
-            note: "",
-            name: "",
-            substitute: false,
-          },
-          settings,
-        )
-      : ""
-
-  const closeModal = () => {
-    setSubmitted(false)
-    onChangeModal(null)
-  }
-
-  const handleSaveModal = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!modalDraft) return
-    setSubmitted(true)
-    if (Object.keys(modalErrors).length) return
-
-    const updated = minuteIso(vnNow())
-    const id = modalDraft.id ?? crypto.randomUUID()
-    const kind = modalDraft.kind
-    const ok = save((latest) => {
-      let nextRecord: Declaration
-      if (kind === "capacities") {
-        nextRecord = {
-          id,
-          site: lotId,
-          vehicle: modalDraft.vehicle,
-          design: Number(modalDraft.design),
-          planned: Number(modalDraft.planned),
-          actual: Number(modalDraft.actual),
-          charging: supportsCharging(modalDraft.vehicle)
-            ? Number(modalDraft.charging)
-            : 0,
-          effective: modalDraft.effective,
-          actor,
-          updated,
-        }
-      } else if (kind === "plans") {
-        nextRecord = {
-          id,
-          site: lotId,
-          vehicle: modalDraft.vehicle,
-          month: modalDraft.month,
-          hours: Number(modalDraft.hours),
-          effective: modalDraft.effective,
-          actor,
-          updated,
-        }
-      } else if (kind === "thresholds") {
-        nextRecord = {
-          id,
-          site: lotId,
-          estate: estateId,
-          hours: Number(modalDraft.hours),
-          note: modalDraft.note.trim(),
-          effective: modalDraft.effective,
-          actor,
-          updated,
-        }
-      } else {
-        nextRecord = {
-          id,
-          site: lotId,
-          from: modalDraft.from,
-          to: modalDraft.to,
-          shifts: modalDraft.shifts.map((s) => ({ ...s, name: s.name.trim() })),
-          effective: modalDraft.effective,
-          actor,
-          updated,
-        }
-      }
-      const audit: Audit = {
-        id: crypto.randomUUID(),
-        at: updated,
-        actor,
-        action: modalDraft.editingRow ? "Sửa khai báo" : "Thêm khai báo",
-        scope: estateId,
-        detail: lotLabel,
-        kind,
-        before: modalDraft.editingRow ?? undefined,
-        after: nextRecord,
-      }
-      return {
-        ...latest,
-        [kind]: [...latest[kind].filter((item) => item.id !== id), nextRecord],
-        history: [audit, ...latest.history],
-      }
-    })
-    if (ok) {
-      notify(
-        modalDraft.editingRow
-          ? `Đã cập nhật ${KIND_LABELS[kind]}.`
-          : `Đã thêm ${KIND_LABELS[kind]} cho bãi ${lotLabel}.`,
-      )
-      setSubmitted(false)
-      onChangeModal(null)
-    }
-  }
-
   const handleConfirmCancel = () => {
     if (!cancelTarget) return
     const updated = minuteIso(vnNow())
@@ -1823,380 +2453,60 @@ export function LotDeclarationModals({
     onChangeCancel(null)
   }
 
+  return cancelTarget ? (
+    <Overlay
+      title="Hủy khai báo sắp áp dụng"
+      onClose={() => onChangeCancel(null)}
+      footer={
+        <>
+          <Button autoFocus onClick={() => onChangeCancel(null)}>
+            Hủy
+          </Button>
+          <Button variant="primary" onClick={handleConfirmCancel}>
+            Xác nhận hủy khai báo
+          </Button>
+        </>
+      }
+    >
+      <p className="muted">
+        Khai báo của <strong>{lotLabel}</strong> áp dụng từ{" "}
+        <strong>{date(cancelTarget.effective)}</strong> sẽ bị hủy. Phiên bản
+        hiệu lực trước đó sẽ tiếp tục áp dụng.
+      </p>
+    </Overlay>
+  ) : null
+}
+
+export function LotDeclarationModals({
+  lotLabel,
+  estateId,
+  actor,
+  cancelTarget,
+  onChangeCancel,
+  save,
+  notify,
+}: {
+  lotId?: string
+  lotLabel: string
+  estateId: string
+  settings?: ParkingSettings
+  actor: string
+  modalDraft?: LotDeclModalState | null
+  onChangeModal?: (next: LotDeclModalState | null) => void
+  cancelTarget: Declaration | null
+  onChangeCancel: (next: Declaration | null) => void
+  save: (change: (latest: ParkingSettings) => ParkingSettings) => boolean
+  notify: (message: string) => void
+}) {
   return (
-    <>
-      {modalDraft && (
-        <Overlay
-          wide={modalDraft.kind === "schedules"}
-          title={`${modalDraft.editingRow ? "Sửa" : "Khai báo"} ${KIND_LABELS[modalDraft.kind]}`}
-          subtitle={lotLabel}
-          onClose={closeModal}
-          footer={
-            <>
-              <Button onClick={closeModal}>Hủy</Button>
-              <Button
-                variant="primary"
-                onClick={(e) =>
-                  handleSaveModal(e as unknown as React.FormEvent)
-                }
-              >
-                Lưu khai báo
-              </Button>
-            </>
-          }
-        >
-          <Form onSubmit={handleSaveModal}>
-            <div className="parking-form-grid">
-              {(modalDraft.kind === "capacities" ||
-                modalDraft.kind === "plans") && (
-                <Field label="Loại xe" required>
-                  <Select
-                    value={modalDraft.vehicle}
-                    options={[...parkingVehicles]}
-                    onChange={(e) =>
-                      onChangeModal({
-                        ...modalDraft,
-                        vehicle: e.target.value as Vehicle,
-                      })
-                    }
-                  />
-                </Field>
-              )}
-              {modalDraft.kind === "capacities" && (
-                <>
-                  <Field
-                    label="Chỗ quy hoạch"
-                    required
-                    error={submitted ? modalErrors.design : undefined}
-                  >
-                    <Input
-                      type="number"
-                      min={0}
-                      value={modalDraft.design}
-                      onChange={(e) =>
-                        onChangeModal({ ...modalDraft, design: e.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field
-                    label="Chỗ kế hoạch"
-                    required
-                    error={submitted ? modalErrors.planned : undefined}
-                  >
-                    <Input
-                      type="number"
-                      min={0}
-                      value={modalDraft.planned}
-                      onChange={(e) =>
-                        onChangeModal({
-                          ...modalDraft,
-                          planned: e.target.value,
-                        })
-                      }
-                    />
-                  </Field>
-                  <Field
-                    label="Chỗ thực tế"
-                    required
-                    error={submitted ? modalErrors.actual : undefined}
-                  >
-                    <Input
-                      type="number"
-                      min={0}
-                      value={modalDraft.actual}
-                      onChange={(e) =>
-                        onChangeModal({ ...modalDraft, actual: e.target.value })
-                      }
-                    />
-                  </Field>
-                  {supportsCharging(modalDraft.vehicle) && (
-                    <Field
-                      label="Trong đó chỗ sạc"
-                      required
-                      error={submitted ? modalErrors.charging : undefined}
-                    >
-                      <Input
-                        type="number"
-                        min={0}
-                        value={modalDraft.charging}
-                        onChange={(e) =>
-                          onChangeModal({
-                            ...modalDraft,
-                            charging: e.target.value,
-                          })
-                        }
-                      />
-                    </Field>
-                  )}
-                </>
-              )}
-              {modalDraft.kind === "plans" && (
-                <>
-                  <Field
-                    label="Tháng kế hoạch"
-                    required
-                    error={submitted ? modalErrors.month : undefined}
-                  >
-                    <Input
-                      type="month"
-                      min={tomorrow.slice(0, 7)}
-                      value={modalDraft.month}
-                      onChange={(e) => {
-                        const month = e.target.value
-                        const eff = `${month}-01`
-                        onChangeModal({
-                          ...modalDraft,
-                          month,
-                          effective: eff < tomorrow ? tomorrow : eff,
-                        })
-                      }}
-                    />
-                  </Field>
-                  <Field
-                    label="Giờ đỗ kế hoạch"
-                    required
-                    error={submitted ? modalErrors.hours : undefined}
-                  >
-                    <Input
-                      type="number"
-                      min={0}
-                      value={modalDraft.hours}
-                      onChange={(e) =>
-                        onChangeModal({ ...modalDraft, hours: e.target.value })
-                      }
-                    />
-                  </Field>
-                </>
-              )}
-              {modalDraft.kind === "schedules" && (
-                <>
-                  <Field
-                    label="Bắt đầu khai thác"
-                    required
-                    error={submitted ? modalErrors.from : undefined}
-                  >
-                    <Input
-                      type="time"
-                      value={modalDraft.from}
-                      onChange={(e) =>
-                        onChangeModal({ ...modalDraft, from: e.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field
-                    label="Kết thúc khai thác"
-                    required
-                    error={submitted ? modalErrors.to : undefined}
-                  >
-                    <Input
-                      type="time"
-                      value={modalDraft.to}
-                      onChange={(e) =>
-                        onChangeModal({ ...modalDraft, to: e.target.value })
-                      }
-                    />
-                  </Field>
-                </>
-              )}
-              {modalDraft.kind === "thresholds" && (
-                <Field
-                  label="Ngưỡng tồn bất thường (giờ)"
-                  required
-                  error={submitted ? modalErrors.hours : undefined}
-                >
-                  <Input
-                    type="number"
-                    min={1}
-                    max={720}
-                    step={1}
-                    value={modalDraft.hours}
-                    onChange={(e) =>
-                      onChangeModal({ ...modalDraft, hours: e.target.value })
-                    }
-                  />
-                </Field>
-              )}
-              <Field
-                label="Áp dụng từ"
-                required
-                error={submitted ? modalErrors.effective : undefined}
-              >
-                <Input
-                  type="date"
-                  min={tomorrow}
-                  value={modalDraft.effective}
-                  onChange={(e) =>
-                    onChangeModal({ ...modalDraft, effective: e.target.value })
-                  }
-                />
-              </Field>
-              {modalDraft.kind === "thresholds" && (
-                <div className="op-full">
-                  <Field
-                    label="Ghi chú"
-                    error={submitted ? modalErrors.note : undefined}
-                  >
-                    <Textarea
-                      rows={3}
-                      maxLength={500}
-                      value={modalDraft.note}
-                      onChange={(e) =>
-                        onChangeModal({ ...modalDraft, note: e.target.value })
-                      }
-                    />
-                    <span className="character-count">
-                      {modalDraft.note.length}/500
-                    </span>
-                  </Field>
-                </div>
-              )}
-            </div>
-
-            {modalDraft.kind === "schedules" && (
-              <div className="infra-shifts-box" style={{ marginTop: 14 }}>
-                <div className="infra-shifts-head">
-                  <div>
-                    <strong>Ca trực ({modalDraft.shifts.length}/4)</strong>
-                    <span className="muted">
-                      Khai báo 1–4 ca nối tiếp, phủ đủ 24 giờ.
-                    </span>
-                  </div>
-                  <Button
-                    disabled={modalDraft.shifts.length >= 4}
-                    onClick={() =>
-                      onChangeModal({
-                        ...modalDraft,
-                        shifts: [
-                          ...modalDraft.shifts,
-                          {
-                            name: `Ca ${modalDraft.shifts.length + 1}`,
-                            from:
-                              modalDraft.shifts[modalDraft.shifts.length - 1]
-                                ?.to ?? "",
-                            to: "",
-                          },
-                        ],
-                      })
-                    }
-                  >
-                    <Plus size={14} /> Thêm ca
-                  </Button>
-                </div>
-                {modalDraft.shifts.map((shift, index) => (
-                  <div className="parking-shift-fields" key={index}>
-                    <Field label="Tên ca" required>
-                      <Input
-                        type="text"
-                        maxLength={100}
-                        value={shift.name}
-                        onChange={(e) =>
-                          onChangeModal({
-                            ...modalDraft,
-                            shifts: modalDraft.shifts.map((item, r) =>
-                              r === index
-                                ? { ...item, name: e.target.value }
-                                : item,
-                            ),
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field label="Bắt đầu" required>
-                      <Input
-                        type="time"
-                        value={shift.from}
-                        onChange={(e) =>
-                          onChangeModal({
-                            ...modalDraft,
-                            shifts: modalDraft.shifts.map((item, r) =>
-                              r === index
-                                ? { ...item, from: e.target.value }
-                                : item,
-                            ),
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field label="Kết thúc" required>
-                      <Input
-                        type="time"
-                        value={shift.to}
-                        onChange={(e) =>
-                          onChangeModal({
-                            ...modalDraft,
-                            shifts: modalDraft.shifts.map((item, r) =>
-                              r === index
-                                ? { ...item, to: e.target.value }
-                                : item,
-                            ),
-                          })
-                        }
-                      />
-                    </Field>
-                    <Button
-                      disabled={modalDraft.shifts.length <= 1}
-                      onClick={() =>
-                        onChangeModal({
-                          ...modalDraft,
-                          shifts: modalDraft.shifts.filter(
-                            (_, r) => r !== index,
-                          ),
-                        })
-                      }
-                    >
-                      Bỏ ca
-                    </Button>
-                  </div>
-                ))}
-                {submitted && modalErrors.shifts && (
-                  <p className="field-message" role="alert">
-                    {modalErrors.shifts}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {submitted && modalErrors.duplicate && (
-              <p
-                className="field-message"
-                role="alert"
-                style={{ marginTop: 10 }}
-              >
-                {modalErrors.duplicate}
-              </p>
-            )}
-            {modalPlanWarn && (
-              <p className="parking-banner warning" style={{ marginTop: 10 }}>
-                <TriangleAlert size={16} />
-                {modalPlanWarn}
-              </p>
-            )}
-          </Form>
-        </Overlay>
-      )}
-
-      {cancelTarget && (
-        <Overlay
-          title="Hủy khai báo sắp áp dụng"
-          onClose={() => onChangeCancel(null)}
-          footer={
-            <>
-              <Button autoFocus onClick={() => onChangeCancel(null)}>
-                Hủy
-              </Button>
-              <Button variant="primary" onClick={handleConfirmCancel}>
-                Xác nhận hủy khai báo
-              </Button>
-            </>
-          }
-        >
-          <p className="muted">
-            Khai báo của <strong>{lotLabel}</strong> áp dụng từ{" "}
-            <strong>{date(cancelTarget.effective)}</strong> sẽ bị hủy. Phiên bản
-            hiệu lực trước đó sẽ tiếp tục áp dụng.
-          </p>
-        </Overlay>
-      )}
-    </>
+    <LotDeclarationCancelModal
+      lotLabel={lotLabel}
+      estateId={estateId}
+      actor={actor}
+      cancelTarget={cancelTarget}
+      onChangeCancel={onChangeCancel}
+      save={save}
+      notify={notify}
+    />
   )
 }

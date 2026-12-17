@@ -352,6 +352,7 @@ test("revenue navigation consolidates Đối soát doanh thu out of sidebar, rem
   assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Quản lý doanh thu").map((item) => item.id), [])
   assert.deepEqual(revenue.revenueMenus.filter((item) => item.group === "Báo cáo").map((item) => item.id), ["revenue-report", "revenue-close"])
   assert.equal(revenue.revenueMenus.some((item) => item.id === "revenue-debt"), false)
+  assert.equal(revenue.revenueMenus.find((item) => item.id === "revenue-close")?.title, "Doanh thu tổng hợp vãng lai")
   assert.equal(revenue.isRevenueScreen("revenue-debt"), false)
   const Navigation = load("VoucherNavigation").default
   controls = []

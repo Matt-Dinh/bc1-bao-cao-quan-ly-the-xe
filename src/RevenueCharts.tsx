@@ -754,7 +754,7 @@ export function RevenueServiceBreakdown({
 
 export function RevenueSubDumbbell({ items }: { items: SubDumbbellItem[] }) {
   const [hovered, setHovered] = useState<number | null>(null)
-  if (!items.length) return <div className="parking-empty">Chưa có dữ liệu hợp đồng thuê bao tích hợp từ SAP về TGX</div>
+  if (!items.length) return <div className="parking-empty">Chưa có dữ liệu hợp đồng thuê bao tính phí trên TGX</div>
 
   const maxVal = Math.max(0, ...items.map((item) => item.gross))
   const { yMax: xMax, ticks } = niceAxis(maxVal)

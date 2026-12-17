@@ -436,7 +436,7 @@ export function buildConsolidatedExcelWorkbook(input: {
 
   const infoRows: ExportRow[] = [
     {
-      "Báo cáo": "Doanh thu tổng hợp theo Công ty / Bãi xe",
+      "Báo cáo": "Doanh thu tổng hợp vãng lai theo Công ty / Bãi xe",
       "Khoảng thời gian": formatSummaryWindow(summaryWindow),
       "Từ ngày": dateCell(summaryWindow.from.slice(0, 10)),
       "Đến ngày": dateCell(summaryWindow.to.slice(0, 10)),

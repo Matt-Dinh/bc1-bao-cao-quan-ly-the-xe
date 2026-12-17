@@ -28,7 +28,7 @@ const parkingScreens = new Set([
 ])
 const revenueScreens = new Set([
   "revenue-report", "revenue-lookup", "revenue-close", "revenue-paper",
-  "revenue-receipt", "revenue-voucher", "revenue-policies",
+  "revenue-receipt", "revenue-voucher", "revenue-policies", "revenue-subscription-fees",
 ])
 export function modeAllowsScreen(mode: HandoffMode, screen: string, revenueAvailable = true) {
   if (!revenueAvailable && mode === "revenue") return screen === "revenue-report"

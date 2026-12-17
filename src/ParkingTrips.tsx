@@ -1758,7 +1758,7 @@ export function ParkingTripList({
                             })
                           }
                         >
-                          Xem Doanh thu tổng hợp
+                          Xem Doanh thu tổng hợp vãng lai
                         </TextLink>
                       </>
                     )}

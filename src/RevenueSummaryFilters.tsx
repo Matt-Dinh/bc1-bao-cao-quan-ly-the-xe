@@ -6,11 +6,13 @@ import type { ParkingAccess } from "./parking-model"
 import type { UpdateParams } from "./parking-ui"
 import RevenueMultiFilter from "./RevenueMultiFilter"
 import { revenueMatches, revenueValues } from "./revenue-filter-values"
-import { timeInput } from "./revenue-model"
+import { inputTime, timeInput } from "./revenue-model"
 import {
   REVENUE_DAY_START_HOUR,
+  closedCutoffMinute,
   defaultSummaryWindow,
   isValidSummaryDateTime,
+  singleLotMaxMinute,
   summaryWindowError,
 } from "./revenue-accounting"
 import {
@@ -49,35 +51,55 @@ export default function RevenueSummaryFilters({
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState({ estate, site, from, to })
   const [removedLotCount, setRemovedLotCount] = useState(0)
+  const [timeClampedNotice, setTimeClampedNotice] = useState(false)
   useEffect(() => {
     setDraft({ estate, site, from, to })
     setRemovedLotCount(0)
+    setTimeClampedNotice(false)
   }, [estate, site, from, to])
 
   const sites = allowedSites(access)
   const permittedEstates = estates.filter((item) => sites.some((s) => s.estate === item.id))
-  const sitesForScope = (nextEstate: string) =>
-    sites.filter((item) => revenueMatches(item.estate, nextEstate))
+  const sitesForScope = (nextEstate: string, nextSite = "") =>
+    sites.filter((item) => revenueMatches(item.estate, nextEstate) && revenueMatches(item.id, nextSite))
   const filteredSites = sitesForScope(draft.estate)
+  const draftScopedSites = sitesForScope(draft.estate, draft.site)
+  const isSingleLotDraft = draftScopedSites.length === 1
+
+  const multiLotMaxMinute = closedCutoffMinute(cutoff, startHour)
+  const multiLotMaxTo = inputTime(multiLotMaxMinute)
+  const singleLotMaxToMin = singleLotMaxMinute(cutoff)
+  const singleLotMaxTo = inputTime(singleLotMaxToMin)
+  const activeMaxTo = isSingleLotDraft ? singleLotMaxTo : multiLotMaxTo
 
   const fromError = !draft.from
     ? "Vui lòng chọn thời điểm bắt đầu"
     : !isValidSummaryDateTime(draft.from)
       ? "Thời điểm không hợp lệ."
-      : ""
+      : !isSingleLotDraft && timeInput(draft.from) >= multiLotMaxMinute
+        ? `Chế độ nhiều bãi chỉ xem số liệu đến hết ngày T-1 (${formatDateTimeLabel(multiLotMaxTo)}).`
+        : isSingleLotDraft && timeInput(draft.from) > singleLotMaxToMin
+          ? `Không được chọn thời điểm sau hôm nay (${formatDateTimeLabel(singleLotMaxTo)}).`
+          : ""
   const toError = !draft.to
     ? "Vui lòng chọn thời điểm kết thúc"
     : !isValidSummaryDateTime(draft.to)
       ? "Thời điểm không hợp lệ."
       : draft.from && isValidSummaryDateTime(draft.from) && timeInput(draft.from) >= timeInput(draft.to)
         ? "Thời điểm kết thúc phải sau thời điểm bắt đầu"
-        : ""
+        : !isSingleLotDraft && timeInput(draft.to) > multiLotMaxMinute
+          ? `Chế độ nhiều bãi chỉ xem số liệu đến hết ngày doanh thu T-1 (${formatDateTimeLabel(multiLotMaxTo)}). Chọn 1 bãi xe để xem thời gian trong hôm nay.`
+          : isSingleLotDraft && timeInput(draft.to) > singleLotMaxToMin
+            ? `Thời điểm kết thúc không được vượt quá hôm nay (${formatDateTimeLabel(singleLotMaxTo)}).`
+            : ""
   const hasError = Boolean(fromError || toError)
 
   const defaultWin = defaultSummaryWindow(cutoff, startHour)
 
   const commit = (next: { estate: string; site: string; from: string; to: string }) => {
-    if (summaryWindowError(next.from, next.to)) return
+    const nextSingle = sitesForScope(next.estate, next.site).length === 1
+    const maxMin = nextSingle ? singleLotMaxToMin : multiLotMaxMinute
+    if (summaryWindowError(next.from, next.to, maxMin)) return
     update({
       estate: next.estate || null,
       site: next.site || null,
@@ -90,11 +112,15 @@ export default function RevenueSummaryFilters({
     })
   }
 
+  const exceedsMultiLotMax = isValidSummaryDateTime(to) && timeInput(to) > multiLotMaxMinute
+
   const clearScopeOnly = () => {
     setRemovedLotCount(0)
+    setTimeClampedNotice(false)
     update({
       ...(access.estate ? {} : { estate: null }),
       site: null,
+      ...(sites.length > 1 && exceedsMultiLotMax ? { fromTime: null, toTime: null } : {}),
       page: null,
     })
   }
@@ -130,17 +156,35 @@ export default function RevenueSummaryFilters({
     ? permittedEstates.find((item) => item.id === access.estate)?.name ?? access.estate
     : ""
 
+  const clampForMultiLot = (nextEstate: string, nextSite: string, curFrom: string, curTo: string) => {
+    const nextSingle = sitesForScope(nextEstate, nextSite).length === 1
+    if (nextSingle) {
+      setTimeClampedNotice(false)
+      return { from: curFrom, to: curTo }
+    }
+    const overTo = isValidSummaryDateTime(curTo) && timeInput(curTo) > multiLotMaxMinute
+    const overFrom = isValidSummaryDateTime(curFrom) && timeInput(curFrom) >= multiLotMaxMinute
+    if (!overTo && !overFrom) return { from: curFrom, to: curTo }
+    setTimeClampedNotice(true)
+    if (!overFrom) return { from: curFrom, to: multiLotMaxTo }
+    return { from: defaultWin.from, to: defaultWin.to }
+  }
+
   const updateParentScope = (nextEstate: string) => {
     const allowed = new Set(sitesForScope(nextEstate).map((item) => item.id))
     const currentSites = revenueValues(draft.site)
     const keptSites = nextEstate
       ? currentSites.filter((id) => allowed.has(id))
       : currentSites
+    const nextSite = keptSites.join("|")
     setRemovedLotCount(currentSites.length - keptSites.length)
+    const clamped = clampForMultiLot(nextEstate, nextSite, draft.from, draft.to)
     setDraft({
       ...draft,
       estate: nextEstate,
-      site: keptSites.join("|"),
+      site: nextSite,
+      from: clamped.from,
+      to: clamped.to,
     })
   }
 
@@ -159,6 +203,7 @@ export default function RevenueSummaryFilters({
                 if (next) {
                   setDraft({ estate, site, from, to })
                   setRemovedLotCount(0)
+                  setTimeClampedNotice(false)
                 }
                 setOpen(next)
               }}
@@ -166,6 +211,7 @@ export default function RevenueSummaryFilters({
               disabled={hasError}
               onReset={() => {
                 setRemovedLotCount(0)
+                setTimeClampedNotice(false)
                 setDraft({
                   estate: access.estate || "",
                   site: "",
@@ -206,16 +252,22 @@ export default function RevenueSummaryFilters({
                   }))}
                   change={(value) => {
                     setRemovedLotCount(0)
-                    setDraft({ ...draft, site: value })
+                    const clamped = clampForMultiLot(draft.estate, value, draft.from, draft.to)
+                    setDraft({ ...draft, site: value, from: clamped.from, to: clamped.to })
                   }}
                 />
                 <p className="revenue-filter-hint">
-                  Chọn 1 bãi xe để xem chi tiết theo từng gói dịch vụ; để trống hoặc chọn nhiều bãi để xem tổng hợp theo từng bãi trong Công ty.
+                  Chọn 1 bãi xe để xem chi tiết theo từng gói dịch vụ và lọc thời gian trong hôm nay; để trống hoặc chọn nhiều bãi để xem tổng hợp Công ty / Bãi xe (chỉ xem đến T-1).
                 </p>
               </div>
               {removedLotCount > 0 ? (
                 <p role="status" className="revenue-summary-removed-notice">
                   Đã bỏ {removedLotCount} bãi xe không thuộc phạm vi Công ty đã chọn. Kiểm tra lại ô Bãi xe trước khi áp dụng.
+                </p>
+              ) : null}
+              {timeClampedNotice ? (
+                <p role="status" className="revenue-summary-removed-notice">
+                  Chuyển sang chế độ nhiều bãi: đã điều chỉnh khoảng thời gian về mốc chốt T-1 ({formatDateTimeLabel(multiLotMaxTo)}).
                 </p>
               ) : null}
               <Field
@@ -226,26 +278,37 @@ export default function RevenueSummaryFilters({
                 <Input
                   type="datetime-local"
                   aria-label="Từ thời điểm"
+                  max={activeMaxTo}
                   value={draft.from}
-                  onChange={(event) =>
+                  onChange={(event) => {
+                    setTimeClampedNotice(false)
                     setDraft({ ...draft, from: event.target.value })
-                  }
+                  }}
                 />
               </Field>
-              <Field
-                label="Đến thời điểm"
-                required
-                error={toError || undefined}
-              >
-                <Input
-                  type="datetime-local"
-                  aria-label="Đến thời điểm"
-                  value={draft.to}
-                  onChange={(event) =>
-                    setDraft({ ...draft, to: event.target.value })
-                  }
-                />
-              </Field>
+              <div>
+                <Field
+                  label="Đến thời điểm"
+                  required
+                  error={toError || undefined}
+                >
+                  <Input
+                    type="datetime-local"
+                    aria-label="Đến thời điểm"
+                    max={activeMaxTo}
+                    value={draft.to}
+                    onChange={(event) => {
+                      setTimeClampedNotice(false)
+                      setDraft({ ...draft, to: event.target.value })
+                    }}
+                  />
+                </Field>
+                <p className="revenue-filter-hint">
+                  {isSingleLotDraft
+                    ? `Đang chọn 1 bãi xe: có thể lọc thời gian trong hôm nay (tối đa ${formatDateTimeLabel(singleLotMaxTo)}, gồm ca đang chạy).`
+                    : `Chế độ nhiều bãi: chỉ xem số liệu đến hết ngày doanh thu T-1 (${formatDateTimeLabel(multiLotMaxTo)}).`}
+                </p>
+              </div>
             </VPFilterSheet>
         }
       />
@@ -254,13 +317,18 @@ export default function RevenueSummaryFilters({
         onEditFilters={() => {
           setDraft({ estate, site, from, to })
           setRemovedLotCount(0)
+          setTimeClampedNotice(false)
           setOpen(true)
         }}
         onRemove={(key) => {
           if (key === "estate") {
-            update({ estate: null, page: null })
+            const nextScoped = sitesForScope("", site)
+            const needResetTime = nextScoped.length !== 1 && exceedsMultiLotMax
+            update({ estate: null, ...(needResetTime ? { fromTime: null, toTime: null } : {}), page: null })
           } else if (key === "site") {
-            update({ site: null, page: null })
+            const nextScoped = sitesForScope(estate, "")
+            const needResetTime = nextScoped.length !== 1 && exceedsMultiLotMax
+            update({ site: null, ...(needResetTime ? { fromTime: null, toTime: null } : {}), page: null })
           }
         }}
         onClearAll={clearScopeOnly}

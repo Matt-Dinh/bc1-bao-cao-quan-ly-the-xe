@@ -247,3 +247,37 @@ test("vehicle list supports all 9 Central vehicle types, hard delete rules, and 
   assert.equal(applied.skipped, 1)
   assert.equal(directoryOf(applied.state).vehicles.length, directoryOf(state).vehicles.length + 2)
 })
+
+test("subscription table renders monthly fee column and onTogglePayment action when provided", () => {
+  const id = state.subscriptions.find((s) => s.type === "Thuê bao tháng").id
+  const paymentInfoById = new Map([
+    [
+      id,
+      {
+        status: "Chưa thu",
+        amount: 1250000,
+        vatRate: 10,
+      },
+    ],
+  ])
+  const result = render(
+    "subscriptions",
+    [id],
+    ["id", "owner", "status", "payment"],
+    {
+      billingMonth: "2026-12",
+      paymentInfoById,
+      onTogglePayment: (subId) => {
+        // recorded via calls below
+        paymentInfoById.set("clicked", { status: "Đã thu", amount: 0, vatRate: 0, reference: subId })
+      },
+    },
+  )
+  assert.ok(result.header.includes("Thu phí 12/2026"))
+  assert.ok(result.html.includes("Chưa thu"))
+  assert.ok(result.html.includes("1.250.000"))
+  const payBtn = result.buttons.find((b) => b["aria-label"] === `Đánh dấu đã thu phí ${id}`)
+  assert.ok(payBtn)
+  payBtn.onClick()
+  assert.equal(paymentInfoById.get("clicked").reference, id)
+})

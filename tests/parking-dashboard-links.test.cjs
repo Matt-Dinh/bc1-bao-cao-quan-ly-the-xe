@@ -223,6 +223,9 @@ test("dashboard KPIs, charts, and detail popups do not link to Tra cứu lượt
       assert.ok(!html.includes("parking-series-bar"), `${vehicle}/${view?.kind || "main"} omits series bar links`)
       assert.ok(!html.includes("parking-series-point"), `${vehicle}/${view?.kind || "main"} omits series point links`)
       if (!view) {
+        assert.ok(html.includes("Lưu lượng trung bình theo giờ"), `${vehicle} renders Lưu lượng trung bình theo giờ`)
+        assert.equal(html.includes(">Lưu lượng theo giờ<"), false, `${vehicle} omits old Lưu lượng theo giờ title`)
+        assert.ok(html.includes('aria-label="Chọn bãi xe cho biểu đồ lưu lượng"'), `${vehicle} renders site selector on hourly chart`)
         const footerBtns = buttons.filter((btn) => String(btn.className || "").includes("parking-chart-footer"))
         assert.equal(footerBtns.length, 4, "all 4 chart detail popups remain accessible")
         const dayTypeBtns = buttons.filter((btn) => String(btn.className || "").includes("parking-daytype-item"))
@@ -421,4 +424,30 @@ test("trip lookup renders chips and badge counts for laneIn/laneOut, openModeIn/
   assert.ok(html.includes("Gói dịch vụ: Ô tô – thẻ + biển số"))
   assert.ok(html.includes("Danh sách đen: Có"))
   assert.ok(html.includes("Bộ lọc (6)"))
+})
+
+test("averageHourlyFlow averages incoming, outgoing, and closing counts across days and sites", () => {
+  const settings = readSettings()
+  const base = seedTrips("2026-11-19").find((trip) => trip.site === "A:0" && trip.vehicle === "Ô tô")
+  const d1 = parking.dayStart("2026-11-17")
+  const d2 = parking.dayStart("2026-11-18")
+  const trips = [
+    { ...base, id: "H-1", site: "A:0", entered: d1 + 8 * 60 + 10, exited: d1 + 8 * 60 + 40 },
+    { ...base, id: "H-2", site: "A:0", entered: d1 + 8 * 60 + 20, exited: d1 + 9 * 60 + 10 },
+    { ...base, id: "H-3", site: "A:0", entered: d2 + 8 * 60 + 15, exited: d2 + 8 * 60 + 45 },
+    { ...base, id: "H-4", site: "A:1", entered: d1 + 8 * 60 + 5, exited: d1 + 8 * 60 + 30 },
+  ]
+  const filters = { estate: "A", site: "", vehicle: "Ô tô", start: "2026-11-17", end: "2026-11-18" }
+  const report = parking.buildParkingReport(trips, settings, filters, parking.demoAccess)
+  const siteA0 = report.bySite.find((s) => s.id === "A:0")
+  const avgA0 = parking.averageHourlyFlow([siteA0], report.days)
+  assert.equal(avgA0.length, 24)
+  // 08:00-09:00: day1 had 2 incoming, 1 outgoing, 1 closing; day2 had 1 incoming, 1 outgoing, 0 closing
+  assert.equal(avgA0[8].incoming, 1.5)
+  assert.equal(avgA0[8].outgoing, 1)
+  assert.equal(avgA0[8].closing, 0.5)
+
+  const avgAll = parking.averageHourlyFlow(report.bySite, report.days)
+  // Across A:0 and A:1 on 2 days: 08:00-09:00 total incoming = 2 (A:0 d1) + 1 (A:0 d2) + 1 (A:1 d1) = 4 => 2.0/day
+  assert.equal(avgAll[8].incoming, 2)
 })

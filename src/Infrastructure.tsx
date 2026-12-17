@@ -6,6 +6,7 @@ import type { InfraScreen, InfraState } from "./infra-model"
 import type { OperationState } from "./operations-model"
 import type { ParkingAccess } from "./parking-model"
 import type { UpdateParams } from "./parking-ui"
+import type { SubscriptionFeeRule } from "./revenue-subscription-fees"
 import type useParking from "./useParking"
 
 export default function Infrastructure({
@@ -18,6 +19,8 @@ export default function Infrastructure({
   params,
   update,
   onNavigateServices,
+  subscriptionFees,
+  onNavigateSubscriptionFees,
   notify,
   onDirty,
 }: {
@@ -30,6 +33,8 @@ export default function Infrastructure({
   params?: URLSearchParams
   update?: UpdateParams
   onNavigateServices: (serviceId?: string) => void
+  subscriptionFees?: readonly SubscriptionFeeRule[]
+  onNavigateSubscriptionFees?: (lotId: string) => void
   notify: (message: string) => void
   onDirty: (dirty: boolean) => void
 }) {
@@ -44,6 +49,8 @@ export default function Infrastructure({
         params={params}
         update={update}
         onNavigateServices={onNavigateServices}
+        subscriptionFees={subscriptionFees}
+        onNavigateSubscriptionFees={onNavigateSubscriptionFees}
         notify={notify}
         onDirty={onDirty}
       />

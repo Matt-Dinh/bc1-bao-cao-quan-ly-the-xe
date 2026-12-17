@@ -43,6 +43,10 @@ test("handoff scopes keep unrelated CR screens out and retain required detail ro
     assert.equal(modeAllowsScreen(mode, "vehicle-histories"), true, `${mode} allows vehicle-histories`)
   }
   assert.equal(modeAllowsScreen("revenue", "parking-report"), false)
+  assert.equal(modeAllowsScreen("revenue", "revenue-subscription-fees"), true)
+  assert.equal(modeAllowsScreen("all", "revenue-subscription-fees"), true)
+  assert.equal(modeAllowsScreen("cards", "revenue-subscription-fees"), false)
+  assert.equal(modeAllowsScreen("parking", "revenue-subscription-fees"), false)
   assert.equal(modeAllowsScreen("parking", "revenue-receipt"), false)
   assert.equal(modeAllowsScreen("behavior", "customers"), false)
   assert.equal(modeAllowsScreen("all", "invalid-screen"), false)
@@ -84,7 +88,7 @@ test("old deep links remain usable when another mode was saved, invalid modes fa
 test("the public scope excludes unpublished revenue screens, including direct deep links", () => {
   assert.ok(modeAllowsScreen("revenue", "revenue-report", false))
   for (const mode of ["all", "revenue"]) {
-    for (const screen of ["revenue-lookup", "revenue-close", "revenue-receipt", "revenue-voucher"])
+    for (const screen of ["revenue-lookup", "revenue-close", "revenue-receipt", "revenue-voucher", "revenue-subscription-fees"])
       assert.equal(modeAllowsScreen(mode, screen, false), false, `${mode}: ${screen}`)
     assert.equal(modeAllowsScreen(mode, "revenue-settings", true), false, `${mode}: revenue-settings removed`)
   }

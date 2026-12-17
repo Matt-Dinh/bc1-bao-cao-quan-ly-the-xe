@@ -749,6 +749,75 @@ export function shiftIntervals(
     return result
   })
 }
+export function averageHourlyFlow(
+  sites: ReadonlyArray<{ id: string; daily: SiteDay[] }>,
+  days: readonly string[],
+): Interval[] {
+  if (!sites.length || !days.length) return []
+  const round1 = (value: number) => Math.round(value * 10) / 10
+  const referenceDay = days[days.length - 1]
+  const dayMaps = sites.map((site) => new Map(site.daily.map((row) => [row.day, row])))
+  const scopeId = sites.length === 1 ? sites[0].id : "all"
+
+  return Array.from({ length: 24 }, (_, hour): Interval => {
+    let openingSum = 0
+    let incomingSum = 0
+    let outgoingSum = 0
+    let closingSum = 0
+    let designSum = 0
+    let actualSum = 0
+    let allDaysHaveDesign = true
+    let allDaysHaveActual = true
+
+    for (const day of days) {
+      let dayDesign = 0
+      let dayActual = 0
+      let dayHasDesign = true
+      let dayHasActual = true
+      for (const map of dayMaps) {
+        const slot = map.get(day)?.hours[hour]
+        if (!slot) {
+          dayHasDesign = false
+          dayHasActual = false
+          continue
+        }
+        openingSum += slot.opening
+        incomingSum += slot.incoming
+        outgoingSum += slot.outgoing
+        closingSum += slot.closing
+        if (slot.design === null) dayHasDesign = false
+        else dayDesign += slot.design
+        if (slot.actual === null) dayHasActual = false
+        else dayActual += slot.actual
+      }
+      if (dayHasDesign) designSum += dayDesign
+      else allDaysHaveDesign = false
+      if (dayHasActual) actualSum += dayActual
+      else allDaysHaveActual = false
+    }
+
+    const count = days.length
+    const closing = round1(closingSum / count)
+    const design = allDaysHaveDesign ? Math.round(designSum / count) : null
+    const actual = allDaysHaveActual ? Math.round(actualSum / count) : null
+    const start = dayStart(referenceDay) + hour * 60
+    return {
+      id: `${scopeId}/avg/${hour}`,
+      label: `${clockTime(hour * 60)} – ${hour === 23 ? "24:00" : clockTime((hour + 1) * 60)}`,
+      day: referenceDay,
+      start,
+      end: start + 60,
+      opening: round1(openingSum / count),
+      incoming: round1(incomingSum / count),
+      outgoing: round1(outgoingSum / count),
+      closing,
+      design,
+      actual,
+      exceeded: design !== null && closing > design,
+    }
+  })
+}
+
 export function aggregateDays(rows: SiteDay[]) {
   const days = [...new Set(rows.map((row) => row.day))].sort()
   const last = rows.filter((row) => row.day === days[days.length - 1])

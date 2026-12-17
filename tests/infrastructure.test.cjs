@@ -523,6 +523,7 @@ test("App sidebar places Bãi xe and Làn xe under Cấu hình and Quản lý kh
     const configGroup = nav.match(/<div role="group" aria-label="Cấu hình">([\s\S]*?)<\/div><\/div>/)[1]
     assert.ok(configGroup.includes("<span>Bãi xe</span>"))
     assert.ok(configGroup.includes("<span>Làn xe</span>"))
+    assert.ok(configGroup.includes("<span>Biểu phí thuê bao</span>"))
     assert.ok(nav.includes("<span>Quản lý khu vực</span>"))
     assert.ok(!nav.includes("<span>Sức chứa và kế hoạch bãi xe</span>"))
     assert.ok(!nav.includes("<span>Tham số chỗ đỗ</span>"))
@@ -695,24 +696,26 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.doesNotMatch(createCapHtml, /aria-label="Xe đạp chỗ sạc"/)
   assert.deepEqual(lotDecl.effectiveLotTotals(committed, "C:99", 0, 0, "2026-12-10"), { car: 260, other: 70 })
 
-  const motorbikeModal = lotDecl.buildLotDeclModalState("capacities", "C:99", committed, motorcycleCapacity)
-  assert.equal(motorbikeModal.charging, "12")
+  const motorbikeDraft = { ...lotDecl.buildLotDeclModalState("capacities", "C:99", committed, motorcycleCapacity), effective: "2026-12-11" }
+  assert.equal(motorbikeDraft.charging, "12")
+  assert.deepEqual(lotDecl.validateLotDeclDraft(motorbikeDraft, "C:99", committed, "2026-12-10"), {})
   const motorcycleEditHtml = renderToStaticMarkup(
-    React.createElement(lotDecl.LotDeclarationModals, {
+    React.createElement(lotDecl.LotCapacityVersionsBlock, {
       lotId: "C:99",
       lotLabel: "Bãi mới · VEC",
       estateId: "C",
       settings: committed,
+      access,
       actor: "Admin Local",
-      modalDraft: motorbikeModal,
-      onChangeModal: () => {},
-      cancelTarget: null,
-      onChangeCancel: () => {},
       save: () => true,
       notify: () => {},
+      onCancel: () => {},
+      initialDraft: motorbikeDraft,
     }),
   )
-  assert.match(motorcycleEditHtml, /Trong đó chỗ sạc.*value="12"/)
+  assert.match(motorcycleEditHtml, /infra-inline-editor-row/)
+  assert.match(motorcycleEditHtml, /aria-label="Trong đó chỗ sạc"[^>]*value="12"/)
+  assert.equal(motorcycleEditHtml.includes("overlay"), false, "Capacity edit uses inline row, not popup overlay")
 
   const { aggregateDays } = load("parking-model")
   const { utilizationExport } = load("parking-export")
@@ -731,6 +734,26 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.ok(createSchedHtml.includes("Giờ khai thác &amp; Ca trực"))
   assert.ok(createSchedHtml.includes("Thêm ca"))
 
+  const schedDraft = lotDecl.buildLotDeclModalState("schedules", "C:99", committed)
+  assert.deepEqual(lotDecl.validateLotDeclDraft(schedDraft, "C:99", committed), {})
+  const schedInlineHtml = renderToStaticMarkup(
+    React.createElement(lotDecl.LotSchedulesSection, {
+      lotId: "C:99",
+      lotLabel: "Bãi mới · VEC",
+      estateId: "C",
+      settings: committed,
+      access,
+      actor: "Admin Local",
+      save: () => true,
+      notify: () => {},
+      onCancel: () => {},
+      initialDraft: schedDraft,
+    }),
+  )
+  assert.ok(schedInlineHtml.includes("infra-inline-editor-row"))
+  assert.ok(schedInlineHtml.includes("Thêm ca"))
+  assert.ok(schedInlineHtml.includes("Lưu khai báo"))
+
   const createPlansHtml = renderToStaticMarkup(
     React.createElement(lotDecl.CreateLotPlansSection, {
       draft: validDraft,
@@ -742,6 +765,25 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   )
   assert.ok(createPlansHtml.includes("Kế hoạch giờ đỗ"))
   assert.ok(createPlansHtml.includes("Thêm kế hoạch"))
+
+  const planDraft = { ...lotDecl.buildLotDeclModalState("plans", "C:99", committed), month: "2027-02", effective: "2027-02-01", hours: "9000" }
+  assert.deepEqual(lotDecl.validateLotDeclDraft(planDraft, "C:99", committed, "2026-12-10"), {})
+  const planInlineHtml = renderToStaticMarkup(
+    React.createElement(lotDecl.LotPlansSection, {
+      lotId: "C:99",
+      lotLabel: "Bãi mới · VEC",
+      estateId: "C",
+      settings: committed,
+      access,
+      actor: "Admin Local",
+      save: () => true,
+      notify: () => {},
+      onCancel: () => {},
+      initialDraft: planDraft,
+    }),
+  )
+  assert.ok(planInlineHtml.includes("infra-inline-editor-row"))
+  assert.match(planInlineHtml, /aria-label="Giờ đỗ kế hoạch"[^>]*value="9000"/)
 
   const createThresholdHtml = renderToStaticMarkup(
     React.createElement(lotDecl.CreateLotThresholdSection, {
@@ -756,29 +798,33 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.match(createThresholdHtml, /Ngưỡng tồn bất thường \(giờ\).*value="48"/)
   assert.ok(createThresholdHtml.includes("Ngưỡng thử nghiệm"))
 
-  const thresholdModal = lotDecl.buildLotDeclModalState("thresholds", "C:99", committed)
-  assert.equal(thresholdModal.kind, "thresholds")
-  assert.equal(thresholdModal.hours, "48")
-  const thresholdModalHtml = renderToStaticMarkup(
-    React.createElement(lotDecl.LotDeclarationModals, {
+  const thresholdDraft = lotDecl.buildLotDeclModalState("thresholds", "C:99", committed)
+  assert.equal(thresholdDraft.kind, "thresholds")
+  assert.equal(thresholdDraft.hours, "48")
+  assert.deepEqual(lotDecl.validateLotDeclDraft(thresholdDraft, "C:99", committed), {})
+  const thresholdInlineHtml = renderToStaticMarkup(
+    React.createElement(lotDecl.LotThresholdsSection, {
       lotId: "C:99",
       lotLabel: "Bãi mới · VEC",
       estateId: "C",
       settings: committed,
+      access,
       actor: "Admin Local",
-      modalDraft: thresholdModal,
-      onChangeModal: () => {},
-      cancelTarget: null,
-      onChangeCancel: () => {},
       save: () => true,
       notify: () => {},
+      onCancel: () => {},
+      initialDraft: thresholdDraft,
     }),
   )
-  assert.ok(thresholdModalHtml.includes("Khai báo ngưỡng tồn bất thường"))
-  assert.match(thresholdModalHtml, /Ngưỡng tồn bất thường \(giờ\).*value="48"/)
-  assert.ok(thresholdModalHtml.includes("Ghi chú"))
+  assert.ok(thresholdInlineHtml.includes("infra-inline-editor-row"))
+  assert.match(thresholdInlineHtml, /aria-label="Ngưỡng tồn bất thường \(giờ\)"[^>]*value="48"/)
+  assert.ok(thresholdInlineHtml.includes("Ghi chú"))
+  const committedThreshold = lotDecl.commitLotDeclDraft(committed, { ...thresholdDraft, hours: "60", note: "Cập nhật inline" }, "C:99", "Bãi mới · VEC", "C", "Admin Local")
+  assert.ok(committedThreshold.thresholds.some((row) => row.site === "C:99" && row.hours === 60 && row.note === "Cập nhật inline"))
 
   // SSR: Edit Lot via deep link (?lotId=A:0) reuses Sức chứa without redundant Tổng chỗ inputs and renders separate Giờ khai thác & Ca trực and Kế hoạch giờ đỗ sections with no tablist
+  const { seedSubscriptionFeeRules } = load("revenue-subscription-fees")
+  let navLotId = ""
   const editHtml = renderToStaticMarkup(
     React.createElement(Infrastructure, {
       screen: "infra-parking-lots",
@@ -790,10 +836,17 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
       params: new URLSearchParams({ lotId: "A:0" }),
       update: () => {},
       onNavigateServices: () => {},
+      subscriptionFees: seedSubscriptionFeeRules(),
+      onNavigateSubscriptionFees: (lotId) => { navLotId = lotId },
       notify: () => {},
       onDirty: () => {},
     }),
   )
+  assert.ok(editHtml.includes("Biểu phí thuê bao"))
+  assert.ok(editHtml.includes("Cấu hình biểu phí"))
+  assert.ok(editHtml.includes("BPTB-VH-CD-OTO"))
+  assert.ok(editHtml.includes("Áp dụng chung 3 bãi"))
+  assert.equal(navLotId, "")
   assert.ok(editHtml.includes("<h1>Chỉnh sửa bãi xe</h1>"))
   assert.equal(editHtml.includes('role="tablist"'), false, "Edit lot should split into separate sections, not a bundled tablist")
   assert.equal(editHtml.includes("Tổng chỗ đỗ ô tô"), false, "Redundant Tổng chỗ đỗ ô tô input should be omitted when Sức chứa theo loại xe is active")
@@ -816,6 +869,8 @@ test("Sức chứa theo loại xe, Giờ khai thác & Ca trực, and Kế hoạc
   assert.ok(editHtml.includes("Cập nhật ngưỡng"))
   assert.ok(editHtml.includes("48 giờ"))
   assert.ok(editHtml.includes("36 giờ"))
+  assert.equal(editHtml.includes("Lưu khai báo"), false, "No declaration inline editor open by default")
+  assert.equal(editHtml.includes('class="overlay"'), false, "Edit lot screen opens no create/edit popup modal by default")
 })
 
 test("parking gate lifecycle, create-lot gate drafts, dependent lane assignment, and SSR", () => {

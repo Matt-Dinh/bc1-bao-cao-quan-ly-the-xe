@@ -778,7 +778,7 @@ export function buildRevenueSummaryWorkbook(input: RevenueSummaryExportInput): W
   const workbook: Workbook = {
     "ThongTin": [
       {
-        "Báo cáo": "Báo cáo doanh thu tổng hợp (Phiếu kế toán & Chi tiết ca)",
+        "Báo cáo": "Báo cáo doanh thu tổng hợp vãng lai (Phiếu kế toán & Chi tiết ca)",
         "Khoảng thời gian": summaryWindow ? formatSummaryWindow(summaryWindow) : `${date(startDay)} – ${date(endDay)}`,
         "Từ ngày doanh thu": dateCell(startDay),
         "Đến ngày doanh thu": dateCell(endDay),

@@ -4,6 +4,7 @@ import type { ParkingSettings } from "./parking-model"
 import type { ExportRow } from "./parking-ui"
 import { amountKeys, amountLabels, closeStatus, dateCell, daysFor, monthEnd, revenueUnits, estateName, lossReasons, methodDisplayName, methods, revenueShifts, sources, timestampCell, totals } from "./revenue-model"
 import type { AmountKey, LedgerRow, RevenueChange, RevenueState, SubscriptionRevenue } from "./revenue-model"
+import { subscriptionFeeTaxSplit } from "./revenue-subscription-fees"
 
 export const money = (amount: number) => `${fmt(amount)} ₫`
 export const percentage = (amount: number, total: number) => total ? `${(amount / total * 100).toLocaleString("vi-VN", { maximumFractionDigits: 2 })}%` : "—"
@@ -210,7 +211,10 @@ export const debtRow = (row: Balance): ExportRow => ({
 })
 export function subscriptionRow(label: string, rows: SubscriptionRevenue[]): ExportRow {
   const gross = rows.reduce((sum, row) => sum + row.gross, 0)
-  const net = rows.reduce((sum, row) => sum + Math.round(row.gross / 1.1), 0)
+  const net = rows.reduce(
+    (sum, row) => sum + subscriptionFeeTaxSplit(row.gross, row.vatRate ?? 10).net,
+    0,
+  )
   const paid = rows.reduce((sum, row) => sum + (row.paid ? row.gross : 0), 0)
   return { "Nhóm thuê bao": label, "Số thuê bao": rows.length, "Chưa VAT (₫)": net, "VAT (₫)": gross - net,
     "Doanh thu (₫)": gross, "Đã thu (₫)": paid, "Chưa thu (₫)": gross - paid }

@@ -2452,6 +2452,7 @@ function App() {
           {operation && isManagementScreen(operation) && <SubscriptionManagement screen={operation} state={sharedCards}
             access={parkingAccess}
             parkingLots={infraState.parkingLots}
+            subscriptionFees={revenueModel.state.subscriptionFees}
             onChange={updateCardOperations} onNavigate={navigateManagement} onCard={openManagedCard}
             notify={setToast} onDirty={setOperationDirty} focusId={operationFocus} onFocused={() => setOperationFocus(null)} />}
           {operation === "lookup" && managementOrigin && <Button className="sm-back-link" variant="ghost" onClick={() => navigateManagement("subscriptions", managementOrigin)}><ArrowLeft size={14} />Quay lại thuê bao</Button>}
@@ -2495,6 +2496,13 @@ function App() {
             access={parkingAccess} operations={sharedCards}
             parkingModel={parkingModel} params={parkingParams} update={updateParking}
             onNavigateServices={(serviceId) => navigateManagement("services", serviceId)}
+            subscriptionFees={revenueModel.state.subscriptionFees}
+            onNavigateSubscriptionFees={
+              modeAllows("revenue-subscription-fees") &&
+              revenueAccess(parkingAccess, "revenue-subscription-fees")
+                ? (lotId) => chooseParking("revenue-subscription-fees", { site: lotId }, false)
+                : undefined
+            }
             notify={setToast} onDirty={setParkingDirty} />}
           {parking && isVehicleHistoryScreen(parking) && <VehicleHistory key={`${parkingAccess.role}/${parkingAccess.estate}`}
             access={parkingAccess} infraState={infraState} operations={sharedCards}

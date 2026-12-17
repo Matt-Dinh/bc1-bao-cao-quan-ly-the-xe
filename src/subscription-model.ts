@@ -188,6 +188,27 @@ export interface SubscriptionLot {
   serviceId: string
   active: boolean
 }
+export const subscriptionPaymentMethods = [
+  "Chuyển khoản",
+  "Tiền mặt",
+  "Payoo",
+  "Vpoint",
+] as const
+export type SubscriptionPaymentMethod = typeof subscriptionPaymentMethods[number]
+export interface SubscriptionMonthPayment {
+  paid: boolean
+  amount: number
+  vatRate: number
+  paidAt?: string
+  paidBy?: string
+  method?: SubscriptionPaymentMethod
+  reference?: string
+  note?: string
+}
+export type SubscriptionMonthPaymentResolution = SubscriptionMonthPayment & {
+  explicit: boolean
+  free: boolean
+}
 export type SubscriptionChangeAction =
   | "Tạo mới"
   | "Cập nhật"
@@ -198,6 +219,8 @@ export type SubscriptionChangeAction =
   | "Cấp lại thẻ"
   | "Xóa thuê bao"
   | "Nhập từ tệp"
+  | "Đánh dấu đã thu phí"
+  | "Hủy xác nhận thu phí"
 export interface SubscriptionChangeDiff {
   field: string
   before: string
@@ -226,6 +249,7 @@ export interface SubscriberProfile extends ManagedAudit {
   status: SubscriptionState
   source?: string
   vehicleDescription?: string
+  monthlyPayments?: Record<string, SubscriptionMonthPayment>
   note: string
 }
 export type CustomerChangeAction =
@@ -1700,6 +1724,7 @@ export function saveSubscriber(
     status: oldProfile?.status ?? "Đang hoạt động",
     source: oldProfile?.source ?? input.source ?? "Hệ thống",
     vehicleDescription,
+    monthlyPayments: oldProfile?.monthlyPayments,
     note: input.note.trim(),
   }
   const record: Subscription = {
@@ -2015,4 +2040,196 @@ export function saveSubscriberRegistration(
       true,
     )
   return next
+}
+
+const MONTH_KEY_RE = /^\d{4}-(0[1-9]|1[0-2])$/
+
+export function subscriptionMonthLastDay(month: string): string {
+  if (!MONTH_KEY_RE.test(month)) return ""
+  const [y, m] = month.split("-").map(Number)
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  return `${month}-${String(lastDay).padStart(2, "0")}`
+}
+
+export function subscriptionCoversMonth(
+  sub: Pick<Subscription, "type" | "effectiveFrom" | "expiry" | "ended">,
+  profile: Pick<SubscriberProfile, "status">,
+  month: string,
+): boolean {
+  if (sub.type !== "Thuê bao tháng" || profile.status === "Đã hủy" || sub.ended) return false
+  if (!MONTH_KEY_RE.test(month)) return false
+  const monthStart = `${month}-01`
+  const monthEndDay = subscriptionMonthLastDay(month)
+  if (sub.effectiveFrom && sub.effectiveFrom > monthEndDay) return false
+  if (sub.expiry && sub.expiry < monthStart) return false
+  return true
+}
+
+function deterministicMonthSeedHash(key: string): number {
+  let hash = 0
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0
+  }
+  return hash
+}
+
+export function subscriptionMonthPaymentState(
+  sub: Pick<Subscription, "id">,
+  profile: Pick<SubscriberProfile, "monthlyPayments">,
+  month: string,
+  feeAmount: number,
+  vatRate: number,
+): SubscriptionMonthPaymentResolution {
+  const safeFee = Math.max(0, Math.round(feeAmount))
+  const safeVat = Number.isFinite(vatRate) ? vatRate : 10
+  const recorded = profile.monthlyPayments?.[month]
+  if (recorded) {
+    return {
+      ...recorded,
+      amount: Math.max(0, Math.round(recorded.amount)),
+      explicit: true,
+      free: recorded.amount === 0,
+    }
+  }
+  if (safeFee === 0) {
+    return {
+      paid: true,
+      amount: 0,
+      vatRate: 0,
+      explicit: false,
+      free: true,
+    }
+  }
+  if (/^2026-(09|10|11|12)$/.test(month)) {
+    const hash = deterministicMonthSeedHash(`${sub.id}:${month}`)
+    const paid = month === "2026-12" ? hash % 9 >= 2 : hash % 10 !== 0
+    if (paid) {
+      return {
+        paid: true,
+        amount: safeFee,
+        vatRate: safeVat,
+        method: hash % 3 === 0 ? "Tiền mặt" : "Chuyển khoản",
+        paidAt: `${month}-05T09:15:00+07:00`,
+        paidBy: "Ban quản lý",
+        explicit: false,
+        free: false,
+      }
+    }
+  }
+  return {
+    paid: false,
+    amount: safeFee,
+    vatRate: safeVat,
+    explicit: false,
+    free: false,
+  }
+}
+
+export function setSubscriptionMonthPayment(
+  state: OperationState,
+  input: {
+    id: string
+    month: string
+    paid: boolean
+    amount: number
+    vatRate: number
+    method?: SubscriptionPaymentMethod
+    paidAt?: string
+    reference?: string
+    note?: string
+    actor?: string
+  },
+): OperationState {
+  const directory = directoryOf(state)
+  const sub =
+    state.subscriptions.find((row) => row.id === input.id) ??
+    fail("Không tìm thấy thuê bao.")
+  const profile =
+    directory.profiles.find((row) => row.id === input.id) ??
+    fail("Không tìm thấy thông tin thuê bao.")
+  if (sub.type !== "Thuê bao tháng") {
+    fail("Chỉ thuê bao tháng mới ghi nhận thu phí theo tháng.")
+  }
+  if (profile.status === "Đã hủy") {
+    fail("Thuê bao đã hủy không thể cập nhật trạng thái thu phí.")
+  }
+  if (!MONTH_KEY_RE.test(input.month)) {
+    fail("Kỳ thu phí không hợp lệ (YYYY-MM).")
+  }
+  if (
+    !Number.isSafeInteger(input.amount) ||
+    input.amount < 0 ||
+    input.amount > 100_000_000
+  ) {
+    fail("Số tiền thu phí phải là số nguyên từ 0 đến 100.000.000 ₫.")
+  }
+
+  const prev = subscriptionMonthPaymentState(
+    sub,
+    profile,
+    input.month,
+    input.amount,
+    input.vatRate,
+  )
+  const actor = input.actor?.trim() || "Admin Local"
+  const note = input.note?.trim() || ""
+  const reference = input.reference?.trim() || ""
+  const method: SubscriptionPaymentMethod =
+    input.method && subscriptionPaymentMethods.includes(input.method)
+      ? input.method
+      : "Chuyển khoản"
+
+  const record: SubscriptionMonthPayment = {
+    paid: input.paid,
+    amount: input.amount,
+    vatRate: input.vatRate,
+    ...(input.paid
+      ? {
+          paidAt: input.paidAt?.trim() || `${today}T09:00:00+07:00`,
+          paidBy: actor,
+          method,
+        }
+      : {
+          paidBy: actor,
+        }),
+    ...(reference ? { reference } : {}),
+    ...(note ? { note } : {}),
+  }
+
+  const monthLabel = `${input.month.slice(5)}/${input.month.slice(0, 4)}`
+  const beforeLabel = prev.paid
+    ? `Đã thu (${prev.amount.toLocaleString("vi-VN")} ₫${prev.method ? ` · ${prev.method}` : ""})`
+    : `Chưa thu (${prev.amount.toLocaleString("vi-VN")} ₫)`
+  const afterLabel = record.paid
+    ? `Đã thu (${record.amount.toLocaleString("vi-VN")} ₫${record.method ? ` · ${record.method}` : ""})`
+    : `Chưa thu (${record.amount.toLocaleString("vi-VN")} ₫)`
+
+  const history = appendHistory(directory, {
+    subscriberId: input.id,
+    action: input.paid ? "Đánh dấu đã thu phí" : "Hủy xác nhận thu phí",
+    actor,
+    reason: note || reference || undefined,
+    changes: [{ field: `Thu phí tháng ${monthLabel}`, before: beforeLabel, after: afterLabel }],
+  })
+
+  return {
+    ...state,
+    directory: {
+      ...directory,
+      profiles: directory.profiles.map((row) =>
+        row.id === input.id
+          ? {
+              ...row,
+              ...audit(row),
+              updatedBy: actor,
+              monthlyPayments: {
+                ...(row.monthlyPayments ?? {}),
+                [input.month]: record,
+              },
+            }
+          : row,
+      ),
+      history,
+    },
+  }
 }

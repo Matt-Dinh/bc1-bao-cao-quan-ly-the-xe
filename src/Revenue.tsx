@@ -17,6 +17,7 @@ import VoucherManagement from "./VoucherManagement"
 import { voucherPage } from "./voucher-navigation"
 import { revenueMatches, revenueValues } from "./revenue-filter-values"
 import { RevenueConfiguration } from "./RevenueConfiguration"
+import { RevenueSubscriptionFees } from "./RevenueSubscriptionFees"
 import type useParking from "./useParking"
 import type { RevenueSave } from "./revenue-operations"
 import type { OperationState } from "./operations-model"
@@ -88,7 +89,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
   const accessible = allowedSites(access)
   const denied = !revenueAccess(access, screen) || revenueValues(filter.estate).some((estate) => !accessible.some((item) => item.estate === estate)) ||
     revenueValues(filter.site).some((site) => !accessible.some((item) => item.id === site && revenueMatches(item.estate, filter.estate)))
-  const needsLedger = screen !== "revenue-voucher"
+  const needsLedger = !["revenue-voucher", "revenue-subscription-fees"].includes(screen)
   const { trips, settings } = model
   const incidents = useMemo(() => incidentCharges(operations), [operations])
   useEffect(() => {
@@ -100,7 +101,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
     return () => window.clearTimeout(timer)
   }, [state, trips, settings, incidents, denied, needsLedger, attempt])
   const ledger = loaded?.rows ?? []
-  const error = ["revenue-policies", "revenue-voucher", "revenue-close"].includes(screen) ? "" : revenuePeriodError(filter, filterCutoff)
+  const error = ["revenue-policies", "revenue-subscription-fees", "revenue-voucher", "revenue-close"].includes(screen) ? "" : revenuePeriodError(filter, filterCutoff)
   const limited = screen === "revenue-report"
   const menu = revenueMenus.find((item) => item.id === screen)!
   const voucherEditId = screen === "revenue-voucher" ? params.get("voucherEdit") : null
@@ -149,10 +150,12 @@ export default function Revenue({ screen, params, access, model, state, save, up
           ) : (
             <p className="page-description">{screen === "revenue-policies"
               ? "Thiết lập chính sách miễn, giảm phí gửi xe và thứ tự áp dụng theo bãi xe, phương tiện."
+              : screen === "revenue-subscription-fees"
+                ? "Khai báo đơn giá thuê bao tháng theo bãi xe, nhóm thuê bao, loại phương tiện (xăng/điện) và thuế VAT làm căn cứ tính phí trên TGX Parking và đồng bộ lên SAP."
               : screen === "revenue-close"
                   ? isSingleLotSummary
-                    ? "Phiếu kế toán doanh thu cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Gồm cả ca đang chạy, tính đến thời điểm xem; bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng."
-                    : "Tổng hợp doanh thu theo Công ty và Bãi xe dùng chung bộ cột phiếu kế toán. Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem chi tiết theo từng gói dịch vụ."
+                    ? "Phiếu kế toán doanh thu vãng lai cộng các ca (07–15, 15–23, 23–07) nằm trọn trong khoảng thời gian. Hỗ trợ lọc thời gian trong hôm nay (gồm ca đang chạy); bãi không kết nối được máy chủ bãi chỉ có các ca đã đóng."
+                    : "Tổng hợp doanh thu vãng lai theo Công ty và Bãi xe dùng chung bộ cột phiếu kế toán (chỉ xem số liệu đến hết ngày doanh thu T-1). Chọn 1 bãi xe cụ thể (hoặc bấm vào tên bãi) để xem chi tiết theo từng gói dịch vụ và lọc thời gian trong hôm nay."
                   : screen === "revenue-voucher" ? "Dữ liệu minh họa · GMT+7"
                   : `Số liệu đến hết ngày doanh thu ${date(cutoff)} · GMT+7 · Dữ liệu minh họa`}</p>
           )}
@@ -161,7 +164,7 @@ export default function Revenue({ screen, params, access, model, state, save, up
       {screen === "revenue-report" && <div ref={setReportActions} className="parking-actions" />}
       {screen === "revenue-close" && <div ref={setCloseActions} className="parking-actions op-heading-actions" />}
       {screen === "revenue-voucher" && <div ref={setVoucherActions} className="op-heading-actions voucher-heading-actions" />}
-      {screen === "revenue-policies" && <div ref={setConfigActions} className="parking-actions op-heading-actions" />}
+      {(screen === "revenue-policies" || screen === "revenue-subscription-fees") && <div ref={setConfigActions} className="parking-actions op-heading-actions" />}
       {origin && screen === "revenue-close" && <Button onClick={() => {
         const old = new URLSearchParams(origin)
         const target = old.get("module")
@@ -188,6 +191,9 @@ export default function Revenue({ screen, params, access, model, state, save, up
         headerMeta={(meta) => voucherDesc ? createPortal(meta, voucherDesc) : null}
         headerActions={(actions) => voucherActions ? createPortal(actions, voucherActions) : null} />}
       {screen === "revenue-policies" && <RevenueConfiguration key={screen} {...operationProps}
+        onDirty={onDirty}
+        headerActions={(actions) => configActions ? createPortal(actions, configActions) : null} />}
+      {screen === "revenue-subscription-fees" && <RevenueSubscriptionFees key={screen} {...operationProps}
         onDirty={onDirty}
         headerActions={(actions) => configActions ? createPortal(actions, configActions) : null} />}
     </>}

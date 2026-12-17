@@ -25,6 +25,7 @@ import {
 } from "./revenue-consolidated"
 import {
   buildRevenueAccountingForm,
+  closedCutoffMinute,
   defaultStartHourForEstates,
   filterLedgerBeforeWindow,
   filterLedgerByWindow,
@@ -88,8 +89,6 @@ export function RevenueClose({
     ? revenueValues(estateFilter).filter((id) => permittedEstates.includes(id))
     : permittedEstates
   const selectedSiteIds = revenueValues(filter.site)
-  const isSingleLotView = selectedSiteIds.length === 1 || accessibleSites.length === 1
-
   const scopedSites = useMemo(
     () =>
       accessibleSites.filter(
@@ -100,14 +99,19 @@ export function RevenueClose({
     [accessibleSites, selectedEstates, filter.site],
   )
   const scopedSiteIdSet = useMemo(() => new Set(scopedSites.map((site) => site.id)), [scopedSites])
+  const isSingleLotView = scopedSites.length === 1
 
   const startHour = defaultStartHourForEstates(
     parking,
     selectedEstates,
     cutoff,
-    isSingleLotView ? (selectedSiteIds[0] ?? accessibleSites[0]?.id) : undefined,
+    isSingleLotView ? (scopedSites[0]?.id ?? selectedSiteIds[0] ?? accessibleSites[0]?.id) : undefined,
   )
-  const summaryWindow = useMemo(() => resolveSummaryWindow(params, cutoff, startHour), [params, cutoff, startHour])
+  const multiLotCutoffMinute = closedCutoffMinute(cutoff, startHour)
+  const summaryWindow = useMemo(
+    () => resolveSummaryWindow(params, cutoff, startHour, isSingleLotView ? undefined : multiLotCutoffMinute),
+    [params, cutoff, startHour, isSingleLotView, multiLotCutoffMinute],
+  )
   const includesRunningShift = windowIncludesRunningShift(summaryWindow, cutoff, startHour)
   const { allDays, closedDays } = useMemo(
     () => windowRevenueDays(summaryWindow, cutoff, startHour),
@@ -291,7 +295,16 @@ export function RevenueClose({
               </span>
               <span className="revenue-scope-pill">Phiếu kế toán chi tiết</span>
             </div>
-            <Button variant="ghost" onClick={() => update({ site: null, page: null })}>
+            <Button
+              variant="ghost"
+              onClick={() =>
+                update({
+                  site: null,
+                  ...(summaryWindow.toMinute > multiLotCutoffMinute ? { fromTime: null, toTime: null } : {}),
+                  page: null,
+                })
+              }
+            >
               <ArrowLeft size={14} />
               Quay lại tổng hợp Công ty / Bãi xe
             </Button>
