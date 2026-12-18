@@ -75,7 +75,7 @@ test("all seven KPIs render exact amounts without Đã thu, revenue-debt, or tri
   assert.ok(!html.includes("Còn nợ voucher"))
   assert.ok(!html.includes("Công nợ voucher"))
   assert.ok(!html.includes("Đã thu (₫)"), "removes Đã thu KPI card from revenue dashboard")
-  assert.ok(html.includes("Phí cấp phát thẻ (₫)") && html.includes("Đặt chỗ trước (₫)"), "renders Phí cấp phát thẻ and Đặt chỗ trước KPI cards")
+  assert.ok(html.includes("Phí mất thẻ/vé (₫)") && html.includes("Đặt chỗ trước (₫)"), "renders Phí mất thẻ/vé and Đặt chỗ trước KPI cards")
   const kpis = buttons.filter((button) => button.className?.includes("summary-card"))
   assert.equal(kpis.length, 1, "only Doanh thu thuê bao KPI opens in-page detail popup; Voucher and Vé âm are display-only")
   const selected = model.scopeRows(ledger, filter, parking.demoAccess)

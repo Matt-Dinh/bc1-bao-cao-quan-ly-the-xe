@@ -216,14 +216,14 @@ function addLine(target: AccountingFormLine, other: AccountingFormLine) {
 
 /**
  * Dựng Phiếu kế toán doanh thu theo thứ tự Central `/statistics/revenue/all-accounting-form`:
- * các gói dịch vụ -> Tổng dịch vụ -> Phí cấp phát thẻ -> Đặt chỗ trước -> Tổng.
+ * các gói dịch vụ -> Tổng dịch vụ -> Phí mất thẻ/vé -> Đặt chỗ trước -> Tổng.
  */
 export function buildRevenueAccountingForm(
   rows: LedgerRow[],
   priorRows: LedgerRow[] = [],
 ): AccountingFormLine[] {
   const services = new Map<string, AccountingFormLine>()
-  const lostCard = emptyLine(REVENUE_LINE_TYPE.LOST_CARD, "Phí cấp phát thẻ")
+  const lostCard = emptyLine(REVENUE_LINE_TYPE.LOST_CARD, "Phí mất thẻ/vé")
   const reservation = emptyLine(REVENUE_LINE_TYPE.RESERVATION, "Đặt chỗ trước")
   let hasQualifying = false
 
