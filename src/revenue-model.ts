@@ -67,7 +67,7 @@ export const normalizeMethod = (method: string): Method =>
     : method === "Vpoint" ? "VinClub"
     : methods.includes(method as Method) ? method as Method : "Tiền mặt"
 export const sources = {
-  VL: "Doanh thu dịch vụ", APP: "SOS App (khi mất điện)", VG: "Vé giấy (SOS App)", MT: "Phí cấp phát thẻ",
+  VL: "Doanh thu dịch vụ", APP: "SOS App (khi mất điện)", VG: "Vé giấy (SOS App)", MT: "Phí mất thẻ/vé",
   CT: "Cấp thẻ thuê bao", DC: "Đặt chỗ trước", VA: "Vé âm", FREE: "Miễn phí toàn bộ", SUB: "Lượt thuê bao",
 } as const
 export type RevenueSource = keyof typeof sources

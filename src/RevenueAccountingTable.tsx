@@ -35,7 +35,7 @@ export function RevenueAccountingTable({ lines }: { lines: AccountingFormLine[] 
               rowSpan={2}
               className="parking-number"
               scope="col"
-              title="Số lượt gửi xe tính phí, lượt cấp phát thẻ hoặc lượt đặt chỗ trước trong kỳ"
+              title="Số lượt gửi xe tính phí, lượt mất thẻ/vé hoặc lượt đặt chỗ trước trong kỳ"
             >
               <HeaderCell label="Số lượt tính phí" code={ACCOUNTING_COLUMN_CODES.quantity} />
             </th>

@@ -265,7 +265,7 @@ test("Doanh thu tổng hợp single-lot mode (site=B:0) renders 17-column produc
     "(K) = (J - B - H)",
     "(L)",
     "Tổng dịch vụ",
-    "Phí cấp phát thẻ",
+    "Phí mất thẻ/vé",
     "Đặt chỗ trước",
   ]) {
     assert.ok(html.includes(required), required)
@@ -653,7 +653,7 @@ test("Summary time filter supports date-time ranges >31 days, running shift wind
     "Hình thức thanh toán",
     "Tồn",
     "Tổng dịch vụ",
-    "Phí cấp phát thẻ",
+    "Phí mất thẻ/vé",
     "Đặt chỗ trước",
     "Vé âm (trừ phí)",
     "Vé âm (mệnh giá)",
@@ -919,7 +919,7 @@ test("Revenue screen for revenue-close supports dual-scope flat Company/Lot view
     "Doanh thu &amp; Khoản thu",
     "Doanh thu dịch vụ",
     "(B1)",
-    "Phí cấp phát thẻ",
+    "Phí mất thẻ/vé",
     "(B2)",
     "Đặt chỗ trước",
     "(B3)",
@@ -1163,7 +1163,7 @@ test("Consolidated revenue rows match each site's single-lot TOTAL accounting li
   assert.equal(sheet.K1.v, "Hình thức thanh toán")
   assert.equal(sheet.U1.v, "Tồn")
   assert.equal(sheet.H2.v, "Doanh thu dịch vụ (B1)")
-  assert.equal(sheet.I2.v, "Phí cấp phát thẻ (B2)")
+  assert.equal(sheet.I2.v, "Phí mất thẻ/vé (B2)")
   assert.equal(sheet.J2.v, "Đặt chỗ trước (B3)")
   assert.equal(sheet.K2.v, "Tiền mặt (C)")
   assert.equal(sheet.Q2.v, "Miễn / giảm theo chính sách (I)")
