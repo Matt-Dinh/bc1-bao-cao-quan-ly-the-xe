@@ -220,7 +220,7 @@ export const CONSOLIDATED_EXCEL_HEADERS = [
   "Số HĐ",
   "Số lượt tính phí (A)",
   "Doanh thu dịch vụ (B1)",
-  "Phí cấp phát thẻ (B2)",
+  "Phí mất thẻ/vé (B2)",
   "Đặt chỗ trước (B3)",
   "Tiền mặt (C)",
   "Vpoint (D)",
